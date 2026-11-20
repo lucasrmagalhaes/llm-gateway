@@ -4,7 +4,7 @@ Proxy em TypeScript que recebe pedidos no formato de chat completions da OpenAI 
 
 Cota e disjuntor costumam ficar presos a um único aplicativo. Este repositório coloca essa proteção na frente de vários provedores, com observabilidade e um teste de carga reproduzível.
 
-Dá para subir o projeto e ver o painel sem chave de provedor. O modelo `mock` responde localmente. O modelo `auto` percorre os provedores configurados e, sem chaves, termina no mock.
+Dá para subir o projeto e ver o painel sem chave de provedor. O modelo `mock` responde localmente. O modelo `auto` percorre os provedores configurados e, sem chaves, termina no mock. O mock também fecha a cadeia de todo modelo em produção. Se todos os provedores reais falham, o cliente recebe HTTP 200 com o eco do prompt, e só o campo `model` e o cabeçalho `x-gateway-provider` mostram isso.
 
 ## O problema
 
@@ -16,14 +16,17 @@ O gateway concentra isso numa API só.
 
 - `POST /v1/chat/completions` e `GET /v1/models`, no formato da OpenAI. Campos extras da resposta vão em `gateway` e nos cabeçalhos `x-gateway-*`. Clientes que só leem `choices` e `usage` continuam funcionando.
 - Provedores: OpenAI, Anthropic, Gemini, Groq e mock. Sem a chave, o provedor é pulado e o fallback segue.
-- Fallback automático por modelo. `gpt-4o-mini`, `claude-3-5-haiku`, `gemini-2.0-flash` e `llama-3.3-70b` têm uma cadeia. `auto` escolhe o primeiro provedor saudável. O cabeçalho `x-gateway-fallback: off` desliga a cadeia.
-- Disjuntor por provedor. Depois de falhas consecutivas (timeout, HTTP 429 e 5xx) o circuito abre, espera, deixa passar uma sonda e fecha se ela der certo. HTTP 401 não abre o circuito, porque chave inválida não é instabilidade, mas o fallback ainda tenta o próximo provedor.
+- Fallback automático por modelo. `gpt-4o-mini`, `claude-3-5-haiku`, `gemini-2.0-flash` e `llama-3.3-70b` têm uma cadeia. `auto` escolhe o primeiro provedor saudável. O cabeçalho `x-gateway-fallback: off` desliga a cadeia. Pela documentação dos provedores em 20/11/2026, o Claude 3.5 Haiku foi aposentado e o `gemini-2.0-flash` aparece como desligado. Confira os IDs antes de usar chave real.
+- Disjuntor por provedor. Depois de falhas consecutivas (timeout, HTTP 429 e 5xx) o circuito abre, espera, deixa passar uma sonda e fecha se ela der certo. HTTP 401 não abre o circuito, porque chave inválida não é instabilidade, mas o fallback ainda tenta o próximo provedor. Há uma limitação conhecida: se a sonda em `half_open` recebe 400, 401, 403 ou 404, o circuito fica preso em `half_open` e o provedor é pulado até o processo reiniciar.
 - Cota por chave de API: pedidos por minuto e orçamento diário em USD. A reserva usa nano-dólar inteiro (`INCRBY` no Redis) e devolve a diferença quando o custo real chega, ou o valor inteiro se todos os provedores falham.
-- Cache exato (SHA-256 do modelo, da temperatura, de `max_tokens` e das mensagens) e cache semântico. O semântico usa vetores locais de unigramas e bigramas, sem rede e sem modelo neural. Ele reconhece paráfrases com o mesmo vocabulário, por exemplo uma mudança de ordem das palavras. O limiar padrão é 0,82. Resposta que veio de fallback não entra no cache, para um mock não ficar grudado no lugar de um modelo pago.
-- Guardrails: tamanho máximo, bloqueio de pedidos que tentam contornar a instrução do sistema, e redação de email, CPF válido, cartão com Luhn e segredo no formato de chave de API. Modos: `off`, `redact` (padrão) e `block`.
+- Cache exato (SHA-256 do modelo, da temperatura, de `max_tokens` e das mensagens) e cache semântico, ligado por padrão. A chave de API não entra nesse escopo. Por isso clientes com chaves diferentes compartilham as entradas, inclusive respostas geradas a partir do system prompt de outro cliente. O semântico usa vetores locais de unigramas e bigramas, sem rede e sem modelo neural. Ele reconhece paráfrases com o mesmo vocabulário, por exemplo uma mudança de ordem das palavras. Pelo mesmo motivo, confunde perguntas com as mesmas palavras e sentido diferente. "converta 100 reais para dolares" recebe a resposta de "converta 100 dolares para reais", com score 0,895. O vetor junta todas as mensagens, sem o papel de cada uma, então um system prompt longo em comum faz perguntas diferentes passarem do limiar. O limiar padrão é 0,82. Resposta que veio de fallback não entra no cache, para um mock não ficar grudado no lugar de um modelo pago.
+- Guardrails, com os modos `off`, `redact` (padrão) e `block`:
+  - tamanho máximo do pedido;
+  - bloqueio por cinco regex literais de injeção, que deixam passar paráfrases e a versão com acento ("Ignore as instruções anteriores");
+  - redação de email, de CPF válido com ponto ou hífen, de cartão com Luhn separado por espaço ou hífen e de segredo com prefixo `sk-` ou `rk-`. Passam sem redação o CPF separado por espaços, o cartão com ponto e as chaves da Groq, do Gemini e da AWS.
 - Métricas de custo e latência. p50 e p95 usam nearest-rank (`ceil(p/100*n) - 1`) numa janela de até 4096 pedidos bem sucedidos. A latência de cada pedido é `performance.now()` no processo do gateway. `GET /metrics` expõe contadores e o histograma dessa janela. O painel em `/` lê `GET /v1/gateway/stats`.
 - Traces OpenTelemetry no span `chat.completion` (modelo, provedor, tokens, cache, custo). A exportação OTLP só liga se `OTEL_EXPORTER_OTLP_ENDPOINT` estiver definido. Langfuse é opcional e, por padrão, não recebe o texto do pedido.
-- Teste de carga com autocannon no provedor mock, testes com Vitest e GitHub Actions. O CI sobe Redis e roda a suíte contra ele.
+- Teste de carga com autocannon no provedor mock, testes com Vitest e GitHub Actions. O CI sobe Redis para um teste de integração do store. A suíte da API roda com o store em memória.
 
 Streaming (`stream: true`), tools e `n` diferente de 1 respondem 400. Estão listados nos próximos passos.
 
@@ -125,9 +128,11 @@ Antes da carga, o embedder local foi comparado com o limiar 0,82. A paráfrase m
 | Sem cache | 0 de 600 (0%) | 30,24 ms | 31,87 ms | 0,017264 | 0 | 0 |
 | Com cache | 360 de 600 (60%) | 0,29 ms | 31,02 ms | 0,006686 | 0,010578 | 0 de 120 acertos semânticos |
 
-Os 360 acertos são 240 de 240 repetições exatas e 120 de 120 paráfrases. As 240 falhas são as 20 primeiras ocorrências e as 220 perguntas inéditas. Nenhuma delas recebeu resposta de outra pergunta.
+Os 360 acertos são 240 de 240 repetições exatas e 120 de 120 paráfrases. As 240 falhas são as 20 primeiras ocorrências e as 220 perguntas inéditas. Nesta execução, nenhuma delas recebeu resposta de outra pergunta.
 
-O p95 quase não muda (31,87 ms sem cache, 31,02 ms com cache) porque 40% dos pedidos ainda chamam o mock, e p95 olha a cauda. O p50 cai de 30,24 ms para 0,29 ms porque a metade mais rápida é acerto de cache. Com 3 casas, os p50 e p95 do gateway foram 30,245 ms e 31,874 ms sem cache, 0,294 ms e 31,019 ms com cache.
+Esse zero depende da concorrência. Há 18 pares de perguntas inéditas que passam de 0,82 entre si. Com 20 conexões e o mock de 30 ms, a primeira do par ainda não foi gravada quando a segunda chega. Com uma conexão só (`LOAD_CONNECTIONS=1`), a mesma carga dá 18 falsos positivos e acerto de 0,63, e o script termina com código 0. A checagem do vocabulário feita antes da carga compara as inéditas só com o conjunto quente, não entre si.
+
+O p95 quase não muda (31,87 ms sem cache, 31,02 ms com cache) porque 40% dos pedidos ainda chamam o mock, e p95 olha a cauda. O p50 cai de 30,24 ms para 0,29 ms porque a metade mais rápida é acerto de cache. Com 3 casas, os p50 e p95 do gateway foram 30,245 ms e 31,874 ms sem cache, 0,294 ms e 31,019 ms com cache. Essas latências medem sobretudo os 30 ms do mock. O custo próprio do gateway, inclusive a busca semântica linear, não aparece nelas.
 
 Cliente autocannon, só a rajada de 580 pedidos, como a ferramenta devolveu:
 
@@ -137,6 +142,8 @@ Cliente autocannon, só a rajada de 580 pedidos, como a ferramenta devolveu:
 | Com cache | 0,45 s | 1288,89 /s | 12,38 ms | 1 ms | 31 ms | 33 ms |
 
 A economia de 0,010578 USD é 61,27% do custo de 0,017264 USD da fase sem cache. O contador interno de economia no acerto registrou 0,010575 USD.
+
+Os 60% de acerto e os 61,27% de economia são consequência da mistura montada (40% de repetições e 20% de reordenações). Eles não estimam a taxa de acerto nem a economia em tráfego real.
 
 ## O que precisa de chave ou conta
 
@@ -163,6 +170,9 @@ O workflow `.github/workflows/ci.yml` roda `npm ci`, `typecheck`, `npm test` com
 
 ## Próximos passos
 
+- Incluir a chave de API no escopo do cache e desligar o cache semântico por padrão.
+- Fechar o `half_open` quando a sonda recebe 4xx e tirar o mock da cadeia de produção.
+- Fazer o teste de carga falhar quando houver falso positivo semântico.
 - Streaming no formato SSE da OpenAI.
 - Embedder neural atrás da mesma interface `Embedder`, com OpenAI ou Gemini, para paráfrases que não compartilham as palavras.
 - Disjuntor e índice semântico compartilhados entre réplicas.
