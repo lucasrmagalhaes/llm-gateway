@@ -2,7 +2,7 @@
 
 Proxy em TypeScript que recebe pedidos no formato de chat completions da OpenAI e os encaminha para OpenAI, Anthropic, Gemini, Groq ou um provedor mock. No caminho entram cota, disjuntor, cache exato, cache semântico, guardrails e métricas de custo e latência.
 
-O Lucas é desenvolvedor full stack e está em busca de vagas de engenheiro de IA no Brasil. No app PlayTune ele já tinha implementado controle de cota e disjuntor para a geração com IA. Este repositório tira essa proteção de um único aplicativo e a coloca na frente de vários provedores, com observabilidade e um teste de carga reproduzível.
+Cota e disjuntor costumam ficar presos a um único aplicativo. Este repositório coloca essa proteção na frente de vários provedores, com observabilidade e um teste de carga reproduzível.
 
 Dá para subir o projeto e ver o painel sem chave de provedor. O modelo `mock` responde localmente. O modelo `auto` percorre os provedores configurados e, sem chaves, termina no mock.
 
@@ -101,7 +101,7 @@ As variáveis estão em `.env.example`. No Compose, `NODE_ENV=production` e a ch
 
 ## Benchmark
 
-Medido em 2026-11-20T02:37:20.880Z com `npm run load` nesta máquina: Linux 6.12.113+, Node v22.23.4, 4 vCPU Intel Xeon, 16003 MB de RAM. Store em memória, sem Redis e sem chave de provedor. O arquivo completo é `benchmark/latest.json`. Outra execução produz outros tempos. Custo e composição se repetem, porque o mock é determinístico.
+Medido em 2026-11-20T02:37:20.880Z com `npm run load` numa VM de nuvem: Linux 6.12.113+, Node v22.23.4, 4 vCPU Intel Xeon, 16003 MB de RAM. Store em memória, sem Redis e sem chave de provedor. O arquivo completo é `benchmark/latest.json`. Outra execução produz outros tempos. Custo e composição se repetem, porque o mock é determinístico.
 
 A carga tem 600 pedidos do modelo `mock`, temperatura 0 e `max_tokens` 128. O mock espera 30 ms fixos. A mistura, contada em `src/benchmark/workload.ts`, é:
 
