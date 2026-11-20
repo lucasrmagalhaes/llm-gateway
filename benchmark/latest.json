@@ -1,0 +1,248 @@
+{
+  "measuredAt": "2026-11-20T02:37:20.880Z",
+  "node": "v22.23.4",
+  "platform": "linux 6.12.113+",
+  "cpu": "Intel(R) Xeon(R) Processor",
+  "cpuCount": 4,
+  "memoryMb": 16003,
+  "tool": "autocannon",
+  "toolVersion": "9.0.0",
+  "mockLatencyMs": 30,
+  "connections": 20,
+  "amount": 600,
+  "composition": {
+    "primeira": 20,
+    "exata": 240,
+    "parafrase": 120,
+    "unica": 220,
+    "total": 600,
+    "share": {
+      "exata": 0.4,
+      "parafrase": 0.2,
+      "textoNovo": 0.4
+    }
+  },
+  "similarityPrecheck": {
+    "threshold": 0.82,
+    "minParaphrase": 0.8750000636855937,
+    "maxCrossQuestion": 0.3644908135033065,
+    "maxNearMiss": 0.5416667060910818,
+    "maxUnique": 0.31846486639391935
+  },
+  "comparison": {
+    "costUncachedUsd": 0.017264,
+    "costCachedUsd": 0.006686,
+    "savingsVsUncachedUsd": 0.010578,
+    "savingsRatio": 0.6127201112140871
+  },
+  "method": [
+    "O servidor sobe em processo local com store em memoria e o provedor mock. Nao ha chave de provedor.",
+    "Cada chamada do mock espera 30 ms fixos antes de responder.",
+    "A carga tem 600 pedidos. 240 repetem palavra por palavra um texto ja visto (40.0%). 120 sao a mesma pergunta com as palavras em outra ordem (20.0%). 220 sao perguntas ineditas e 20 sao a primeira ocorrencia do conjunto quente. Juntas, essas duas ultimas sao textos que ainda nao tinham sido vistos naquela posicao (40.0%).",
+    "As primeiras ocorrencias saem em serie, dentro da janela medida, para o texto existir antes da repeticao. Nao ha um aquecimento fora da contagem e os contadores nao sao zerados entre a serie e a rajada.",
+    "A rajada de 580 pedidos usa autocannon 9.0.0, 20 conexoes e sampleInt de 50 ms. A duracao do autocannon fecha nesse tick, entao pode passar ate 50 ms do ultimo byte.",
+    "A fase sem cache envia a mesma sequencia com x-gateway-cache: off. A fase com cache repete a sequencia do zero, com o cache vazio.",
+    "p50 e p95 sao nearest-rank das amostras de performance.now() do gateway na fase inteira, lidas em GET /v1/gateway/stats. O autocannon nao publica p95. A latencia de cliente cobre so a rajada.",
+    "O custo e o contador do gateway, no preco do modelo mock (0,50 e 1,50 USD por 1 milhao de tokens). A economia contra a fase sem cache e a diferenca dos dois custos totais. O contador costSavedUsd soma, nos acertos, o preco da resposta guardada.",
+    "Falso positivo semantico: a resposta veio do cache semantico e o texto devolvido nao e a mesma pergunta. No mock, a resposta ecoa o prompt que foi armazenado, entao da para comparar. Pergunta inedita nao tem texto aceito. Parafrase aceita o enunciado original ou a propria reordenacao.",
+    "A checagem similarityPrecheck roda o embedder local antes da carga. Ela nao entra na taxa de acerto. A taxa de falso positivo e so o que aconteceu nos pedidos."
+  ],
+  "phases": [
+    {
+      "name": "sem cache",
+      "cache": "off",
+      "stats": {
+        "uptimeSec": 2,
+        "requests": 600,
+        "errors": 0,
+        "cache": {
+          "exactHits": 0,
+          "semanticHits": 0,
+          "misses": 600,
+          "hitRate": 0
+        },
+        "latencyMs": {
+          "p50": 30.244564999999966,
+          "p95": 31.87392900000009,
+          "samples": 600
+        },
+        "cost": {
+          "usd": 0.017264,
+          "savedUsd": 0
+        },
+        "fallbacks": 0,
+        "quotaRejects": 0,
+        "guardrails": {
+          "blocked": 0,
+          "redactions": 0
+        },
+        "providers": {
+          "mock": {
+            "upstreamCalls": 600,
+            "cacheServes": 0,
+            "errors": 0,
+            "circuit": "closed",
+            "latencyMs": {
+              "p50": 30.201659000000063,
+              "p95": 31.854575999999952,
+              "samples": 600
+            },
+            "costUsd": 0.017264,
+            "savedUsd": 0
+          }
+        }
+      },
+      "classification": {
+        "responses": 600,
+        "httpErrors": 0,
+        "byKind": {
+          "primeira": {
+            "requests": 20,
+            "exact": 0,
+            "semantic": 0,
+            "miss": 20,
+            "other": 0
+          },
+          "exata": {
+            "requests": 240,
+            "exact": 0,
+            "semantic": 0,
+            "miss": 240,
+            "other": 0
+          },
+          "parafrase": {
+            "requests": 120,
+            "exact": 0,
+            "semantic": 0,
+            "miss": 120,
+            "other": 0
+          },
+          "unica": {
+            "requests": 220,
+            "exact": 0,
+            "semantic": 0,
+            "miss": 220,
+            "other": 0
+          }
+        },
+        "semanticTruePositives": 0,
+        "semanticFalsePositives": 0,
+        "falsePositiveExamples": []
+      },
+      "clientBurst": {
+        "requests": 580,
+        "durationSec": 0.96,
+        "requestsPerSec": 604.1666666666667,
+        "latencyMs": {
+          "average": 31.17,
+          "p50": 31,
+          "p90": 33,
+          "p97_5": 37,
+          "max": 54
+        },
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "status2xx": 580
+      }
+    },
+    {
+      "name": "com cache",
+      "cache": "on",
+      "stats": {
+        "uptimeSec": 3,
+        "requests": 600,
+        "errors": 0,
+        "cache": {
+          "exactHits": 240,
+          "semanticHits": 120,
+          "misses": 240,
+          "hitRate": 0.6
+        },
+        "latencyMs": {
+          "p50": 0.2935099999999693,
+          "p95": 31.018872999999985,
+          "samples": 600
+        },
+        "cost": {
+          "usd": 0.006686,
+          "savedUsd": 0.010575
+        },
+        "fallbacks": 0,
+        "quotaRejects": 0,
+        "guardrails": {
+          "blocked": 0,
+          "redactions": 0
+        },
+        "providers": {
+          "mock": {
+            "upstreamCalls": 240,
+            "cacheServes": 360,
+            "errors": 0,
+            "circuit": "closed",
+            "latencyMs": {
+              "p50": 29.96965399999999,
+              "p95": 30.86165400000027,
+              "samples": 240
+            },
+            "costUsd": 0.006686,
+            "savedUsd": 0.010575
+          }
+        }
+      },
+      "classification": {
+        "responses": 600,
+        "httpErrors": 0,
+        "byKind": {
+          "primeira": {
+            "requests": 20,
+            "exact": 0,
+            "semantic": 0,
+            "miss": 20,
+            "other": 0
+          },
+          "exata": {
+            "requests": 240,
+            "exact": 240,
+            "semantic": 0,
+            "miss": 0,
+            "other": 0
+          },
+          "parafrase": {
+            "requests": 120,
+            "exact": 0,
+            "semantic": 120,
+            "miss": 0,
+            "other": 0
+          },
+          "unica": {
+            "requests": 220,
+            "exact": 0,
+            "semantic": 0,
+            "miss": 220,
+            "other": 0
+          }
+        },
+        "semanticTruePositives": 120,
+        "semanticFalsePositives": 0,
+        "falsePositiveExamples": []
+      },
+      "clientBurst": {
+        "requests": 580,
+        "durationSec": 0.45,
+        "requestsPerSec": 1288.888888888889,
+        "latencyMs": {
+          "average": 12.38,
+          "p50": 1,
+          "p90": 31,
+          "p97_5": 33,
+          "max": 50
+        },
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "status2xx": 580
+      }
+    }
+  ]
+}

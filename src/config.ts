@@ -1,0 +1,185 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { DEFAULT_SEMANTIC_THRESHOLD } from "./cache/embeddings.js";
+import type { ApiKey } from "./types.js";
+
+export interface AppConfig {
+  host: string;
+  port: number;
+  nodeEnv: string;
+  logLevel: string;
+  redisUrl: string;
+  keys: ApiKey[];
+  publicStats: boolean;
+  circuitFailureThreshold: number;
+  circuitResetMs: number;
+  cacheTtlSeconds: number;
+  exactCacheEnabled: boolean;
+  semanticCacheEnabled: boolean;
+  semanticThreshold: number;
+  semanticMaxEntries: number;
+  mockLatencyMs: number;
+  providerTimeoutMs: number;
+  defaultMaxTokens: number;
+  guardrailMode: "off" | "redact" | "block";
+  otelEndpoint: string;
+  otelServiceName: string;
+  langfusePublicKey: string;
+  langfuseSecretKey: string;
+  langfuseBaseUrl: string;
+  langfuseSendContent: boolean;
+  openaiApiKey: string;
+  openaiBaseUrl: string;
+  anthropicApiKey: string;
+  geminiApiKey: string;
+  groqApiKey: string;
+  groqBaseUrl: string;
+}
+
+function read(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
+  const value = env[name];
+  if (value === undefined || value.trim() === "") return fallback;
+  return value.trim();
+}
+
+function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`Variavel ${name} precisa ser numerica.`);
+  }
+  return parsed;
+}
+
+function readBool(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  if (raw === "true" || raw === "1") return true;
+  if (raw === "false" || raw === "0") return false;
+  throw new Error(`Variavel ${name} precisa ser true ou false.`);
+}
+
+export function keyId(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex").slice(0, 16);
+}
+
+export function parseKeys(raw: string | undefined, nodeEnv: string): ApiKey[] {
+  const trimmed = raw?.trim() ?? "";
+  const value = trimmed || (nodeEnv === "production" ? "" : "sk-demo-lucas:lucas:5:600");
+  if (!value) {
+    throw new Error("GATEWAY_KEYS e obrigatorio quando NODE_ENV=production.");
+  }
+
+  const entries: Array<{ secret: string; userId: string; dailyBudgetUsd: number; rpm: number }> = [];
+  if (value.startsWith("[")) {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) throw new Error("GATEWAY_KEYS em JSON precisa ser uma lista.");
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") throw new Error("Item de GATEWAY_KEYS invalido.");
+      const record = item as Record<string, unknown>;
+      entries.push({
+        secret: String(record.key ?? record.secret ?? ""),
+        userId: String(record.userId ?? ""),
+        dailyBudgetUsd: Number(record.dailyBudgetUsd),
+        rpm: Number(record.rpm),
+      });
+    }
+  } else {
+    for (const part of value.split(",")) {
+      const bits = part.trim().split(":");
+      if (bits.length !== 4) {
+        throw new Error(
+          "GATEWAY_KEYS usa o formato secret:usuario:orcamentoDiarioUsd:pedidosPorMinuto, separado por virgula.",
+        );
+      }
+      const [secret, userId, budget, rpm] = bits;
+      entries.push({
+        secret: secret ?? "",
+        userId: userId ?? "",
+        dailyBudgetUsd: Number(budget),
+        rpm: Number(rpm),
+      });
+    }
+  }
+
+  return entries.map((entry) => {
+    if (!entry.secret || !entry.userId) throw new Error("Chave e usuario sao obrigatorios em GATEWAY_KEYS.");
+    if (!Number.isFinite(entry.dailyBudgetUsd) || entry.dailyBudgetUsd < 0) {
+      throw new Error(`Orcamento invalido para a chave do usuario ${entry.userId}.`);
+    }
+    if (!Number.isInteger(entry.rpm) || entry.rpm <= 0) {
+      throw new Error(`Pedidos por minuto invalidos para a chave do usuario ${entry.userId}.`);
+    }
+    return {
+      id: keyId(entry.secret),
+      secret: entry.secret,
+      userId: entry.userId,
+      dailyBudgetUsd: entry.dailyBudgetUsd,
+      rpm: entry.rpm,
+    };
+  });
+}
+
+export function secretsMatch(left: string, right: string): boolean {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+export function authenticate(authorization: string | undefined, keys: ApiKey[]): ApiKey {
+  if (!authorization?.startsWith("Bearer ")) {
+    const error = new Error("Informe a chave no cabecalho Authorization: Bearer.");
+    error.name = "AuthMissing";
+    throw error;
+  }
+  const token = authorization.slice("Bearer ".length).trim();
+  const found = keys.find((key) => secretsMatch(key.secret, token));
+  if (!found) {
+    const error = new Error("Chave de API invalida.");
+    error.name = "AuthInvalid";
+    throw error;
+  }
+  return found;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const nodeEnv = read(env, "NODE_ENV", "development");
+  const guardrailMode = read(env, "GUARDRAIL_MODE", "redact");
+  if (guardrailMode !== "off" && guardrailMode !== "redact" && guardrailMode !== "block") {
+    throw new Error("GUARDRAIL_MODE precisa ser off, redact ou block.");
+  }
+
+  return {
+    host: read(env, "HOST", "0.0.0.0"),
+    port: readInt(env, "PORT", 8080),
+    nodeEnv,
+    logLevel: read(env, "LOG_LEVEL", "info"),
+    redisUrl: read(env, "REDIS_URL", ""),
+    keys: parseKeys(env.GATEWAY_KEYS, nodeEnv),
+    publicStats: readBool(env, "GATEWAY_PUBLIC_STATS", nodeEnv !== "production"),
+    circuitFailureThreshold: readInt(env, "CIRCUIT_FAILURE_THRESHOLD", 5),
+    circuitResetMs: readInt(env, "CIRCUIT_RESET_MS", 30_000),
+    cacheTtlSeconds: readInt(env, "CACHE_TTL_SECONDS", 600),
+    exactCacheEnabled: readBool(env, "EXACT_CACHE_ENABLED", true),
+    semanticCacheEnabled: readBool(env, "SEMANTIC_CACHE_ENABLED", true),
+    semanticThreshold: readInt(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD),
+    semanticMaxEntries: readInt(env, "SEMANTIC_MAX_ENTRIES", 2000),
+    mockLatencyMs: readInt(env, "MOCK_LATENCY_MS", 25),
+    providerTimeoutMs: readInt(env, "PROVIDER_TIMEOUT_MS", 20_000),
+    defaultMaxTokens: readInt(env, "DEFAULT_MAX_TOKENS", 256),
+    guardrailMode,
+    otelEndpoint: read(env, "OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+    otelServiceName: read(env, "OTEL_SERVICE_NAME", "llm-gateway"),
+    langfusePublicKey: read(env, "LANGFUSE_PUBLIC_KEY", ""),
+    langfuseSecretKey: read(env, "LANGFUSE_SECRET_KEY", ""),
+    langfuseBaseUrl: read(env, "LANGFUSE_BASE_URL", "https://cloud.langfuse.com"),
+    langfuseSendContent: readBool(env, "LANGFUSE_SEND_CONTENT", false),
+    openaiApiKey: read(env, "OPENAI_API_KEY", ""),
+    openaiBaseUrl: read(env, "OPENAI_BASE_URL", "https://api.openai.com/v1"),
+    anthropicApiKey: read(env, "ANTHROPIC_API_KEY", ""),
+    geminiApiKey: read(env, "GEMINI_API_KEY", ""),
+    groqApiKey: read(env, "GROQ_API_KEY", ""),
+    groqBaseUrl: read(env, "GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+  };
+}
