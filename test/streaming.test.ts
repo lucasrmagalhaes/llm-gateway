@@ -320,6 +320,53 @@ describe("streaming", () => {
   });
 });
 
+describe("desconexao antes do primeiro pedaco", () => {
+  it("cancela o provedor, devolve a reserva e nao tenta a reserva seguinte", async () => {
+    const called: string[] = [];
+    let upstreamSignal: AbortSignal | null | undefined;
+    const fetchImpl: typeof fetch = (input, init) => {
+      called.push(String(input));
+      upstreamSignal = init?.signal;
+      // Provedor que aceita a conexão e não responde nada até ser cancelado.
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(Object.assign(new Error("abortado"), { name: "AbortError" })),
+        );
+      });
+    };
+    const app = await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl });
+    try {
+      await app.listen({ host: "127.0.0.1", port: 0 });
+      const { port } = app.server.address() as AddressInfo;
+      const client = http.request({
+        host: "127.0.0.1",
+        port,
+        path: "/v1/chat/completions",
+        method: "POST",
+        headers: { authorization: `Bearer ${DEMO_KEY}`, "content-type": "application/json" },
+      });
+      client.on("error", () => undefined);
+      client.end(JSON.stringify(ask("gpt-4o-mini", "oi")));
+      await expect.poll(() => called.length, { timeout: 2000 }).toBe(1);
+      client.destroy();
+
+      await expect.poll(() => upstreamSignal?.aborted, { timeout: 2000 }).toBe(true);
+      const stats = async () => (await app.inject({ method: "GET", url: "/v1/gateway/stats" })).json();
+      await expect.poll(async () => (await stats()).errors, { timeout: 2000 }).toBe(1);
+      expect(called).toHaveLength(1);
+      expect((await stats()).providers.openai.circuit).toBe("closed");
+      const budget = await app.inject({
+        method: "GET",
+        url: "/v1/gateway/budget",
+        headers: { authorization: `Bearer ${DEMO_KEY}` },
+      });
+      expect(budget.json().spentUsd).toBe(0);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
 describe("leitor de SSE", () => {
   it("le evento, dados em varias linhas e ignora comentarios", () => {
     expect(parseSseBlock("event: ping\ndata: {}")).toEqual({ event: "ping", data: "{}" });

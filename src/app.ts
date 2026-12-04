@@ -245,11 +245,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     };
 
     if (parsed.data.stream) {
-      const stream = await handleChatStream(deps, apiKey, chatRequest, chatHeaders);
-      // Se o cliente fechar a conexão no meio, a chamada ao provedor é cancelada.
+      // Se o cliente fechar a conexão, antes ou depois do primeiro pedaço, a chamada ao provedor é cancelada.
+      const disconnect = new AbortController();
       reply.raw.on("close", () => {
-        if (!reply.raw.writableFinished) stream.abort();
+        if (!reply.raw.writableFinished) disconnect.abort();
       });
+      const stream = await handleChatStream(deps, apiKey, chatRequest, chatHeaders, disconnect.signal);
       return reply
         .headers(stream.headers)
         .header("content-type", "text/event-stream; charset=utf-8")

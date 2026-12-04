@@ -11,8 +11,23 @@ import { endSpan, startSpan } from "../observability/otel.js";
 import type { FetchImpl } from "../providers/http.js";
 import type { BudgetService, Reservation } from "../quota/budget.js";
 import type { BreakerRegistry, Clock } from "../routing/circuit-breaker.js";
-import { completeWithFallback, type RouteOptions, resolveChain, streamWithFallback } from "../routing/router.js";
-import type { ApiKey, Attempt, CacheKind, CatalogModel, ChatMessage, CompletionResult, Provider } from "../types.js";
+import {
+  completeWithFallback,
+  type RouteOptions,
+  resolveChain,
+  type StreamRoute,
+  streamWithFallback,
+} from "../routing/router.js";
+import type {
+  ApiKey,
+  Attempt,
+  CacheKind,
+  CatalogModel,
+  ChatMessage,
+  CompletionResult,
+  Provider,
+  StreamEvent,
+} from "../types.js";
 import { costNano, nanoToUsd } from "../util/money.js";
 import { estimatePromptTokens } from "../util/tokens.js";
 
@@ -37,8 +52,6 @@ export interface ChatStreamResult {
   headers: Record<string, string>;
   /** Quadros de Server-Sent Events já serializados, terminando em `data: [DONE]`. */
   frames: AsyncGenerator<string>;
-  /** Cancela a chamada ao provedor. O gateway cobra o que já foi gerado. */
-  abort(): void;
 }
 
 export interface ChatDeps {
@@ -319,6 +332,8 @@ export async function handleChatStream(
   apiKey: ApiKey,
   request: ChatRequest,
   headers: ChatHeaders,
+  /** Abortado quando o cliente fecha a conexão. Cancela a chamada ao provedor e acerta a cota. */
+  disconnect: AbortSignal,
 ): Promise<ChatStreamResult> {
   const span = startSpan("chat.completion", {
     "gen_ai.operation.name": "chat",
@@ -326,7 +341,6 @@ export async function handleChatStream(
     "gateway.stream": true,
   });
   const started = performance.now();
-  const abort = new AbortController();
   let redactions = 0;
   try {
     const prepared = await prepare(deps, apiKey, request, headers);
@@ -340,7 +354,6 @@ export async function handleChatStream(
       endSpan(span);
       return {
         headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
-        abort: () => abort.abort(),
         frames: (async function* cachedFrames() {
           yield chunk(outcome.servedModel, { role: "assistant", content: "" });
           yield chunk(outcome.servedModel, { content: outcome.result.content });
@@ -352,19 +365,27 @@ export async function handleChatStream(
 
     const { route } = prepared;
     const reservation = await deps.budget.reserve(apiKey, estimateUsd(route.chain, prepared.messages, route.maxTokens));
-    let routed: Awaited<ReturnType<typeof streamWithFallback>>;
+    let routed: StreamRoute;
     try {
-      routed = await streamWithFallback({ ...route, signal: abort.signal });
+      routed = await streamWithFallback({ ...route, signal: disconnect });
     } catch (error) {
       await deps.budget.refund(reservation);
       throw error;
     }
 
-    return {
-      headers: baseHeaders(routed.provider, "miss", prepared.rpm),
-      abort: () => abort.abort(),
-      frames: liveFrames({ deps, span, apiKey, request, prepared, reservation, routed, abort, started, chunk }),
-    };
+    const live = new LiveStream({
+      deps,
+      span,
+      apiKey,
+      request,
+      prepared,
+      reservation,
+      routed,
+      disconnect,
+      started,
+      chunk,
+    });
+    return { headers: baseHeaders(routed.provider, "miss", prepared.rpm), frames: live.frames() };
   } catch (error) {
     recordRejection(deps, error, redactions, started);
     endSpan(span, error);
@@ -372,104 +393,56 @@ export async function handleChatStream(
   }
 }
 
-async function* liveFrames(context: {
+interface LiveContext {
   deps: ChatDeps;
   span: Span;
   apiKey: ApiKey;
   request: ChatRequest;
   prepared: Prepared;
   reservation: Reservation;
-  routed: Awaited<ReturnType<typeof streamWithFallback>>;
-  abort: AbortController;
+  routed: StreamRoute;
+  disconnect: AbortSignal;
   started: number;
   chunk: ChunkFactory;
-}): AsyncGenerator<string> {
-  const { deps, span, apiKey, request, prepared, reservation, routed, abort, started, chunk } = context;
-  const model = routed.model;
-  // No modo block a resposta só pode ser liberada inteira, então o texto é retido até o fim.
-  const mode = deps.guardrails.mode;
-  const redactor = mode === "redact" ? new StreamRedactor() : null;
-  let raw = "";
-  let content = "";
-  let redactions = prepared.redactions;
-  let finished = false;
-  let failure: unknown;
+}
 
-  try {
-    yield chunk(model.id, { role: "assistant", content: "" });
-    let done:
-      | { finishReason: "stop" | "length"; promptTokens: number; completionTokens: number; upstreamModel: string }
-      | undefined;
-    for await (const event of routed.events) {
-      if (event.type === "done") {
-        done = event;
-        continue;
-      }
-      raw += event.text;
-      const visible = mode === "block" ? "" : redactor ? redactor.push(event.text) : event.text;
-      if (visible) {
-        content += visible;
-        yield chunk(model.id, { content: visible });
-      }
-    }
+/** Um stream já comprometido com um provedor: repassa os pedaços e acerta as contas no fim. */
+class LiveStream {
+  /** Texto bruto do provedor, base da estimativa de custo de um stream interrompido. */
+  private raw = "";
+  private redactions: number;
+  private started = false;
+  private settled = false;
 
-    let tail = "";
-    if (mode === "block") {
-      const output = deps.guardrails.inspectOutput(raw);
-      redactions += output.redactions;
-      tail = output.content;
-    } else if (redactor) {
-      tail = redactor.flush();
-      redactions += redactor.redactions;
-    }
-    if (tail) {
-      content += tail;
-      yield chunk(model.id, { content: tail });
-    }
+  constructor(private readonly context: LiveContext) {
+    this.redactions = context.prepared.redactions;
+    // Se o cliente desistir antes de o corpo do gerador começar a rodar, o finally dele nunca
+    // executa. Este ouvinte garante o acerto de contas nesse caso.
+    context.disconnect.addEventListener(
+      "abort",
+      () => {
+        if (!this.started) void this.settleInterrupted(new Error("stream cancelado pelo cliente"));
+      },
+      { once: true },
+    );
+    if (context.disconnect.aborted) void this.settleInterrupted(new Error("stream cancelado pelo cliente"));
+  }
 
-    const result: CompletionResult = {
-      content,
-      finishReason: done?.finishReason ?? "stop",
-      promptTokens: done?.promptTokens ?? estimatePromptTokens(prepared.messages),
-      completionTokens: done?.completionTokens ?? Math.max(1, Math.ceil(raw.length / 4)),
-      provider: routed.provider,
-      upstreamModel: done?.upstreamModel ?? model.upstreamModel,
-    };
-    const actualNano = modelCostNano(model, result.promptTokens, result.completionTokens);
-    await deps.budget.adjust(reservation, nanoToUsd(actualNano));
-    if (!routed.fellback && prepared.cacheEnabled) {
-      await deps.cache.save(prepared.lookup, model, result);
-    }
-    const outcome: Outcome = {
-      result,
-      servedModel: model.id,
-      cache: "miss",
-      costNano: actualNano,
-      savedNano: 0,
-      fellback: routed.fellback,
-      attempts: routed.attempts,
-      redactions,
-      latencyMs: Math.max(0, performance.now() - started),
-    };
-    recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
-    finished = true;
-    yield finalChunk(chunk, request, outcome);
-    yield DONE_FRAME;
-  } catch (error) {
-    failure = error;
-    if (!abort.signal.aborted) {
-      // O que estava retido pelo redator já foi gerado: sai, redigido, antes do aviso de erro.
-      const tail = redactor?.flush();
-      if (tail) yield chunk(model.id, { content: tail });
-      const message = error instanceof Error ? error.message : "Falha no stream.";
-      yield sseFrame({ error: { message, type: "api_error", code: "upstream_stream_error" } });
-    }
-  } finally {
-    if (!finished) {
-      // Stream interrompido, pelo provedor ou pelo cliente. O provedor cobra o que já gerou,
-      // então a reserva é ajustada para uma estimativa do parcial em vez de ser devolvida inteira.
-      abort.abort();
-      const partialNano = modelCostNano(model, estimatePromptTokens(prepared.messages), Math.ceil(raw.length / 4));
+  /**
+   * Stream interrompido, pelo provedor ou pelo cliente. O provedor cobra o que já gerou,
+   * então a reserva é ajustada para uma estimativa do parcial em vez de ser devolvida inteira.
+   */
+  private async settleInterrupted(cause: unknown): Promise<void> {
+    if (this.settled) return;
+    this.settled = true;
+    const { deps, prepared, reservation, routed, span, started } = this.context;
+    try {
+      await routed.events.return(undefined);
+      const partialNano = modelCostNano(
+        routed.model,
+        estimatePromptTokens(prepared.messages),
+        Math.ceil(this.raw.length / 4),
+      );
       await deps.budget.adjust(reservation, nanoToUsd(partialNano));
       deps.metrics.record({
         ok: false,
@@ -479,11 +452,98 @@ async function* liveFrames(context: {
         costNano: partialNano,
         savedNano: 0,
         fellback: routed.fellback,
-        redactions,
+        redactions: this.redactions,
         attempts: routed.attempts,
       });
+    } finally {
+      endSpan(span, cause);
     }
-    endSpan(span, finished ? undefined : (failure ?? new Error("stream cancelado pelo cliente")));
+  }
+
+  async *frames(): AsyncGenerator<string> {
+    const { deps, span, apiKey, request, prepared, reservation, routed, disconnect, started, chunk } = this.context;
+    if (this.settled) return;
+    this.started = true;
+    const model = routed.model;
+    // No modo block a resposta só pode ser liberada inteira, então o texto é retido até o fim.
+    const mode = deps.guardrails.mode;
+    const redactor = mode === "redact" ? new StreamRedactor() : null;
+    let content = "";
+    let finished = false;
+    let failure: unknown;
+
+    try {
+      yield chunk(model.id, { role: "assistant", content: "" });
+      let done: Extract<StreamEvent, { type: "done" }> | undefined;
+      for await (const event of routed.events) {
+        if (event.type === "done") {
+          done = event;
+          continue;
+        }
+        this.raw += event.text;
+        const visible = mode === "block" ? "" : redactor ? redactor.push(event.text) : event.text;
+        if (visible) {
+          content += visible;
+          yield chunk(model.id, { content: visible });
+        }
+      }
+
+      let tail = "";
+      if (mode === "block") {
+        const output = deps.guardrails.inspectOutput(this.raw);
+        this.redactions += output.redactions;
+        tail = output.content;
+      } else if (redactor) {
+        tail = redactor.flush();
+        this.redactions += redactor.redactions;
+      }
+      if (tail) {
+        content += tail;
+        yield chunk(model.id, { content: tail });
+      }
+
+      const result: CompletionResult = {
+        content,
+        finishReason: done?.finishReason ?? "stop",
+        promptTokens: done?.promptTokens ?? estimatePromptTokens(prepared.messages),
+        completionTokens: done?.completionTokens ?? Math.max(1, Math.ceil(this.raw.length / 4)),
+        provider: routed.provider,
+        upstreamModel: done?.upstreamModel ?? model.upstreamModel,
+      };
+      const actualNano = modelCostNano(model, result.promptTokens, result.completionTokens);
+      await deps.budget.adjust(reservation, nanoToUsd(actualNano));
+      if (!routed.fellback && prepared.cacheEnabled) {
+        await deps.cache.save(prepared.lookup, model, result);
+      }
+      const outcome: Outcome = {
+        result,
+        servedModel: model.id,
+        cache: "miss",
+        costNano: actualNano,
+        savedNano: 0,
+        fellback: routed.fellback,
+        attempts: routed.attempts,
+        redactions: this.redactions,
+        latencyMs: Math.max(0, performance.now() - started),
+      };
+      recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
+      this.settled = true;
+      finished = true;
+      endSpan(span);
+      yield finalChunk(chunk, request, outcome);
+      yield DONE_FRAME;
+    } catch (error) {
+      failure = error;
+      if (!disconnect.aborted && !finished) {
+        // O que estava retido pelo redator já foi gerado: sai, redigido, antes do aviso de erro.
+        const tail = redactor?.flush();
+        if (tail) yield chunk(model.id, { content: tail });
+        const message = error instanceof Error ? error.message : "Falha no stream.";
+        yield sseFrame({ error: { message, type: "api_error", code: "upstream_stream_error" } });
+      }
+    } finally {
+      if (!finished) await this.settleInterrupted(failure ?? new Error("stream cancelado pelo cliente"));
+    }
   }
 }
 

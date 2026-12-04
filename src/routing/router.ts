@@ -117,6 +117,7 @@ function asProviderError(error: unknown, provider: string): ProviderError {
 async function runChain<T>(
   options: RouteOptions,
   attempt: (provider: Provider, call: ProviderCall, model: CatalogModel) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<{ value: T; model: CatalogModel; attempts: Attempt[]; fellback: boolean }> {
   const attempts: Attempt[] = [];
   let lastError: ProviderError | undefined;
@@ -156,6 +157,13 @@ async function runChain<T>(
       });
       return { value, model, attempts, fellback: isFallback(options.requested, model, attempts) };
     } catch (error) {
+      if (signal?.aborted) {
+        // Quem desistiu foi o cliente. Não é falha do provedor nem motivo para tentar o próximo.
+        breaker.recordInconclusive();
+        const closed = new GatewayError(499, "O cliente fechou a conexao.", "api_error", "client_closed");
+        closed.attempts = attempts;
+        throw closed;
+      }
       const providerError = asProviderError(error, model.provider);
       if (providerError.tripCircuit) breaker.recordFailure();
       else breaker.recordInconclusive();
@@ -213,10 +221,14 @@ export interface StreamRoute {
  * Por isso a função espera o primeiro evento de cada provedor antes de se comprometer com ele.
  */
 export async function streamWithFallback(options: RouteOptions & { signal: AbortSignal }): Promise<StreamRoute> {
-  const routed = await runChain(options, async (provider, call) => {
-    const iterator = provider.stream({ ...call, signal: options.signal })[Symbol.asyncIterator]();
-    return { iterator, first: await iterator.next() };
-  });
+  const routed = await runChain(
+    options,
+    async (provider, call) => {
+      const iterator = provider.stream({ ...call, signal: options.signal })[Symbol.asyncIterator]();
+      return { iterator, first: await iterator.next() };
+    },
+    options.signal,
+  );
   const { iterator, first } = routed.value;
   const breaker = options.breakers.get(routed.model.provider);
 
