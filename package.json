@@ -5,11 +5,11 @@
   "description": "Gateway de LLM compativel com a API de chat da OpenAI, com fallback, disjuntor, cota, cache e observabilidade.",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "start": "node dist/index.js",
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "start": "node --env-file-if-exists=.env dist/index.js",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "biome check .",
@@ -18,7 +18,8 @@
     "test:coverage": "vitest run --coverage",
     "load": "LOAD_OUTPUT=benchmark/latest.json tsx scripts/load-test.ts",
     "load:ci": "LOAD_AMOUNT=120 LOAD_CONNECTIONS=8 MOCK_LATENCY_MS=5 tsx scripts/load-test.ts",
-    "eval:semantic": "EVAL_OUTPUT=eval/results/semantic-cache.json tsx scripts/eval-semantic.ts"
+    "eval:semantic": "EVAL_OUTPUT=eval/results/semantic-cache.json tsx scripts/eval-semantic.ts",
+    "check": "npm run lint && npm run typecheck && npm run test:coverage && npm run build"
   },
   "dependencies": {
     "@opentelemetry/api": "~1.9.0",
@@ -37,5 +38,6 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
-  }
+  },
+  "license": "MIT"
 }
