@@ -117,6 +117,10 @@ Defeitos que a própria revisão encontrou e corrigiu, todos com teste:
 
 Estado ao fim da segunda rodada: 181 testes passam (1 pulado, Redis), 95,3% de statements e 84,1% de branches, `npm run check` e `npm run load:ci` com saída 0, `npm audit` sem avisos.
 
+### Revisão final em clone limpo
+
+Clonei a branch num diretório vazio e segui o README do zero: `npm ci` (0 vulnerabilidades), `npm run check` (181 testes, saída 0), `npm run eval:semantic`, `npm run load:ci` (60% de acerto, zero resposta errada) e os exemplos de `curl` contra `npm run dev` sem chave de provedor: resposta 200, repetição servida pelo cache exato, `stream: true` em SSE, modelo `auto` caindo no mock, painel e `/metrics` no ar. Nada divergiu do que o README afirma.
+
 ## Pendências
 
 - **Não validado nesta máquina:** Dockerfile, Compose e devcontainer (sem Docker), `Makefile` (sem `make`), o teste do store Redis (sem Redis) e o workflow do GitHub Actions. Foram revisados por leitura.
