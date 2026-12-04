@@ -71,6 +71,8 @@ export class Metrics {
   costNano = 0;
   savedNano = 0;
   private readonly latency = new LatencyWindow(4096);
+  /** Histograma cumulativo desde o início (ou o último reset). Só cresce, como o Prometheus espera. */
+  private readonly histogram = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 };
   private readonly providers = new Map<string, ProviderBucket>();
 
   private bucket(name: string): ProviderBucket {
@@ -94,7 +96,14 @@ export class Metrics {
     if (event.fellback) this.fallbacks += 1;
     this.costNano += event.costNano;
     this.savedNano += event.savedNano;
-    if (event.ok) this.latency.add(event.latencyMs);
+    if (event.ok) {
+      this.latency.add(event.latencyMs);
+      this.histogram.sum += event.latencyMs;
+      this.histogram.count += 1;
+      BUCKETS.forEach((limit, index) => {
+        if (event.latencyMs <= limit) this.histogram.buckets[index] = (this.histogram.buckets[index] ?? 0) + 1;
+      });
+    }
 
     if (event.cache !== "miss") {
       const provider = this.bucket(event.provider || "cache");
@@ -128,6 +137,9 @@ export class Metrics {
     this.costNano = 0;
     this.savedNano = 0;
     this.latency.reset();
+    this.histogram.buckets.fill(0);
+    this.histogram.sum = 0;
+    this.histogram.count = 0;
     this.providers.clear();
   }
 
@@ -180,42 +192,67 @@ export class Metrics {
     };
   }
 
+  /** Formato de exposição de texto do Prometheus (versão 0.0.4). */
   prometheus(circuits: Record<string, CircuitState>): string {
     const lines: string[] = [];
-    const gauge = (name: string, help: string, value: number) => {
-      lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`, `${name} ${value}`);
+    const metric = (type: "counter" | "gauge", name: string, help: string, samples: Array<[labels: string, value: number]>) => {
+      lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
+      for (const [labels, value] of samples) lines.push(`${name}${labels} ${value}`);
     };
-    gauge("llm_gateway_requests_total", "Pedidos de chat recebidos", this.requests);
-    gauge("llm_gateway_errors_total", "Pedidos que terminaram em erro", this.errors);
-    gauge("llm_gateway_cache_exact_hits_total", "Acertos de cache exato", this.exactHits);
-    gauge("llm_gateway_cache_semantic_hits_total", "Acertos de cache semantico", this.semanticHits);
-    gauge("llm_gateway_cache_misses_total", "Pedidos sem cache", this.misses);
-    gauge("llm_gateway_fallbacks_total", "Pedidos atendidos por um provedor seguinte", this.fallbacks);
-    gauge("llm_gateway_quota_rejected_total", "Pedidos recusados por cota", this.quotaRejects);
-    gauge("llm_gateway_cost_usd_total", "Custo estimado cobrado", nanoToUsd(this.costNano));
-    gauge("llm_gateway_cost_saved_usd_total", "Custo estimado evitado pelo cache", nanoToUsd(this.savedNano));
+    const counter = (name: string, help: string, value: number) => metric("counter", name, help, [["", value]]);
+
+    counter("llm_gateway_requests_total", "Pedidos de chat recebidos", this.requests);
+    counter("llm_gateway_errors_total", "Pedidos que terminaram em erro", this.errors);
+    metric("counter", "llm_gateway_cache_requests_total", "Pedidos por resultado do cache", [
+      ['{result="exact"}', this.exactHits],
+      ['{result="semantic"}', this.semanticHits],
+      ['{result="miss"}', this.misses],
+    ]);
+    counter("llm_gateway_fallbacks_total", "Pedidos atendidos por um provedor de reserva", this.fallbacks);
+    counter("llm_gateway_quota_rejected_total", "Pedidos recusados por cota", this.quotaRejects);
+    counter("llm_gateway_guardrail_blocked_total", "Pedidos bloqueados pelos guardrails", this.guardrailBlocks);
+    counter("llm_gateway_guardrail_redactions_total", "Trechos redigidos pelos guardrails", this.guardrailRedactions);
+    counter("llm_gateway_cost_usd_total", "Custo estimado cobrado", nanoToUsd(this.costNano));
+    counter("llm_gateway_cost_saved_usd_total", "Custo estimado evitado pelo cache", nanoToUsd(this.savedNano));
+
+    const providers = [...this.providers.entries()];
+    const label = (name: string) => `{provider="${name}"}`;
+    metric(
+      "counter",
+      "llm_gateway_provider_calls_total",
+      "Chamadas feitas a cada provedor",
+      providers.map(([name, bucket]) => [label(name), bucket.upstreamCalls]),
+    );
+    metric(
+      "counter",
+      "llm_gateway_provider_errors_total",
+      "Chamadas a cada provedor que falharam",
+      providers.map(([name, bucket]) => [label(name), bucket.errors]),
+    );
 
     lines.push(
-      "# HELP llm_gateway_latency_ms Latencia dos pedidos bem sucedidos na janela recente (ate 4096 amostras)",
+      "# HELP llm_gateway_latency_ms Latencia dos pedidos bem sucedidos, em milissegundos",
       "# TYPE llm_gateway_latency_ms histogram",
     );
-    const samples = this.latency.values();
-    const sum = samples.reduce((total, value) => total + value, 0);
-    for (const bucket of BUCKETS) {
-      const count = samples.filter((value) => value <= bucket).length;
-      lines.push(`llm_gateway_latency_ms_bucket{le="${bucket}"} ${count}`);
-    }
-    lines.push(`llm_gateway_latency_ms_bucket{le="+Inf"} ${samples.length}`);
-    lines.push(`llm_gateway_latency_ms_sum ${sum}`);
-    lines.push(`llm_gateway_latency_ms_count ${samples.length}`);
-    lines.push(`llm_gateway_latency_ms_p50 ${this.latency.p50() ?? 0}`);
-    lines.push(`llm_gateway_latency_ms_p95 ${this.latency.p95() ?? 0}`);
+    BUCKETS.forEach((limit, index) => {
+      lines.push(`llm_gateway_latency_ms_bucket{le="${limit}"} ${this.histogram.buckets[index] ?? 0}`);
+    });
+    lines.push(`llm_gateway_latency_ms_bucket{le="+Inf"} ${this.histogram.count}`);
+    lines.push(`llm_gateway_latency_ms_sum ${this.histogram.sum}`);
+    lines.push(`llm_gateway_latency_ms_count ${this.histogram.count}`);
 
-    lines.push("# HELP llm_gateway_circuit Estado do disjuntor: 0 fechado, 1 meio aberto, 2 aberto", "# TYPE llm_gateway_circuit gauge");
+    metric("gauge", "llm_gateway_latency_window_ms", "Percentil nearest-rank na janela dos ultimos 4096 pedidos bem sucedidos", [
+      ['{quantile="0.5"}', this.latency.p50() ?? 0],
+      ['{quantile="0.95"}', this.latency.p95() ?? 0],
+    ]);
+
     const circuitValue: Record<CircuitState, number> = { closed: 0, half_open: 1, open: 2 };
-    for (const [provider, state] of Object.entries(circuits)) {
-      lines.push(`llm_gateway_circuit{provider="${provider}"} ${circuitValue[state]}`);
-    }
+    metric(
+      "gauge",
+      "llm_gateway_circuit_state",
+      "Estado do disjuntor: 0 fechado, 1 meio aberto, 2 aberto",
+      Object.entries(circuits).map(([provider, state]) => [label(provider), circuitValue[state]]),
+    );
     return `${lines.join("\n")}\n`;
   }
 }

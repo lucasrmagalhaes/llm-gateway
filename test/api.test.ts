@@ -180,6 +180,7 @@ describe("API compativel com chat completions", () => {
     const metrics = await app.inject({ method: "GET", url: "/metrics" });
     expect(metrics.body).toContain("llm_gateway_requests_total");
     expect(metrics.body).toContain('llm_gateway_latency_ms_bucket{le="5"}');
+    expect(metrics.headers["content-type"]).toContain("text/plain");
 
     const dashboard = await app.inject({ method: "GET", url: "/" });
     expect(dashboard.statusCode).toBe(200);

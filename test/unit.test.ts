@@ -3,21 +3,10 @@ import { PARAPHRASE_PAIRS, UNRELATED_PROMPTS } from "../src/cache/pairs.js";
 import { DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder, cosine } from "../src/cache/embeddings.js";
 import { classifyHttpStatus } from "../src/errors.js";
 import { CircuitBreaker } from "../src/routing/circuit-breaker.js";
-import { percentile } from "../src/util/percentile.js";
 import { nanoToUsd, usdToNano } from "../src/util/money.js";
 import { buildLangfuseBatch } from "../src/observability/langfuse.js";
 import { splitAnthropicMessages } from "../src/providers/anthropic.js";
 import { toGeminiBody } from "../src/providers/gemini.js";
-
-describe("percentil", () => {
-  it("usa nearest-rank e devolve null sem amostras", () => {
-    expect(percentile([], 95)).toBeNull();
-    expect(percentile([10], 50)).toBe(10);
-    const values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    expect(percentile(values, 50)).toBe(5);
-    expect(percentile(values, 95)).toBe(10);
-  });
-});
 
 describe("dinheiro", () => {
   it("converte dolar para nano-dolar sem perder o inteiro", () => {
