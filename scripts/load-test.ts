@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import { buildApp } from "../src/app.js";
 import {
@@ -124,6 +124,7 @@ async function main(): Promise<void> {
       GATEWAY_PUBLIC_STATS: "true",
       MOCK_LATENCY_MS: String(mockLatencyMs),
       CACHE_TTL_SECONDS: "3600",
+      SEMANTIC_CACHE_ENABLED: "true",
       GUARDRAIL_MODE: "redact",
     },
   });
@@ -165,7 +166,7 @@ async function main(): Promise<void> {
         savingsRatio: uncached.stats.cost.usd === 0 ? null : savingsVsUncachedUsd / uncached.stats.cost.usd,
       },
       method: [
-        "O servidor sobe em processo local com store em memoria e o provedor mock. Nao ha chave de provedor.",
+        "O servidor sobe em processo local com store em memoria e o provedor mock. Nao ha chave de provedor. O cache semantico, desligado por padrao, e ligado com SEMANTIC_CACHE_ENABLED=true.",
         `Cada chamada do mock espera ${mockLatencyMs} ms fixos antes de responder.`,
         `A carga tem ${workload.total} pedidos. ${workload.counts.exata} repetem palavra por palavra um texto ja visto (${share(workload.counts.exata, workload.total)}). ${workload.counts.parafrase} sao a mesma pergunta com as palavras em outra ordem (${share(workload.counts.parafrase, workload.total)}). ${workload.counts.unica} sao perguntas ineditas e ${workload.counts.primeira} sao a primeira ocorrencia do conjunto quente. Juntas, essas duas ultimas sao textos que ainda nao tinham sido vistos naquela posicao (${share(workload.counts.primeira + workload.counts.unica, workload.total)}).`,
         "As primeiras ocorrencias saem em serie, dentro da janela medida, para o texto existir antes da repeticao. Nao ha um aquecimento fora da contagem e os contadores nao sao zerados entre a serie e a rajada.",
@@ -186,35 +187,54 @@ async function main(): Promise<void> {
     }
 
     const problems: string[] = [];
-    if (uncached.classification.responses !== workload.total) problems.push("a fase sem cache nao classificou todos os pedidos");
-    if (cached.classification.responses !== workload.total) problems.push("a fase com cache nao classificou todos os pedidos");
-    if (uncached.stats.cache.exactHits + uncached.stats.cache.semanticHits !== 0) problems.push("a fase sem cache registrou acerto");
-    if (cached.stats.cache.exactHits < workload.counts.exata * 0.95) problems.push("acerto exato abaixo de 95% das repeticoes");
-    if (cached.stats.cache.semanticHits < workload.counts.parafrase * 0.9) problems.push("acerto semantico abaixo de 90% das parafrases");
+    if (uncached.classification.responses !== workload.total)
+      problems.push("a fase sem cache nao classificou todos os pedidos");
+    if (cached.classification.responses !== workload.total)
+      problems.push("a fase com cache nao classificou todos os pedidos");
+    if (uncached.stats.cache.exactHits + uncached.stats.cache.semanticHits !== 0)
+      problems.push("a fase sem cache registrou acerto");
+    if (cached.stats.cache.exactHits < workload.counts.exata * 0.95)
+      problems.push("acerto exato abaixo de 95% das repeticoes");
+    if (cached.stats.cache.semanticHits < workload.counts.parafrase * 0.9)
+      problems.push("acerto semantico abaixo de 90% das parafrases");
     if (!(uncached.stats.cost.usd > cached.stats.cost.usd)) problems.push("o custo sem cache nao ficou maior");
     if (!(savingsVsUncachedUsd > 0)) problems.push("a economia contra a fase sem cache ficou zerada");
-    if (uncached.clientBurst.non2xx + cached.clientBurst.non2xx > 0) problems.push("houve resposta fora de 2xx na rajada");
+    if (cached.classification.semanticFalsePositives > 0) {
+      problems.push(
+        `o cache semantico devolveu a resposta de outra pergunta ${cached.classification.semanticFalsePositives} vez(es)`,
+      );
+    }
+    if (uncached.classification.httpErrors + cached.classification.httpErrors > 0)
+      problems.push("houve erro HTTP na fase em serie");
+    if (uncached.clientBurst.non2xx + cached.clientBurst.non2xx > 0)
+      problems.push("houve resposta fora de 2xx na rajada");
 
-    console.log(JSON.stringify({
-      composition: report.composition.counts ?? workload.counts,
-      uncached: {
-        hitRate: uncached.stats.cache.hitRate,
-        p50: uncached.stats.latencyMs.p50,
-        p95: uncached.stats.latencyMs.p95,
-        cost: uncached.stats.cost.usd,
-      },
-      cached: {
-        hitRate: cached.stats.cache.hitRate,
-        exact: cached.stats.cache.exactHits,
-        semantic: cached.stats.cache.semanticHits,
-        p50: cached.stats.latencyMs.p50,
-        p95: cached.stats.latencyMs.p95,
-        cost: cached.stats.cost.usd,
-        savedCounter: cached.stats.cost.savedUsd,
-        falsePositives: cached.classification.semanticFalsePositives,
-      },
-      savingsVsUncachedUsd,
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          composition: workload.counts,
+          uncached: {
+            hitRate: uncached.stats.cache.hitRate,
+            p50: uncached.stats.latencyMs.p50,
+            p95: uncached.stats.latencyMs.p95,
+            cost: uncached.stats.cost.usd,
+          },
+          cached: {
+            hitRate: cached.stats.cache.hitRate,
+            exact: cached.stats.cache.exactHits,
+            semantic: cached.stats.cache.semanticHits,
+            p50: cached.stats.latencyMs.p50,
+            p95: cached.stats.latencyMs.p95,
+            cost: cached.stats.cost.usd,
+            savedCounter: cached.stats.cost.savedUsd,
+            falsePositives: cached.classification.semanticFalsePositives,
+          },
+          savingsVsUncachedUsd,
+        },
+        null,
+        2,
+      ),
+    );
     if (problems.length > 0) {
       console.error(problems.join("\n"));
       process.exitCode = 1;
@@ -286,7 +306,10 @@ async function runBurst(
         method: "POST",
         path: "/v1/chat/completions",
         headers,
-        setupRequest: (request: { method: string; path: string; headers: Record<string, string>; body: string }, context: { item?: WorkItem }) => {
+        setupRequest: (
+          request: { method: string; path: string; headers: Record<string, string>; body: string },
+          context: { item?: WorkItem },
+        ) => {
           const item = burst[cursor];
           cursor += 1;
           if (!item) return null;

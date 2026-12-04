@@ -48,13 +48,8 @@ const STOP = new Set([
 ]);
 
 export function tokenize(text: string): string[] {
-  const normalized = text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "");
-  return normalized
-    .split(/[^a-z0-9]+/u)
-    .filter((token) => (token.length > 1 || /\d/.test(token)) && !STOP.has(token));
+  const normalized = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  return normalized.split(/[^a-z0-9]+/u).filter((token) => (token.length > 1 || /\d/.test(token)) && !STOP.has(token));
 }
 
 function hashTerm(term: string): number {

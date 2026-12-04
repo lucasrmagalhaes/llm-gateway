@@ -1,5 +1,6 @@
-import type { ChatMessage, CompletionResult, Provider, ProviderCall } from "../types.js";
-import { asRecord, postJson, type FetchImpl } from "./http.js";
+import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
+import { asRecord, type FetchImpl, postJson } from "./http.js";
+import { postSse, StreamTally, streamError } from "./sse.js";
 
 export function toGeminiBody(messages: ChatMessage[], temperature: number, maxTokens: number): Record<string, unknown> {
   const system = messages
@@ -22,38 +23,70 @@ export function toGeminiBody(messages: ChatMessage[], temperature: number, maxTo
   };
 }
 
+function geminiRequest(apiKey: string, call: ProviderCall, method: "generateContent" | "streamGenerateContent") {
+  const query = method === "streamGenerateContent" ? "?alt=sse" : "";
+  return {
+    url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
+    // A chave vai no cabeçalho, não na query string, para não aparecer em log de proxy.
+    headers: { "x-goog-api-key": apiKey },
+    body: toGeminiBody(call.messages, call.temperature, call.maxTokens),
+    timeoutMs: call.timeoutMs,
+    provider: "gemini",
+  };
+}
+
+function candidateText(candidate: Record<string, unknown>): string {
+  const parts = asRecord(candidate.content).parts;
+  return (Array.isArray(parts) ? parts : [])
+    .map((part) => asRecord(part).text)
+    .filter((part): part is string => typeof part === "string")
+    .join("");
+}
+
+/** Com alt=sse, cada evento é um GenerateContentResponse parcial. O uso mais recente é o que vale. */
+async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamCall): AsyncGenerator<StreamEvent> {
+  const tally = new StreamTally(call.model);
+  const messages = postSse({ ...geminiRequest(apiKey, call, "streamGenerateContent"), fetchImpl, signal: call.signal });
+  for await (const message of messages) {
+    const chunk = asRecord(JSON.parse(message.data));
+    if (chunk.error) throw streamError("gemini", String(asRecord(chunk.error).message ?? ""));
+    const usage = asRecord(chunk.usageMetadata);
+    if (typeof usage.promptTokenCount === "number") tally.promptTokens = usage.promptTokenCount;
+    if (typeof usage.candidatesTokenCount === "number") tally.completionTokens = usage.candidatesTokenCount;
+    const candidate = asRecord(Array.isArray(chunk.candidates) ? chunk.candidates[0] : undefined);
+    if (candidate.finishReason === "MAX_TOKENS") tally.finishReason = "length";
+    const text = candidateText(candidate);
+    if (text.length > 0) yield tally.delta(text);
+  }
+  yield tally.done();
+}
+
 export function createGeminiProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "gemini",
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:generateContent?key=${encodeURIComponent(options.apiKey)}`;
       const payload = await postJson({
-        url,
-        headers: {},
-        body: toGeminiBody(call.messages, call.temperature, call.maxTokens),
-        timeoutMs: call.timeoutMs,
-        provider: "gemini",
+        ...geminiRequest(options.apiKey, call, "generateContent"),
         fetchImpl: options.fetchImpl,
       });
       const body = asRecord(payload);
       const candidates = Array.isArray(body.candidates) ? body.candidates : [];
-      const content = asRecord(asRecord(candidates[0]).content);
-      const parts = Array.isArray(content.parts) ? content.parts : [];
-      const text = parts
-        .map((part) => asRecord(part).text)
-        .filter((part): part is string => typeof part === "string")
-        .join("");
+      const text = candidateText(asRecord(candidates[0]));
       const usage = asRecord(body.usageMetadata);
       const finish = asRecord(candidates[0]).finishReason === "MAX_TOKENS" ? "length" : "stop";
       return {
         content: text,
         finishReason: finish,
         promptTokens: typeof usage.promptTokenCount === "number" ? usage.promptTokenCount : 0,
-        completionTokens: typeof usage.candidatesTokenCount === "number" ? usage.candidatesTokenCount : Math.max(1, Math.ceil(text.length / 4)),
+        completionTokens:
+          typeof usage.candidatesTokenCount === "number"
+            ? usage.candidatesTokenCount
+            : Math.max(1, Math.ceil(text.length / 4)),
         provider: "gemini",
         upstreamModel: call.model,
       };
     },
+    stream: (call) => streamGemini(options.apiKey, options.fetchImpl, call),
   };
 }

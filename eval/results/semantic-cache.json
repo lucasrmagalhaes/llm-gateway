@@ -1,0 +1,833 @@
+{
+  "dataset": "eval/semantic-pairs.json",
+  "pairs": 90,
+  "embedder": {
+    "name": "HashingEmbedder",
+    "dimensions": 384
+  },
+  "defaultThreshold": 0.82,
+  "atDefault": {
+    "threshold": 0.82,
+    "truePositives": 20,
+    "falsePositives": 15,
+    "falseNegatives": 20,
+    "trueNegatives": 35,
+    "precision": 0.5714,
+    "recall": 0.5,
+    "f1": 0.5333,
+    "byKind": {
+      "reordenacao": {
+        "total": 20,
+        "hits": 20,
+        "wrong": 0
+      },
+      "sinonimo": {
+        "total": 20,
+        "hits": 0,
+        "wrong": 20
+      },
+      "troca-de-papeis": {
+        "total": 15,
+        "hits": 14,
+        "wrong": 14
+      },
+      "quase-igual": {
+        "total": 20,
+        "hits": 1,
+        "wrong": 1
+      },
+      "sem-relacao": {
+        "total": 15,
+        "hits": 0,
+        "wrong": 0
+      }
+    }
+  },
+  "sweep": [
+    {
+      "threshold": 0.5,
+      "truePositives": 20,
+      "falsePositives": 34,
+      "falseNegatives": 20,
+      "trueNegatives": 16,
+      "precision": 0.3704,
+      "recall": 0.5,
+      "f1": 0.4255,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 15,
+          "wrong": 15
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 19,
+          "wrong": 19
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.6,
+      "truePositives": 20,
+      "falsePositives": 33,
+      "falseNegatives": 20,
+      "trueNegatives": 17,
+      "precision": 0.3774,
+      "recall": 0.5,
+      "f1": 0.4301,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 15,
+          "wrong": 15
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 18,
+          "wrong": 18
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.7,
+      "truePositives": 20,
+      "falsePositives": 24,
+      "falseNegatives": 20,
+      "trueNegatives": 26,
+      "precision": 0.4545,
+      "recall": 0.5,
+      "f1": 0.4762,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 15,
+          "wrong": 15
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 9,
+          "wrong": 9
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.75,
+      "truePositives": 20,
+      "falsePositives": 20,
+      "falseNegatives": 20,
+      "trueNegatives": 30,
+      "precision": 0.5,
+      "recall": 0.5,
+      "f1": 0.5,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 15,
+          "wrong": 15
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 5,
+          "wrong": 5
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.8,
+      "truePositives": 20,
+      "falsePositives": 16,
+      "falseNegatives": 20,
+      "trueNegatives": 34,
+      "precision": 0.5556,
+      "recall": 0.5,
+      "f1": 0.5263,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 15,
+          "wrong": 15
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 1,
+          "wrong": 1
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.82,
+      "truePositives": 20,
+      "falsePositives": 15,
+      "falseNegatives": 20,
+      "trueNegatives": 35,
+      "precision": 0.5714,
+      "recall": 0.5,
+      "f1": 0.5333,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 14,
+          "wrong": 14
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 1,
+          "wrong": 1
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.85,
+      "truePositives": 20,
+      "falsePositives": 13,
+      "falseNegatives": 20,
+      "trueNegatives": 37,
+      "precision": 0.6061,
+      "recall": 0.5,
+      "f1": 0.5479,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 12,
+          "wrong": 12
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 1,
+          "wrong": 1
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.9,
+      "truePositives": 20,
+      "falsePositives": 2,
+      "falseNegatives": 20,
+      "trueNegatives": 48,
+      "precision": 0.9091,
+      "recall": 0.5,
+      "f1": 0.6452,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 20,
+          "wrong": 0
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 1,
+          "wrong": 1
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 1,
+          "wrong": 1
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    },
+    {
+      "threshold": 0.95,
+      "truePositives": 6,
+      "falsePositives": 1,
+      "falseNegatives": 34,
+      "trueNegatives": 49,
+      "precision": 0.8571,
+      "recall": 0.15,
+      "f1": 0.2553,
+      "byKind": {
+        "reordenacao": {
+          "total": 20,
+          "hits": 6,
+          "wrong": 14
+        },
+        "sinonimo": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 20
+        },
+        "troca-de-papeis": {
+          "total": 15,
+          "hits": 1,
+          "wrong": 1
+        },
+        "quase-igual": {
+          "total": 20,
+          "hits": 0,
+          "wrong": 0
+        },
+        "sem-relacao": {
+          "total": 15,
+          "hits": 0,
+          "wrong": 0
+        }
+      }
+    }
+  ],
+  "scores": [
+    {
+      "id": "reordenacao-01",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-02",
+      "same": true,
+      "score": 0.9583
+    },
+    {
+      "id": "reordenacao-03",
+      "same": true,
+      "score": 0.9688
+    },
+    {
+      "id": "reordenacao-04",
+      "same": true,
+      "score": 0.9583
+    },
+    {
+      "id": "reordenacao-05",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-06",
+      "same": true,
+      "score": 0.9286
+    },
+    {
+      "id": "reordenacao-07",
+      "same": true,
+      "score": 0.9583
+    },
+    {
+      "id": "reordenacao-08",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-09",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-10",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-11",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "reordenacao-12",
+      "same": true,
+      "score": 0.9286
+    },
+    {
+      "id": "reordenacao-13",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-14",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-15",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-16",
+      "same": true,
+      "score": 0.9286
+    },
+    {
+      "id": "reordenacao-17",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "reordenacao-18",
+      "same": true,
+      "score": 0.9583
+    },
+    {
+      "id": "reordenacao-19",
+      "same": true,
+      "score": 0.9286
+    },
+    {
+      "id": "reordenacao-20",
+      "same": true,
+      "score": 0.9474
+    },
+    {
+      "id": "sinonimo-01",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-02",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-03",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-04",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-05",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-06",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-07",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-08",
+      "same": true,
+      "score": 0.1985
+    },
+    {
+      "id": "sinonimo-09",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-10",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-11",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-12",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-13",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-14",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-15",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-16",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-17",
+      "same": true,
+      "score": 0.1704
+    },
+    {
+      "id": "sinonimo-18",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "sinonimo-19",
+      "same": true,
+      "score": 0.1226
+    },
+    {
+      "id": "sinonimo-20",
+      "same": true,
+      "score": 0
+    },
+    {
+      "id": "troca-de-papeis-01",
+      "same": false,
+      "score": 0.8947
+    },
+    {
+      "id": "troca-de-papeis-02",
+      "same": false,
+      "score": 0.8571
+    },
+    {
+      "id": "troca-de-papeis-03",
+      "same": false,
+      "score": 0.8421
+    },
+    {
+      "id": "troca-de-papeis-04",
+      "same": false,
+      "score": 0.8947
+    },
+    {
+      "id": "troca-de-papeis-05",
+      "same": false,
+      "score": 0.8947
+    },
+    {
+      "id": "troca-de-papeis-06",
+      "same": false,
+      "score": 0.8947
+    },
+    {
+      "id": "troca-de-papeis-07",
+      "same": false,
+      "score": 0.8571
+    },
+    {
+      "id": "troca-de-papeis-08",
+      "same": false,
+      "score": 0.8571
+    },
+    {
+      "id": "troca-de-papeis-09",
+      "same": false,
+      "score": 0.8947
+    },
+    {
+      "id": "troca-de-papeis-10",
+      "same": false,
+      "score": 0.8419
+    },
+    {
+      "id": "troca-de-papeis-11",
+      "same": false,
+      "score": 1
+    },
+    {
+      "id": "troca-de-papeis-12",
+      "same": false,
+      "score": 0.8153
+    },
+    {
+      "id": "troca-de-papeis-13",
+      "same": false,
+      "score": 0.8947
+    },
+    {
+      "id": "troca-de-papeis-14",
+      "same": false,
+      "score": 0.8571
+    },
+    {
+      "id": "troca-de-papeis-15",
+      "same": false,
+      "score": 0.8571
+    },
+    {
+      "id": "quase-igual-01",
+      "same": false,
+      "score": 0.7143
+    },
+    {
+      "id": "quase-igual-02",
+      "same": false,
+      "score": 0.6842
+    },
+    {
+      "id": "quase-igual-03",
+      "same": false,
+      "score": 0.9097
+    },
+    {
+      "id": "quase-igual-04",
+      "same": false,
+      "score": 0.7368
+    },
+    {
+      "id": "quase-igual-05",
+      "same": false,
+      "score": 0.7368
+    },
+    {
+      "id": "quase-igual-06",
+      "same": false,
+      "score": 0.75
+    },
+    {
+      "id": "quase-igual-07",
+      "same": false,
+      "score": 0.6842
+    },
+    {
+      "id": "quase-igual-08",
+      "same": false,
+      "score": 0.6429
+    },
+    {
+      "id": "quase-igual-09",
+      "same": false,
+      "score": 0.75
+    },
+    {
+      "id": "quase-igual-10",
+      "same": false,
+      "score": 0.6508
+    },
+    {
+      "id": "quase-igual-11",
+      "same": false,
+      "score": 0.6429
+    },
+    {
+      "id": "quase-igual-12",
+      "same": false,
+      "score": 0.6429
+    },
+    {
+      "id": "quase-igual-13",
+      "same": false,
+      "score": 0.7917
+    },
+    {
+      "id": "quase-igual-14",
+      "same": false,
+      "score": 0.7778
+    },
+    {
+      "id": "quase-igual-15",
+      "same": false,
+      "score": 0.6429
+    },
+    {
+      "id": "quase-igual-16",
+      "same": false,
+      "score": 0.6842
+    },
+    {
+      "id": "quase-igual-17",
+      "same": false,
+      "score": 0.7368
+    },
+    {
+      "id": "quase-igual-18",
+      "same": false,
+      "score": 0.5714
+    },
+    {
+      "id": "quase-igual-19",
+      "same": false,
+      "score": 0.6429
+    },
+    {
+      "id": "quase-igual-20",
+      "same": false,
+      "score": 0.3698
+    },
+    {
+      "id": "sem-relacao-01",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-02",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-03",
+      "same": false,
+      "score": 0.2163
+    },
+    {
+      "id": "sem-relacao-04",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-05",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-06",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-07",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-08",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-09",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-10",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-11",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-12",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-13",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-14",
+      "same": false,
+      "score": 0
+    },
+    {
+      "id": "sem-relacao-15",
+      "same": false,
+      "score": 0
+    }
+  ]
+}

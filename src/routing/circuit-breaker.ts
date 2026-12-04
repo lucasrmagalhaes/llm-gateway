@@ -44,6 +44,14 @@ export class CircuitBreaker {
     if (this.failures >= this.threshold) this.trip();
   }
 
+  /**
+   * O provedor respondeu, mas com um erro que não diz nada sobre a saúde dele (400, 401, 403, 404).
+   * A sonda é devolvida para o próximo pedido tentar. Sem isso o circuito ficaria preso em half_open.
+   */
+  recordInconclusive(): void {
+    this.probeInFlight = false;
+  }
+
   private refresh(): void {
     if (this.state === "open" && this.clock() - this.openedAt >= this.resetMs) {
       this.state = "half_open";
