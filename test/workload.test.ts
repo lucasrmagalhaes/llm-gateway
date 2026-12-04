@@ -17,6 +17,13 @@ describe("carga do benchmark", () => {
     expect(report.maxCrossQuestion).toBeLessThan(DEFAULT_SEMANTIC_THRESHOLD);
     expect(report.maxNearMiss).toBeLessThan(DEFAULT_SEMANTIC_THRESHOLD);
     expect(report.maxUnique).toBeLessThan(DEFAULT_SEMANTIC_THRESHOLD);
+    expect(report.maxUniquePair).toBeLessThan(DEFAULT_SEMANTIC_THRESHOLD);
+  });
+
+  it("nao repete pergunta inedita", () => {
+    const uniques = buildWorkload(3000).burst.filter((item) => item.kind === "unica").map((item) => item.prompt);
+    expect(new Set(uniques).size).toBe(uniques.length);
+    expect(() => buildWorkload(30_000)).toThrow(/ineditas/);
   });
 
   it("marca falso positivo quando o cache semantico devolve outra pergunta", () => {

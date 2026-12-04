@@ -66,25 +66,19 @@ export const NEAR_MISS_PROMPTS: readonly string[] = [
   "o timeout da interface evita clique duplo",
 ];
 
-const UNIQUE_TOPICS = [
-  "fotossintese",
-  "violino",
-  "maratona",
-  "vulcao",
-  "xadrez",
-  "ponte",
-  "tecido",
-  "planeta",
-  "horta",
-  "bussola",
-  "ceramica",
-  "geleira",
-];
+// Quatro listas com tamanhos primos entre si (13, 11, 9 e 7): o índice gera 9009 combinações sem repetir.
+// Duas perguntas quaisquer diferem em pelo menos uma palavra e não compartilham molde fixo,
+// então ficam abaixo do limiar entre si. O teste confere isso par a par.
+const UNIQUE_VERBS = ["explique", "resuma", "descreva", "compare", "liste", "traduza", "classifique", "corrija", "avalie", "planeje", "simplifique", "ilustre", "revise"];
+const UNIQUE_TOPICS = ["fotossintese", "violino", "maratona", "vulcao", "xadrez", "ponte", "tecido", "planeta", "horta", "bussola", "ceramica"];
+const UNIQUE_AUDIENCES = ["iniciantes", "especialistas", "criancas", "jornalistas", "engenheiros", "medicos", "turistas", "professores", "atletas"];
+const UNIQUE_STYLES = ["resumido", "detalhado", "formal", "informal", "tecnico", "poetico", "historico"];
+
+export const UNIQUE_PROMPT_SPACE = UNIQUE_VERBS.length * UNIQUE_TOPICS.length * UNIQUE_AUDIENCES.length * UNIQUE_STYLES.length;
 
 export function uniquePrompt(index: number): string {
-  const topic = UNIQUE_TOPICS[index % UNIQUE_TOPICS.length] ?? "assunto";
-  const series = Math.floor(index / UNIQUE_TOPICS.length) + 1;
-  return `caderno ${series} pergunta isolada ${index + 1} sobre ${topic}`;
+  const pick = (list: readonly string[]) => list[index % list.length] ?? "";
+  return `${pick(UNIQUE_VERBS)} ${pick(UNIQUE_TOPICS)} para ${pick(UNIQUE_AUDIENCES)} ${pick(UNIQUE_STYLES)}`;
 }
 
 export function buildWorkload(total: number): Workload {
@@ -98,6 +92,9 @@ export function buildWorkload(total: number): Workload {
   const oneOffCount = otherCount - hotCount;
   if (oneOffCount < 0) {
     throw new Error("Nao coube o conjunto quente nesta quantidade de pedidos.");
+  }
+  if (oneOffCount > UNIQUE_PROMPT_SPACE) {
+    throw new Error(`A carga pede ${oneOffCount} perguntas ineditas e o gerador so tem ${UNIQUE_PROMPT_SPACE}.`);
   }
 
   const hot = HOT_QUESTIONS.slice(0, hotCount);
@@ -177,6 +174,8 @@ export interface SimilarityReport {
   maxCrossQuestion: number;
   maxNearMiss: number;
   maxUnique: number;
+  /** Maior semelhança entre duas perguntas inéditas diferentes. Acima do limiar, uma serviria de resposta da outra. */
+  maxUniquePair: number;
 }
 
 /** Checagem offline do embedder, antes da carga. Não substitui a contagem de falsos positivos no tráfego. */
@@ -221,12 +220,21 @@ export function inspectWorkload(workload: Workload, embedder = new HashingEmbedd
     else maxUnique = Math.max(maxUnique, best);
   }
 
+  const uniques = workload.burst.filter((item) => item.kind === "unica").map((item) => embed(item.prompt));
+  let maxUniquePair = 0;
+  for (let i = 0; i < uniques.length; i += 1) {
+    for (let j = i + 1; j < uniques.length; j += 1) {
+      maxUniquePair = Math.max(maxUniquePair, cosine(uniques[i] as Float32Array, uniques[j] as Float32Array));
+    }
+  }
+
   return {
     threshold: DEFAULT_SEMANTIC_THRESHOLD,
     minParaphrase,
     maxCrossQuestion,
     maxNearMiss,
     maxUnique,
+    maxUniquePair,
   };
 }
 

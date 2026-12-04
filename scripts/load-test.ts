@@ -194,10 +194,14 @@ async function main(): Promise<void> {
     if (cached.stats.cache.semanticHits < workload.counts.parafrase * 0.9) problems.push("acerto semantico abaixo de 90% das parafrases");
     if (!(uncached.stats.cost.usd > cached.stats.cost.usd)) problems.push("o custo sem cache nao ficou maior");
     if (!(savingsVsUncachedUsd > 0)) problems.push("a economia contra a fase sem cache ficou zerada");
+    if (cached.classification.semanticFalsePositives > 0) {
+      problems.push(`o cache semantico devolveu a resposta de outra pergunta ${cached.classification.semanticFalsePositives} vez(es)`);
+    }
+    if (uncached.classification.httpErrors + cached.classification.httpErrors > 0) problems.push("houve erro HTTP na fase em serie");
     if (uncached.clientBurst.non2xx + cached.clientBurst.non2xx > 0) problems.push("houve resposta fora de 2xx na rajada");
 
     console.log(JSON.stringify({
-      composition: report.composition.counts ?? workload.counts,
+      composition: workload.counts,
       uncached: {
         hitRate: uncached.stats.cache.hitRate,
         p50: uncached.stats.latencyMs.p50,
