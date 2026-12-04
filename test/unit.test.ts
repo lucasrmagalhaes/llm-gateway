@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { cosine, DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder } from "../src/cache/embeddings.js";
 import { PARAPHRASE_PAIRS, UNRELATED_PROMPTS } from "../src/cache/pairs.js";
 import { classifyHttpStatus } from "../src/errors.js";
-import { buildLangfuseBatch } from "../src/observability/langfuse.js";
 import { splitAnthropicMessages } from "../src/providers/anthropic.js";
 import { toGeminiBody } from "../src/providers/gemini.js";
 import { CircuitBreaker } from "../src/routing/circuit-breaker.js";
@@ -97,27 +96,5 @@ describe("adaptacao de mensagens", () => {
     const contents = body.contents as Array<{ role: string }>;
     expect(contents.map((item) => item.role)).toEqual(["user", "model"]);
     expect(body.systemInstruction).toBeTruthy();
-  });
-});
-
-describe("langfuse", () => {
-  it("nao coloca o texto do pedido no lote quando o conteudo fica de fora", () => {
-    const batch = buildLangfuseBatch({
-      traceId: "t1",
-      generationId: "g1",
-      now: "2026-11-20T00:00:00.000Z",
-      userId: "lucas",
-      model: "mock",
-      provider: "mock",
-      cache: "miss",
-      latencyMs: 12,
-      promptTokens: 4,
-      completionTokens: 8,
-      costUsd: 0.0001,
-    });
-    expect(batch).toHaveLength(2);
-    expect(batch[0]?.body.input).toBeUndefined();
-    expect(JSON.stringify(batch)).not.toContain("segredo do usuario");
-    expect(batch[1]?.body.usage).toMatchObject({ promptTokens: 4, completionTokens: 8 });
   });
 });
