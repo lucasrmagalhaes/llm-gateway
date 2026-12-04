@@ -20,7 +20,8 @@ import type { ApiKey, ChatMessage } from "./types.js";
 
 const contentPartSchema = z.object({ type: z.string().optional(), text: z.string().optional() }).passthrough();
 const messageSchema = z.object({
-  role: z.enum(["system", "user", "assistant"]),
+  // "developer" é o nome novo de "system" nos clientes da OpenAI. O gateway trata os dois como system.
+  role: z.enum(["system", "developer", "user", "assistant"]),
   content: z.union([z.string(), z.array(contentPartSchema).min(1)]),
 });
 const chatBodySchema = z
@@ -29,6 +30,8 @@ const chatBodySchema = z
     messages: z.array(messageSchema).min(1).max(100),
     temperature: z.number().min(0).max(2).optional(),
     max_tokens: z.number().int().positive().max(8192).optional(),
+    // Nome atual do mesmo limite nos SDKs da OpenAI. Se vierem os dois, vale max_completion_tokens.
+    max_completion_tokens: z.number().int().positive().max(8192).optional(),
     stream: z.boolean().optional(),
     n: z.number().int().optional(),
     tools: z.unknown().optional(),
@@ -228,13 +231,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       if (!content) {
         throw new GatewayError(400, "Toda mensagem precisa de texto.", "invalid_request_error", "empty_message");
       }
-      messages.push({ role: message.role, content });
+      messages.push({ role: message.role === "developer" ? "system" : message.role, content });
     }
     const chatRequest = {
       model: parsed.data.model,
       messages,
       temperature: parsed.data.temperature,
-      maxTokens: parsed.data.max_tokens,
+      maxTokens: parsed.data.max_completion_tokens ?? parsed.data.max_tokens,
     };
     const chatHeaders = {
       fallback: headerValue(request.headers["x-gateway-fallback"]),

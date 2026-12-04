@@ -52,6 +52,27 @@ describe("roteamento com provedores falsos", () => {
     expect((await budget(app)).spentUsd).toBeCloseTo(0.00045, 9);
   });
 
+  it("aceita max_completion_tokens e o papel developer, como os SDKs atuais enviam", async () => {
+    const upstreams = fakeUpstreams({ openai: () => openAiReply("ok") });
+    const app = track(await createApp({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
+    const response = await postChat(app, {
+      model: "gpt-4o-mini",
+      max_completion_tokens: 77,
+      messages: [
+        { role: "developer", content: "seja breve" },
+        { role: "user", content: "oi" },
+      ],
+    });
+    expect(response.statusCode).toBe(200);
+    expect(upstreams.calls[0]?.body).toMatchObject({
+      max_tokens: 77,
+      messages: [
+        { role: "system", content: "seja breve" },
+        { role: "user", content: "oi" },
+      ],
+    });
+  });
+
   it("passa para o proximo provedor quando o primeiro responde 503 e nao cacheia a reserva", async () => {
     const upstreams = fakeUpstreams({
       openai: () => upstreamError(503, "sobrecarga"),
