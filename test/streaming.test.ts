@@ -379,15 +379,18 @@ describe("leitor de SSE", () => {
 
 describe("redacao em stream", () => {
   it("da o mesmo resultado para qualquer forma de partir o texto", () => {
-    const text = `contato ana@example.com, cpf 529.982.247-25, cartao 4242 4242 4242 4242. ${"fim ".repeat(40)}`;
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJleGVtcGxvIn0.c2lnbmF0dXJh";
+    const text = `contato ana@example.com, cpf 529.982.247-25, cartao 4242 4242 4242 4242, cnpj 11.222.333/0001-81, tel +55 11 98888-7777, token ${jwt} ok. ${"fim ".repeat(40)}`;
     for (const size of [1, 2, 3, 5, 8, 13, 50, 1000]) {
       const redactor = new StreamRedactor();
       let out = "";
       for (let i = 0; i < text.length; i += size) out += redactor.push(text.slice(i, i + size));
       out += redactor.flush();
-      expect(out, `pedacos de ${size}`).toBe(`contato [email], cpf [cpf], cartao [cartao]. ${"fim ".repeat(40)}`);
-      expect(redactor.redactions).toBe(3);
-      expect(redactor.byType).toEqual({ email: 1, cpf: 1, cartao: 1 });
+      expect(out, `pedacos de ${size}`).toBe(
+        `contato [email], cpf [cpf], cartao [cartao], cnpj [cnpj], tel [telefone], token [segredo] ok. ${"fim ".repeat(40)}`,
+      );
+      expect(redactor.redactions).toBe(6);
+      expect(redactor.byType).toEqual({ email: 1, cpf: 1, cartao: 1, cnpj: 1, telefone: 1, segredo: 1 });
     }
   });
 

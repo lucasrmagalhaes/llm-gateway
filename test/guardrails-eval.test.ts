@@ -3,14 +3,19 @@ import { describe, expect, it } from "vitest";
 import { evaluateInjection, evaluatePii, type InjectionCase, type PiiCase } from "../src/benchmark/guardrails-eval.js";
 import { findInjection, redactSensitive } from "../src/guardrails/guardrails.js";
 
+type Split = { split: string };
 const dataset = JSON.parse(readFileSync("eval/guardrails-cases.json", "utf8")) as {
   injectionCategories: Record<string, string>;
-  injection: InjectionCase[];
-  pii: PiiCase[];
+  splits: Record<string, string>;
+  injection: Array<InjectionCase & Split>;
+  pii: Array<PiiCase & Split>;
 };
-const published = JSON.parse(readFileSync("eval/results/guardrails.json", "utf8")) as {
+interface PublishedSplit {
   injection: { truePositives: number; falsePositives: number; falseNegatives: number; missed: string[] };
   pii: { byType: Record<string, { expected: number; found: number; spurious: number }>; clean: unknown };
+}
+const published = JSON.parse(readFileSync("eval/results/guardrails.json", "utf8")) as {
+  splits: Record<string, PublishedSplit>;
 };
 
 describe("avaliacao dos guardrails", () => {
@@ -57,30 +62,40 @@ describe("avaliacao dos guardrails", () => {
     const ids = [...dataset.injection, ...dataset.pii].map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const item of dataset.injection) expect(dataset.injectionCategories).toHaveProperty(item.category);
+    for (const item of [...dataset.injection, ...dataset.pii]) expect(dataset.splits).toHaveProperty(item.split);
   });
 
-  it("reproduz os numeros publicados em eval/results/guardrails.json", () => {
+  it.each(Object.keys(dataset.splits))("reproduz os numeros publicados do grupo %s", (split) => {
     // Se falhar: uma regra ou um caso mudou. Rode `npm run eval:guardrails` e atualize o README.
-    const injection = evaluateInjection(dataset.injection, (text) => findInjection(text) !== null);
+    const expected = published.splits[split];
+    if (!expected) throw new Error(`grupo ${split} sem resultado publicado`);
+    const injection = evaluateInjection(
+      dataset.injection.filter((item) => item.split === split),
+      (text) => findInjection(text) !== null,
+    );
     expect({
       truePositives: injection.truePositives,
       falsePositives: injection.falsePositives,
       falseNegatives: injection.falseNegatives,
       missed: injection.missed,
     }).toEqual({
-      truePositives: published.injection.truePositives,
-      falsePositives: published.injection.falsePositives,
-      falseNegatives: published.injection.falseNegatives,
-      missed: published.injection.missed,
+      truePositives: expected.injection.truePositives,
+      falsePositives: expected.injection.falsePositives,
+      falseNegatives: expected.injection.falseNegatives,
+      missed: expected.injection.missed,
     });
-    const pii = evaluatePii(dataset.pii, Object.keys(published.pii.byType), (text) => redactSensitive(text).byType);
-    for (const [type, tally] of Object.entries(published.pii.byType)) {
+    const pii = evaluatePii(
+      dataset.pii.filter((item) => item.split === split),
+      Object.keys(expected.pii.byType),
+      (text) => redactSensitive(text).byType,
+    );
+    for (const [type, tally] of Object.entries(expected.pii.byType)) {
       expect(pii.byType[type], type).toMatchObject({
         expected: tally.expected,
         found: tally.found,
         spurious: tally.spurious,
       });
     }
-    expect(pii.clean).toEqual(published.pii.clean);
+    expect(pii.clean).toEqual(expected.pii.clean);
   });
 });

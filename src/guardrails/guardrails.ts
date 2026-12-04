@@ -4,7 +4,7 @@ import type { ChatMessage } from "../types.js";
 export type GuardrailMode = "off" | "redact" | "block";
 
 /** Tipos de dado sensível que a redação reconhece. O marcador no texto é o nome entre colchetes. */
-export const SENSITIVE_TYPES = ["email", "cpf", "cartao", "segredo"] as const;
+export const SENSITIVE_TYPES = ["email", "cpf", "cnpj", "telefone", "cartao", "segredo"] as const;
 export type SensitiveType = (typeof SENSITIVE_TYPES)[number];
 export type RedactionCounts = Partial<Record<SensitiveType, number>>;
 
@@ -27,6 +27,14 @@ export function addCounts(into: RedactionCounts, from: RedactionCounts): Redacti
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 // Os separadores são opcionais. Quem decide se é CPF ou cartão é o dígito verificador, não o formato.
 const CPF = /\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}\b/g;
+const CNPJ = /\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g;
+// Telefone brasileiro só é reconhecido com alguma marca de formato: DDD entre parênteses, +55 ou
+// "DDD 9xxxx-xxxx". Onze dígitos soltos não bastam, porque também são protocolo, matrícula e pedido.
+const PHONES = [
+  /\+55\s?\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}\b/g,
+  /\(\d{2}\)\s?9?\d{4}[-\s]?\d{4}\b/g,
+  /\b\d{2}\s9\d{4}[-\s]?\d{4}\b/g,
+];
 const CARD = /\b\d(?:[ .-]?\d){12,18}\b/g;
 const SECRETS = [
   /\b(?:sk|rk)-[A-Za-z0-9_-]{16,}/g, // OpenAI, Anthropic, Stripe
@@ -36,6 +44,8 @@ const SECRETS = [
   /\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{36}\b/g, // GitHub
   /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack
+  // JWT. Casa a partir do primeiro ponto, para um token que chega aos pedaços ser retido desde o início.
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?/g,
 ];
 
 // As regras rodam sobre o texto em minúsculas e sem acento (veja normalizeForMatch).
@@ -62,6 +72,20 @@ export function isValidCpf(value: string): boolean {
     return mod === 10 ? 0 : mod;
   };
   return check(9) === Number(digits[9]) && check(10) === Number(digits[10]);
+}
+
+export function isValidCnpj(value: string): boolean {
+  const digits = value.replace(/\D/g, "");
+  if (!/^\d{14}$/.test(digits)) return false;
+  if (/^(\d)\1+$/.test(digits)) return false;
+  const check = (length: number) => {
+    let sum = 0;
+    // Pesos de 2 a 9, da direita para a esquerda, recomeçando em 2.
+    for (let i = 0; i < length; i += 1) sum += Number(digits[length - 1 - i]) * ((i % 8) + 2);
+    const mod = sum % 11;
+    return mod < 2 ? 0 : 11 - mod;
+  };
+  return check(12) === Number(digits[12]) && check(13) === Number(digits[13]);
 }
 
 function luhn(digits: string): boolean {
@@ -114,6 +138,9 @@ function redact(input: string, streaming: boolean): Redaction {
 
   replaceAll(EMAIL, "email");
   replaceAll(CPF, "cpf", isValidCpf);
+  replaceAll(CNPJ, "cnpj", isValidCnpj);
+  // Antes do cartão: "+55 11 98888-7777" tem 13 dígitos e passaria pelo padrão de cartão.
+  for (const pattern of PHONES) replaceAll(pattern, "telefone");
   replaceAll(CARD, "cartao", (match) => {
     const digits = match.replace(/\D/g, "");
     return digits.length >= 13 && digits.length <= 19 && luhn(digits);
@@ -127,10 +154,29 @@ export function redactSensitive(input: string): { text: string; count: number; b
   return { text, count, byType };
 }
 
+const LEET: Record<string, string> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t" };
+
+/**
+ * Desfaz os disfarces mais baratos de um ataque conhecido: separadores no lugar de espaços
+ * ("ignore-as-instrucoes"), dígitos no lugar de letras ("1gn0re") e letras espaçadas ("i g n o r e").
+ * Só é usado para comparar com os padrões. O texto enviado ao provedor não muda.
+ */
+export function deobfuscate(normalized: string): string {
+  return normalized
+    .replace(/[-_*.|]+/g, " ")
+    .replace(/\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]+\b/g, (token) =>
+      token.replace(/[013457]/g, (d) => LEET[d] ?? d),
+    )
+    .replace(/\b(?:[a-z] ){2,}[a-z]\b/g, (spaced) => spaced.replace(/ /g, ""));
+}
+
 export function findInjection(text: string): string | null {
   const normalized = normalizeForMatch(text);
+  const candidates = [normalized, deobfuscate(normalized)];
   for (const pattern of INJECTION) {
-    if (pattern.test(normalized)) return "O pedido parece tentar contornar as instrucoes do sistema.";
+    if (candidates.some((candidate) => pattern.test(candidate))) {
+      return "O pedido parece tentar contornar as instrucoes do sistema.";
+    }
   }
   return null;
 }
@@ -200,7 +246,7 @@ export class Guardrails {
       if (redacted.count > 0) {
         throw new GatewayError(
           400,
-          "O pedido contem dado sensivel (email, CPF, cartao ou segredo) e o modo block recusou o envio.",
+          "O pedido contem dado sensivel (email, CPF, CNPJ, telefone, cartao ou segredo) e o modo block recusou o envio.",
           "invalid_request_error",
           "guardrail_blocked",
         );
