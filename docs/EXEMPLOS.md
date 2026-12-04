@@ -93,7 +93,8 @@ x-ratelimit-remaining-requests: 599
     "cost_usd": 0.00003,
     "cost_saved_usd": 0,
     "latency_ms": "<ms>",
-    "redactions": 0
+    "redactions": 0,
+    "redactions_by_type": {}
   }
 }
 ```
@@ -151,7 +152,8 @@ x-ratelimit-remaining-requests: 598
     "cost_usd": 0,
     "cost_saved_usd": 0.00003,
     "latency_ms": "<ms>",
-    "redactions": 0
+    "redactions": 0,
+    "redactions_by_type": {}
   }
 }
 ```
@@ -241,7 +243,7 @@ data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch
 
 data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"mock","choices":[{"index":0,"delta":{"content":"Mock mock-1: diga ola em streaming"},"finish_reason":null}]}
 
-data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":6,"completion_tokens":9,"total_tokens":15},"gateway":{"provider":"mock","requested_model":"mock","served_model":"mock","upstream_model":"mock-1","cache":"miss","semantic_score":null,"fellback":false,"attempts":["mock:ok"],"cost_usd":0.0000165,"cost_saved_usd":0,"latency_ms":"<ms>","redactions":0}}
+data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":6,"completion_tokens":9,"total_tokens":15},"gateway":{"provider":"mock","requested_model":"mock","served_model":"mock","upstream_model":"mock-1","cache":"miss","semantic_score":null,"fellback":false,"attempts":["mock:ok"],"cost_usd":0.0000165,"cost_saved_usd":0,"latency_ms":"<ms>","redactions":0,"redactions_by_type":{}}}
 
 data: [DONE]
 ```
@@ -287,7 +289,8 @@ x-ratelimit-remaining-requests: 594
     "cost_usd": 0.0000065,
     "cost_saved_usd": 0,
     "latency_ms": "<ms>",
-    "redactions": 0
+    "redactions": 0,
+    "redactions_by_type": {}
   }
 }
 ```
@@ -413,6 +416,10 @@ llm_gateway_guardrail_blocked_total 1
 # HELP llm_gateway_guardrail_redactions_total Trechos redigidos pelos guardrails
 # TYPE llm_gateway_guardrail_redactions_total counter
 llm_gateway_guardrail_redactions_total 2
+# HELP llm_gateway_guardrail_redactions_by_type_total Trechos redigidos, por tipo de dado
+# TYPE llm_gateway_guardrail_redactions_by_type_total counter
+llm_gateway_guardrail_redactions_by_type_total{type="email"} 1
+llm_gateway_guardrail_redactions_by_type_total{type="cpf"} 1
 # HELP llm_gateway_cost_usd_total Custo estimado cobrado
 # TYPE llm_gateway_cost_usd_total counter
 llm_gateway_cost_usd_total 0.0000755
@@ -519,7 +526,8 @@ x-ratelimit-remaining-requests: 599
     "cost_usd": 0.0000145,
     "cost_saved_usd": 0,
     "latency_ms": "<ms>",
-    "redactions": 0
+    "redactions": 0,
+    "redactions_by_type": {}
   }
 }
 ```
@@ -736,7 +744,8 @@ x-ratelimit-remaining-requests: 599
     "cost_usd": 0.0000036,
     "cost_saved_usd": 0,
     "latency_ms": "<ms>",
-    "redactions": 0
+    "redactions": 0,
+    "redactions_by_type": {}
   }
 }
 ```

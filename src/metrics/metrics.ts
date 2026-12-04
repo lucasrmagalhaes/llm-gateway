@@ -12,6 +12,8 @@ export interface MetricEvent {
   savedNano: number;
   fellback: boolean;
   redactions: number;
+  /** Redações por tipo de dado (email, cpf...). Sem isso, só o total é contado. */
+  redactionTypes?: Record<string, number>;
   attempts: Attempt[];
   quotaRejected?: boolean;
   blocked?: boolean;
@@ -40,7 +42,7 @@ export interface StatsSnapshot {
   cost: { usd: number; savedUsd: number };
   fallbacks: number;
   quotaRejects: number;
-  guardrails: { blocked: number; redactions: number };
+  guardrails: { blocked: number; redactions: number; redactionsByType: Record<string, number> };
   providers: Record<
     string,
     {
@@ -68,6 +70,7 @@ export class Metrics {
   quotaRejects = 0;
   guardrailBlocks = 0;
   guardrailRedactions = 0;
+  private readonly redactionsByType = new Map<string, number>();
   costNano = 0;
   savedNano = 0;
   private readonly latency = new LatencyWindow(4096);
@@ -97,6 +100,9 @@ export class Metrics {
     if (event.blocked) this.guardrailBlocks += 1;
     if (event.quotaRejected) this.quotaRejects += 1;
     this.guardrailRedactions += event.redactions;
+    for (const [type, amount] of Object.entries(event.redactionTypes ?? {})) {
+      this.redactionsByType.set(type, (this.redactionsByType.get(type) ?? 0) + amount);
+    }
     if (event.cache === "exact") this.exactHits += 1;
     else if (event.cache === "semantic") this.semanticHits += 1;
     else this.misses += 1;
@@ -141,6 +147,7 @@ export class Metrics {
     this.quotaRejects = 0;
     this.guardrailBlocks = 0;
     this.guardrailRedactions = 0;
+    this.redactionsByType.clear();
     this.costNano = 0;
     this.savedNano = 0;
     this.latency.reset();
@@ -194,6 +201,7 @@ export class Metrics {
       guardrails: {
         blocked: this.guardrailBlocks,
         redactions: this.guardrailRedactions,
+        redactionsByType: Object.fromEntries(this.redactionsByType),
       },
       providers,
     };
@@ -224,6 +232,12 @@ export class Metrics {
     counter("llm_gateway_quota_rejected_total", "Pedidos recusados por cota", this.quotaRejects);
     counter("llm_gateway_guardrail_blocked_total", "Pedidos bloqueados pelos guardrails", this.guardrailBlocks);
     counter("llm_gateway_guardrail_redactions_total", "Trechos redigidos pelos guardrails", this.guardrailRedactions);
+    metric(
+      "counter",
+      "llm_gateway_guardrail_redactions_by_type_total",
+      "Trechos redigidos, por tipo de dado",
+      [...this.redactionsByType.entries()].map(([type, amount]) => [`{type="${type}"}`, amount]),
+    );
     counter("llm_gateway_cost_usd_total", "Custo estimado cobrado", nanoToUsd(this.costNano));
     counter("llm_gateway_cost_saved_usd_total", "Custo estimado evitado pelo cache", nanoToUsd(this.savedNano));
 

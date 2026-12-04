@@ -172,7 +172,11 @@ describe("API compativel com chat completions", () => {
     expect(content).not.toContain("ana@example.com");
     expect(content).not.toContain("529.982.247-25");
     expect(content).toContain("[email]");
-    expect(redacted.json().gateway.redactions).toBeGreaterThan(0);
+    expect(redacted.json().gateway.redactions).toBe(2);
+    expect(redacted.json().gateway.redactions_by_type).toEqual({ email: 1, cpf: 1 });
+    const metrics = await app.inject({ method: "GET", url: "/metrics" });
+    expect(metrics.body).toContain('llm_gateway_guardrail_redactions_by_type_total{type="email"} 1');
+    expect(metrics.body).toContain('llm_gateway_guardrail_redactions_by_type_total{type="cpf"} 1');
 
     const blocked = await postChat(app, {
       model: "mock",

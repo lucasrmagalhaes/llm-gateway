@@ -263,7 +263,7 @@ describe("streaming", () => {
     expect(response.body).not.toContain("va@exam");
     expect(response.body).not.toContain("ana.sil");
     expect(stream.content).toBe(`escreva para [email] e pronto. ${"x".repeat(120)}`);
-    expect(stream.last?.gateway).toMatchObject({ redactions: 1 });
+    expect(stream.last?.gateway).toMatchObject({ redactions: 1, redactions_by_type: { email: 1 } });
     // O texto sai aos poucos, não tudo no fim.
     expect(stream.frames.length).toBeGreaterThan(3);
   });
@@ -387,6 +387,7 @@ describe("redacao em stream", () => {
       out += redactor.flush();
       expect(out, `pedacos de ${size}`).toBe(`contato [email], cpf [cpf], cartao [cartao]. ${"fim ".repeat(40)}`);
       expect(redactor.redactions).toBe(3);
+      expect(redactor.byType).toEqual({ email: 1, cpf: 1, cartao: 1 });
     }
   });
 

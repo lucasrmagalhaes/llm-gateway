@@ -28,6 +28,7 @@ describe("metricas", () => {
         provider: "gemini",
         fellback: true,
         redactions: 2,
+        redactionTypes: { email: 1, cpf: 1 },
         attempts: [
           { provider: "openai", modelId: "gpt-4o-mini", outcome: "error", latencyMs: 5 },
           { provider: "groq", modelId: "llama-3.3-70b", outcome: "skipped_unconfigured", latencyMs: 0 },
@@ -44,7 +45,7 @@ describe("metricas", () => {
       errors: 2,
       fallbacks: 1,
       quotaRejects: 1,
-      guardrails: { blocked: 1, redactions: 2 },
+      guardrails: { blocked: 1, redactions: 2, redactionsByType: { email: 1, cpf: 1 } },
       cache: { exactHits: 1, semanticHits: 1, misses: 4 },
       cost: { usd: 0.000002, savedUsd: 0.0000015 },
       latencyMs: { samples: 4 },

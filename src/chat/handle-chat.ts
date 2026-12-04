@@ -4,7 +4,7 @@ import type { CacheHit, CacheLookup, ResponseCache } from "../cache/cache.js";
 import type { Catalog } from "../catalog.js";
 import type { AppConfig } from "../config.js";
 import { GatewayError } from "../errors.js";
-import { type Guardrails, StreamRedactor } from "../guardrails/guardrails.js";
+import { addCounts, type Guardrails, type RedactionCounts, StreamRedactor } from "../guardrails/guardrails.js";
 import type { Metrics } from "../metrics/metrics.js";
 import { buildLangfuseBatch, sendLangfuse } from "../observability/langfuse.js";
 import { endSpan, startSpan } from "../observability/otel.js";
@@ -78,6 +78,7 @@ interface Prepared {
   rpm: RateInfo;
   messages: ChatMessage[];
   redactions: number;
+  redactionTypes: RedactionCounts;
   cacheEnabled: boolean;
   lookup: CacheLookup;
   route: RouteOptions;
@@ -94,6 +95,7 @@ interface Outcome {
   fellback: boolean;
   attempts: Attempt[];
   redactions: number;
+  redactionTypes: RedactionCounts;
   latencyMs: number;
 }
 
@@ -143,6 +145,7 @@ async function prepare(deps: ChatDeps, apiKey: ApiKey, request: ChatRequest, hea
     rpm,
     messages: inspected.messages,
     redactions: inspected.redactions,
+    redactionTypes: inspected.byType,
     cacheEnabled: flags.allowExact || flags.allowSemantic,
     lookup: {
       tenantId: apiKey.id,
@@ -166,7 +169,7 @@ async function prepare(deps: ChatDeps, apiKey: ApiKey, request: ChatRequest, hea
   };
 }
 
-function hitOutcome(hit: CacheHit, redactions: number, started: number): Outcome {
+function hitOutcome(hit: CacheHit, prepared: Prepared, started: number): Outcome {
   return {
     result: hit.stored,
     servedModel: hit.stored.modelId,
@@ -181,7 +184,8 @@ function hitOutcome(hit: CacheHit, redactions: number, started: number): Outcome
     ),
     fellback: false,
     attempts: [],
-    redactions,
+    redactions: prepared.redactions,
+    redactionTypes: prepared.redactionTypes,
     latencyMs: Math.max(0, performance.now() - started),
   };
 }
@@ -204,6 +208,7 @@ function recordSuccess(
     savedNano: outcome.savedNano,
     fellback: outcome.fellback,
     redactions: outcome.redactions,
+    redactionTypes: outcome.redactionTypes,
     attempts: outcome.attempts,
   });
   span.setAttribute("gateway.cache", outcome.cache);
@@ -254,7 +259,7 @@ export async function handleChat(
     const hit = prepared.cacheEnabled ? await deps.cache.lookup(prepared.lookup) : null;
     let outcome: Outcome;
     if (hit) {
-      outcome = hitOutcome(hit, redactions, started);
+      outcome = hitOutcome(hit, prepared, started);
     } else {
       const { route } = prepared;
       const reservation = await deps.budget.reserve(
@@ -265,6 +270,7 @@ export async function handleChat(
         const routed = await completeWithFallback(route);
         const output = deps.guardrails.inspectOutput(routed.result.content);
         redactions += output.redactions;
+        const redactionTypes = addCounts({ ...prepared.redactionTypes }, output.byType);
         const result: CompletionResult = { ...routed.result, content: output.content };
         const actualNano = modelCostNano(routed.model, result.promptTokens, result.completionTokens);
         await deps.budget.adjust(reservation, nanoToUsd(actualNano));
@@ -280,6 +286,7 @@ export async function handleChat(
           fellback: routed.fellback,
           attempts: routed.attempts,
           redactions,
+          redactionTypes,
           latencyMs: Math.max(0, performance.now() - started),
         };
       } catch (error) {
@@ -349,7 +356,7 @@ export async function handleChatStream(
 
     const hit = prepared.cacheEnabled ? await deps.cache.lookup(prepared.lookup) : null;
     if (hit) {
-      const outcome = hitOutcome(hit, redactions, started);
+      const outcome = hitOutcome(hit, prepared, started);
       recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
       endSpan(span);
       return {
@@ -411,11 +418,13 @@ class LiveStream {
   /** Texto bruto do provedor, base da estimativa de custo de um stream interrompido. */
   private raw = "";
   private redactions: number;
+  private readonly redactionTypes: RedactionCounts;
   private started = false;
   private settled = false;
 
   constructor(private readonly context: LiveContext) {
     this.redactions = context.prepared.redactions;
+    this.redactionTypes = { ...context.prepared.redactionTypes };
     // Se o cliente desistir antes de o corpo do gerador começar a rodar, o finally dele nunca
     // executa. Este ouvinte garante o acerto de contas nesse caso.
     context.disconnect.addEventListener(
@@ -492,10 +501,12 @@ class LiveStream {
       if (mode === "block") {
         const output = deps.guardrails.inspectOutput(this.raw);
         this.redactions += output.redactions;
+        addCounts(this.redactionTypes, output.byType);
         tail = output.content;
       } else if (redactor) {
         tail = redactor.flush();
         this.redactions += redactor.redactions;
+        addCounts(this.redactionTypes, redactor.byType);
       }
       if (tail) {
         content += tail;
@@ -524,6 +535,7 @@ class LiveStream {
         fellback: routed.fellback,
         attempts: routed.attempts,
         redactions: this.redactions,
+        redactionTypes: this.redactionTypes,
         latencyMs: Math.max(0, performance.now() - started),
       };
       recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
@@ -614,6 +626,7 @@ function gatewayBody(request: ChatRequest, outcome: Outcome): Record<string, unk
     cost_saved_usd: nanoToUsd(outcome.savedNano),
     latency_ms: outcome.latencyMs,
     redactions: outcome.redactions,
+    redactions_by_type: outcome.redactionTypes,
   };
 }
 
