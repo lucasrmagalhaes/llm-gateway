@@ -6,6 +6,8 @@ export default defineConfig({
     include: ["test/**/*.test.ts"],
     fileParallelism: false,
     testTimeout: 20_000,
+    // O teste com o SDK oficial sobe um servidor real no beforeAll. Em máquina carregada o padrão de 10 s não basta.
+    hookTimeout: 30_000,
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
