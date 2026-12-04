@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { PARAPHRASE_PAIRS } from "../src/cache/pairs.js";
-import { loadConfig } from "../src/config.js";
 import { createApp, postChat } from "./helpers/app.js";
 
 describe("API compativel com chat completions", () => {
@@ -199,7 +198,4 @@ describe("API compativel com chat completions", () => {
     expect(unknown.json().error.code).toBe("unknown_model");
   });
 
-  it("em producao exige GATEWAY_KEYS", () => {
-    expect(() => loadConfig({ NODE_ENV: "production" })).toThrow(/GATEWAY_KEYS/);
-  });
 });

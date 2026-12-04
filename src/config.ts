@@ -43,12 +43,22 @@ function read(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
   return value.trim();
 }
 
-function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+interface NumberRule {
+  min: number;
+  max?: number;
+  integer?: boolean;
+}
+
+function readNumber(env: NodeJS.ProcessEnv, name: string, fallback: number, rule: NumberRule): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) {
-    throw new Error(`Variavel ${name} precisa ser numerica.`);
+  const integer = rule.integer ?? true;
+  const max = rule.max ?? Number.MAX_SAFE_INTEGER;
+  if (!Number.isFinite(parsed) || parsed < rule.min || parsed > max || (integer && !Number.isInteger(parsed))) {
+    const kind = integer ? "um inteiro" : "um numero";
+    const range = rule.max === undefined ? `maior ou igual a ${rule.min}` : `entre ${rule.min} e ${rule.max}`;
+    throw new Error(`Variavel ${name} precisa ser ${kind} ${range}. Recebido: ${raw}.`);
   }
   return parsed;
 }
@@ -61,13 +71,16 @@ function readBool(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bool
   throw new Error(`Variavel ${name} precisa ser true ou false.`);
 }
 
+/** Chave de demonstração. Só entra sozinha fora de produção, quando GATEWAY_KEYS está vazio. */
+export const DEMO_KEY = "sk-demo-lucas";
+
 export function keyId(secret: string): string {
   return createHash("sha256").update(secret).digest("hex").slice(0, 16);
 }
 
 export function parseKeys(raw: string | undefined, nodeEnv: string): ApiKey[] {
   const trimmed = raw?.trim() ?? "";
-  const value = trimmed || (nodeEnv === "production" ? "" : "sk-demo-lucas:lucas:5:600");
+  const value = trimmed || (nodeEnv === "production" ? "" : `${DEMO_KEY}:lucas:5:600`);
   if (!value) {
     throw new Error("GATEWAY_KEYS e obrigatorio quando NODE_ENV=production.");
   }
@@ -154,23 +167,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   return {
     host: read(env, "HOST", "0.0.0.0"),
-    port: readInt(env, "PORT", 8080),
+    port: readNumber(env, "PORT", 8080, { min: 0, max: 65535 }),
     nodeEnv,
     logLevel: read(env, "LOG_LEVEL", "info"),
     redisUrl: read(env, "REDIS_URL", ""),
     keys: parseKeys(env.GATEWAY_KEYS, nodeEnv),
     publicStats: readBool(env, "GATEWAY_PUBLIC_STATS", nodeEnv !== "production"),
-    circuitFailureThreshold: readInt(env, "CIRCUIT_FAILURE_THRESHOLD", 5),
-    circuitResetMs: readInt(env, "CIRCUIT_RESET_MS", 30_000),
-    cacheTtlSeconds: readInt(env, "CACHE_TTL_SECONDS", 600),
+    circuitFailureThreshold: readNumber(env, "CIRCUIT_FAILURE_THRESHOLD", 5, { min: 1 }),
+    circuitResetMs: readNumber(env, "CIRCUIT_RESET_MS", 30_000, { min: 1 }),
+    cacheTtlSeconds: readNumber(env, "CACHE_TTL_SECONDS", 600, { min: 1 }),
     exactCacheEnabled: readBool(env, "EXACT_CACHE_ENABLED", true),
     semanticCacheEnabled: readBool(env, "SEMANTIC_CACHE_ENABLED", false),
-    semanticThreshold: readInt(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD),
-    semanticMaxEntries: readInt(env, "SEMANTIC_MAX_ENTRIES", 2000),
-    mockLatencyMs: readInt(env, "MOCK_LATENCY_MS", 25),
+    semanticThreshold: readNumber(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD, { min: 0, max: 1, integer: false }),
+    semanticMaxEntries: readNumber(env, "SEMANTIC_MAX_ENTRIES", 2000, { min: 1 }),
+    mockLatencyMs: readNumber(env, "MOCK_LATENCY_MS", 25, { min: 0 }),
     mockFallbackEnabled: readBool(env, "MOCK_FALLBACK_ENABLED", nodeEnv !== "production"),
-    providerTimeoutMs: readInt(env, "PROVIDER_TIMEOUT_MS", 20_000),
-    defaultMaxTokens: readInt(env, "DEFAULT_MAX_TOKENS", 256),
+    providerTimeoutMs: readNumber(env, "PROVIDER_TIMEOUT_MS", 20_000, { min: 1 }),
+    defaultMaxTokens: readNumber(env, "DEFAULT_MAX_TOKENS", 256, { min: 1, max: 8192 }),
     guardrailMode,
     otelEndpoint: read(env, "OTEL_EXPORTER_OTLP_ENDPOINT", ""),
     otelServiceName: read(env, "OTEL_SERVICE_NAME", "llm-gateway"),
