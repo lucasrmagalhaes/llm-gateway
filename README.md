@@ -1,12 +1,13 @@
 # Gateway de LLM
 
-Proxy em TypeScript que fala o formato de chat completions da OpenAI e encaminha o pedido para OpenAI, Anthropic, Gemini, Groq ou um provedor mock. No caminho ele aplica cota por chave, fallback com disjuntor, cache, guardrails e métricas de custo e latência.
+Proxy em TypeScript que fala o formato de chat completions da OpenAI, com e sem streaming, e encaminha o pedido para OpenAI, Anthropic, Gemini, Groq ou um provedor mock. No caminho ele aplica cota por chave, fallback com disjuntor, cache, guardrails e métricas de custo e latência.
 
 Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os testes, o benchmark e a avaliação usam provedores falsos.
 
 | | |
 | --- | --- |
-| Testes | 146, sem rede, com 94,8% de statements e 84,4% de branches cobertos |
+| Testes | 181, sem rede externa, com 95,3% de statements e 84,1% de branches cobertos |
+| Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga e `npm audit` |
 | Avaliação | cache semântico medido em 90 pares rotulados: [resultado](#avaliação-do-cache-semântico) |
 | Benchmark | 600 pedidos, 60% de acerto de cache, custo 63% menor: [resultado](#benchmark) |
@@ -15,7 +16,19 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 Uma aplicação que chama um LLM direto fica presa a um fornecedor. Quando ele falha, o pedido falha. O gasto só aparece na fatura. A mesma pergunta é paga de novo. E não há um lugar único para ver latência, custo e saúde de cada provedor.
 
-O gateway concentra isso atrás de uma API só. Trocar a `baseURL` do SDK da OpenAI já basta para usar.
+O gateway concentra isso atrás de uma API só. Trocar a `baseURL` do SDK da OpenAI já basta para usar:
+
+```ts
+import OpenAI from "openai";
+
+const client = new OpenAI({ baseURL: "http://localhost:8080/v1", apiKey: "sk-demo-lucas" });
+const stream = await client.chat.completions.create({
+  model: "mock",
+  stream: true,
+  messages: [{ role: "user", content: "explique um circuit breaker" }],
+});
+for await (const chunk of stream) process.stdout.write(chunk.choices[0]?.delta?.content ?? "");
+```
 
 ## Arquitetura
 
@@ -52,6 +65,8 @@ O caminho de um pedido, em `src/chat/handle-chat.ts`:
 4. **Reserva de orçamento.** O custo estimado é reservado no orçamento diário da chave antes da chamada.
 5. **Roteamento.** O roteador percorre a cadeia de fallback do modelo, pulando provedor sem chave ou com o disjuntor aberto.
 6. **Acerto de contas.** A reserva é ajustada para o custo real, ou devolvida inteira se todos falharem. A resposta passa pelos guardrails de saída e entra no cache.
+
+Com `stream: true` o caminho é o mesmo até o passo 5. A diferença está em [Streaming](#streaming).
 
 Com `REDIS_URL`, cota e cache exato são compartilhados entre instâncias. O disjuntor e o índice do cache semântico vivem na memória de cada instância.
 
@@ -101,8 +116,7 @@ Repita o comando e a resposta volta com `x-gateway-cache: exact` e custo zero. O
 | `"model":"mock-fail"` | O modelo falha de propósito e a reserva atende: `gateway.fellback` vem `true` |
 | `"model":"mock-fail"` com `-H "x-gateway-fallback: off"`, cinco vezes | HTTP 503 em cada uma. Na quinta o disjuntor do mock abre, e `/health` mostra `open` por 30 segundos |
 | `SEMANTIC_CACHE_ENABLED=true npm run dev` e a mesma pergunta em outra ordem | `x-gateway-cache: semantic`, com o score em `gateway.semantic_score` |
-
-Para usar pelo SDK da OpenAI, aponte `baseURL` para `http://localhost:8080/v1` e use a chave do gateway.
+| `curl -N` com `"stream":true` no corpo | A resposta chega em pedaços `chat.completion.chunk` e termina em `data: [DONE]` |
 
 Com Docker e Redis:
 
@@ -125,6 +139,7 @@ npm run load           # teste de carga, regrava benchmark/latest.json
 | Área | Comportamento |
 | --- | --- |
 | API | `POST /v1/chat/completions` e `GET /v1/models` no formato da OpenAI. Os extras vão no objeto `gateway` e nos cabeçalhos `x-gateway-*`. Erros seguem o formato `{ error: { message, type, code } }` |
+| Streaming | `stream: true` devolve Server-Sent Events no formato da OpenAI para os cinco provedores, com cota, cache, guardrails e fallback |
 | Fallback | Cada modelo tem uma cadeia de reserva. `auto` usa o primeiro provedor configurado e saudável. `x-gateway-fallback: off` desliga a cadeia. Um 400 do provedor volta ao cliente sem tentar outro |
 | Disjuntor | Por provedor. Abre após falhas seguidas (timeout, 429, 5xx), espera, deixa passar uma sonda e fecha se ela der certo. 401 e 403 não abrem o circuito |
 | Cota | Pedidos por minuto e orçamento diário em USD por chave. A reserva usa nano-dólar inteiro e o modelo mais caro da cadeia |
@@ -132,9 +147,35 @@ npm run load           # teste de carga, regrava benchmark/latest.json
 | Cache semântico | Desligado por padrão. Compara só a última pergunta do usuário, dentro do mesmo cliente, modelo, parâmetros, system prompt e histórico |
 | Guardrails | Modos `off`, `redact` (padrão) e `block`. Redação de email, CPF e cartão validados pelo dígito verificador, e chaves com prefixo conhecido |
 | Métricas | `GET /metrics` no formato do Prometheus, `GET /v1/gateway/stats` em JSON e painel HTML em `/` |
+| Catálogo | Modelos, preços e cadeias de reserva numa tabela padrão, que um arquivo JSON pode corrigir ou completar (`GATEWAY_CATALOG_FILE`) |
 | Traces | Span `chat.completion` com atributos `gen_ai.*`. A exportação OTLP só liga com `OTEL_EXPORTER_OTLP_ENDPOINT`. O Langfuse é opcional e não recebe o texto do pedido por padrão |
 
-Streaming (`stream: true`), tools e `n` diferente de 1 respondem 400.
+Tools e `n` diferente de 1 respondem 400.
+
+## Streaming
+
+Com `stream: true` a resposta sai em pedaços `chat.completion.chunk`. O último pedaço traz `finish_reason`, `usage` e o objeto `gateway` (custo, cache, tentativas), e o stream fecha com `data: [DONE]`. Saída de `curl -N`, com o id e o objeto `gateway` abreviados:
+
+```text
+data: {"id":"chatcmpl-371f...","object":"chat.completion.chunk","model":"mock","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-371f...","object":"chat.completion.chunk","model":"mock","choices":[{"index":0,"delta":{"content":"Mock mock-1: diga ola em streaming"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-371f...","object":"chat.completion.chunk","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":6,"completion_tokens":9,"total_tokens":15},"gateway":{"provider":"mock","cache":"miss","cost_usd":0.0000165}}
+
+data: [DONE]
+```
+
+Cada provedor tem seu formato de eventos (OpenAI e Groq, Anthropic, Gemini). Os adaptadores traduzem os três para um vocabulário interno de dois eventos, `delta` e `done`.
+
+O que muda em relação ao pedido comum:
+
+- **Fallback só até o primeiro pedaço.** O gateway espera o primeiro evento de um provedor antes de responder 200. Se ele falhar antes disso, o próximo da cadeia é tentado, e se todos falharem o cliente recebe o erro em JSON, como sempre. Depois que o texto começou a sair não há como trocar de provedor: a falha vira um quadro `data: {"error": ...}` e o stream termina sem `[DONE]`.
+- **Contas no fim.** A reserva de orçamento é ajustada para o uso real quando o stream termina. Se ele for interrompido, o parcial é cobrado por estimativa (4 caracteres por token), porque o provedor cobra o que gerou.
+- **Mesmo cache.** A resposta completa entra no cache ao final e serve pedidos com e sem streaming. Um acerto de cache em streaming sai em um pedaço só.
+- **Redação em pedaços.** Um email pode chegar partido entre dois eventos. No modo `redact` o gateway retém os últimos 48 caracteres até chegar mais texto, e o resultado é igual ao de redigir a resposta inteira. No modo `block` a resposta só é liberada no fim.
+- **Cliente que desiste.** Fechar a conexão cancela a chamada ao provedor, antes ou depois do primeiro pedaço, e não conta como falha no disjuntor.
+- **Tempo limite.** `PROVIDER_TIMEOUT_MS` vale até o primeiro byte e, depois, entre um pedaço e o seguinte.
 
 ## Avaliação do cache semântico
 
@@ -184,16 +225,16 @@ O teste de carga mede o caminho do pedido: vazão, latência e custo com e sem c
 npm run load
 ```
 
-Medido em 04/12/2026 numa VM Linux com 8 vCPUs Intel Xeon, 16 GB de RAM e Node v22.20.0. Store em memória, provedor mock com 30 ms fixos por chamada, cache semântico ligado, autocannon 9.0.0 com 20 conexões. O relatório completo está em `benchmark/latest.json`.
+Medido em 04/12/2026 numa VM Linux compartilhada, com 8 vCPUs Intel Xeon, 16 GB de RAM e Node v22.20.0. Store em memória, provedor mock com 30 ms fixos por chamada, cache semântico ligado, autocannon 9.0.0 com 20 conexões. O relatório completo está em `benchmark/latest.json`.
 
 A carga tem 600 pedidos: 240 repetições exatas (40%), 120 reordenações (20%), 220 perguntas inéditas e as 20 primeiras ocorrências do conjunto repetido. As 20 primeiras saem em série e as outras 580 em rajada. Cada fase começa com o cache vazio.
 
 | Fase | Acerto de cache | p50 | p95 | Custo estimado | Respostas erradas do cache |
 | --- | --- | --- | --- | --- | --- |
-| Sem cache | 0 de 600 | 30,44 ms | 34,65 ms | 0,016781 USD | 0 |
-| Com cache | 360 de 600 (60%) | 0,13 ms | 31,11 ms | 0,006203 USD | 0 |
+| Sem cache | 0 de 600 | 30,26 ms | 31,03 ms | 0,016781 USD | 0 |
+| Com cache | 360 de 600 (60%) | 0,13 ms | 30,53 ms | 0,006203 USD | 0 |
 
-Latência medida dentro do gateway, percentil nearest-rank sobre os 600 pedidos. Do lado do cliente, na rajada de 580 pedidos, o autocannon registrou 563 pedidos por segundo sem cache e 1261 com cache.
+Latência medida dentro do gateway, percentil nearest-rank sobre os 600 pedidos. Do lado do cliente, na rajada de 580 pedidos, o autocannon registrou 604 pedidos por segundo sem cache e 1289 com cache. O teste de carga não usa streaming.
 
 Como ler:
 
@@ -221,7 +262,9 @@ Como ler:
 
 **Guardrails por regex, com validação.** CPF e cartão só são redigidos se o dígito verificador conferir, o que evita mexer em número de pedido ou protocolo. A detecção de injeção é uma lista de padrões e não pega paráfrase. É uma primeira barreira barata, não uma defesa.
 
-**`fetch` direto, sem SDK dos provedores.** Quatro adaptadores de cerca de 50 linhas, testados com `fetch` falso. Menos dependência e controle total do timeout. O custo é manter o mapeamento à mão.
+**No streaming, o primeiro pedaço é o ponto sem volta.** Esperar o primeiro evento antes de responder 200 custa alguns milissegundos de latência e preserva o fallback e o erro em JSON para a falha mais comum, que é a do provedor que nem começa a responder.
+
+**`fetch` direto, sem SDK dos provedores.** Quatro adaptadores pequenos, com um leitor de SSE próprio e pequeno, testados com `fetch` falso. Menos dependência e controle total do timeout. O custo é manter o mapeamento à mão.
 
 ## Configuração
 
@@ -231,6 +274,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | --- | --- |
 | `GATEWAY_KEYS` | Chaves dos clientes, no formato `segredo:usuario:orcamentoDiarioUsd:pedidosPorMinuto`. Obrigatória em produção |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` | Ligam cada provedor. Sem a chave, ele é pulado |
+| `GATEWAY_CATALOG_FILE` | JSON com modelos que substituem ou completam o catálogo padrão. Exemplo em `catalog.example.json` |
 | `REDIS_URL` | Compartilha cota e cache exato entre instâncias. Sem ela, vale a memória do processo |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Ligam e ajustam o cache semântico. Padrão: desligado, 0,82 |
 | `GUARDRAIL_MODE` | `off`, `redact` ou `block` |
@@ -243,28 +287,31 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 ## Testes e CI
 
 ```bash
-npm test               # 146 testes, sem rede
+npm test               # 181 testes, sem rede externa
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
 ```
 
-Nenhum teste chama rede. Os provedores são simulados por um `fetch` injetado (`test/helpers/app.ts`) que derruba o teste se alguma chamada inesperada escapar. O relógio também é injetado, então os testes do disjuntor e da cota não dormem.
+Nenhum teste sai da máquina. Os provedores são simulados por um `fetch` injetado (`test/helpers/app.ts`) que derruba o teste se alguma chamada inesperada escapar. O relógio também é injetado, então os testes do disjuntor e da cota não dormem.
 
 O que está coberto:
 
 - **Integração pela API** (`app.inject`): autenticação, validação do corpo, cache, isolamento entre chaves, cota, guardrails, painel e métricas.
 - **Roteamento com provedores falsos:** fallback após 503, 400 que não tenta outro provedor, 401 que não abre o disjuntor, sonda de `half_open`, timeout, devolução de orçamento e o comportamento em produção.
-- **Unidade:** cache, cota, store, disjuntor, guardrails, configuração, métricas no formato do Prometheus, adaptadores dos quatro provedores e Langfuse.
+- **Streaming:** tradução dos eventos de cada provedor, eventos partidos entre pedaços de rede, fallback antes do primeiro pedaço, falha e tempo esgotado no meio, redação de dado partido entre pedaços e desconexão do cliente antes e depois do primeiro pedaço.
+- **Compatibilidade:** o SDK oficial `openai` (7.69.0) faz chat, streaming, listagem de modelos e recebe os erros nas classes dele, contra o gateway local com o mock.
+- **Unidade:** cache, cota, store, disjuntor, guardrails, configuração, catálogo, métricas no formato do Prometheus, adaptadores dos quatro provedores e Langfuse.
 - **Reprodutibilidade:** os números publicados da avaliação são recalculados e comparados a cada execução.
 
 O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura contra um Redis 7 real, build, `npm run load:ci` e `npm audit` das dependências de produção.
 
 ## Limitações conhecidas
 
-- **Sem streaming.** `stream: true` responde 400. É a maior lacuna para uso real.
-- **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido e resposta dos quatro provedores é testado com respostas simuladas, escritas a partir da documentação.
-- **Catálogo desatualizado.** `src/catalog.ts` é uma tabela fixa de modelos e preços de referência. O `claude-3-5-haiku` e o `gemini-2.0-flash` já foram aposentados pelos provedores. Confira IDs e preços antes de usar chave real.
+- **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido, resposta e eventos de streaming dos quatro provedores é testado com respostas simuladas, escritas a partir da documentação. O formato de saída é validado com o SDK oficial da OpenAI, mas o de entrada de cada provedor só será confirmado com uma chave real.
+- **Catálogo padrão desatualizado.** A tabela em `src/catalog.ts` traz modelos e preços de referência de quando o projeto começou. O `claude-3-5-haiku` e o `gemini-2.0-flash` já foram aposentados pelos provedores. Antes de usar chave real, corrija IDs e preços com `GATEWAY_CATALOG_FILE`.
+- **Sem tools nem `n` maior que 1.** Respondem 400.
+- **Streaming com redação atrasa o fim da resposta** em até 48 caracteres, e uma resposta curta sai em um pedaço só. Um email com mais de 48 caracteres antes do fim do domínio pode ter o começo liberado.
 - **Custo é estimativa.** Vem da tabela de preços e do uso de tokens informado pelo provedor. Não considera desconto, cache do lado do provedor nem cobrança mínima.
 - **Disjuntor e índice semântico são locais.** Com várias instâncias, cada uma descobre a falha de um provedor sozinha, e a busca semântica é linear na memória.
 - **Sem deduplicação de pedidos simultâneos.** Dois pedidos iguais que chegam juntos, com o cache vazio, chamam o provedor duas vezes.
@@ -274,8 +321,8 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 
 ## Roadmap
 
-1. Streaming SSE no formato da OpenAI, com cota e cache acertados no fim do stream.
-2. Catálogo de modelos em arquivo de configuração validado, com um teste de contrato opcional contra as APIs reais.
+1. Teste de contrato opcional contra as APIs reais, rodado só quando houver chave, e atualização do catálogo padrão.
+2. Tools (function calling) com tradução entre os formatos dos provedores.
 3. Embedder neural atrás da interface `Embedder`, medido com `npm run eval:semantic`.
 4. Deduplicação de pedidos idênticos em voo.
 5. Estado do disjuntor compartilhado no Redis.
@@ -286,12 +333,13 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 ```text
 src/
   app.ts               rotas Fastify e validação do corpo
-  chat/handle-chat.ts  o caminho do pedido, de ponta a ponta
+  catalog.ts           modelos, preços e cadeias de reserva
+  chat/handle-chat.ts  o caminho do pedido, com e sem streaming
   routing/             cadeia de fallback e disjuntor
   cache/               cache exato, cache semântico e embedder
   quota/               limite por minuto e orçamento diário
   guardrails/          redação e bloqueio
-  providers/           adaptadores OpenAI, Anthropic, Gemini, Groq e mock
+  providers/           adaptadores OpenAI, Anthropic, Gemini, Groq e mock, e o leitor de SSE
   metrics/             contadores, Prometheus e janela de latência
   observability/       OpenTelemetry e Langfuse
   store/               Redis e memória atrás da mesma interface

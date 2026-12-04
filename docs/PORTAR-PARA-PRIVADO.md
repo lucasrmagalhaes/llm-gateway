@@ -13,11 +13,21 @@ Mudanças desta rodada que valem no original, da mais urgente para a menos. Cada
 7. **Guardrails.** Regex novas em `src/guardrails/guardrails.ts`.
 8. **`/metrics` válido para o Prometheus.** `src/metrics/metrics.ts`. Os nomes das séries de cache e do disjuntor mudaram. Se houver painel ou alerta no privado, ajuste as consultas.
 
+## Funcionalidades novas
+
+9. **Streaming SSE.** É a mudança maior e toca vários arquivos: `src/providers/sse.ts` (novo), o método `stream` em cada adaptador de `src/providers/`, `streamWithFallback` em `src/routing/router.ts`, `StreamRedactor` em `src/guardrails/guardrails.ts`, `handleChatStream` e `LiveStream` em `src/chat/handle-chat.ts` e o trecho de `stream` em `src/app.ts`. Porte junto com `test/streaming.test.ts`. No privado, valide primeiro contra um provedor real: os formatos de evento foram escritos a partir da documentação.
+10. **Catálogo por arquivo.** `src/catalog.ts` e `GATEWAY_CATALOG_FILE`. O catálogo deixou de ser um módulo global e virou uma instância passada ao roteador.
+11. **`max_completion_tokens` e papel `developer`.** Duas linhas em `src/app.ts`.
+12. **Teste com o SDK oficial.** `test/sdk-compat.test.ts`, com `openai` como dependência de desenvolvimento.
+
 ## Semântica que mudou
 
 - 400 e 422 do provedor voltam ao cliente como 400 `upstream_rejected`, em vez de 503.
 - No modelo `auto`, pular provedor sem chave não conta como fallback. A resposta entra no cache sob o modelo `auto`.
 - A reserva de orçamento usa o modelo mais caro da cadeia.
+- `stream: true` deixou de responder 400.
+- `handleChat` não recebe mais o campo `stream`; quem decide o caminho é a rota.
+- Cliente que desconecta durante um stream gera um pedido com erro nas métricas e código `client_closed`.
 - O cabeçalho `x-gateway-cache` só restringe. Ele não liga um cache que a configuração desligou.
 
 ## Medição

@@ -97,8 +97,31 @@ Estado ao fim da rodada, na branch `melhoria/fable-portfolio`:
 
 Além da lista: 400 do provedor passou a voltar como 400 em vez de 503, o modelo `auto` deixou de marcar como fallback o pulo de provedor sem chave (e por isso voltou a ser cacheado), a reserva de orçamento usa o modelo mais caro da cadeia, o servidor escuta em `127.0.0.1` fora de produção e os scripts leem o `.env`.
 
+## Segunda rodada
+
+Depois de revisar a primeira rodada, ataquei as duas maiores lacunas que tinham ficado fora do escopo.
+
+| Item | O que foi feito |
+| --- | --- |
+| Streaming SSE | `stream: true` funciona para os cinco provedores, com cota, cache, guardrails e fallback até o primeiro pedaço. Detalhes na seção Streaming do README |
+| Compatibilidade | Teste automatizado com o SDK oficial `openai` 7.69.0 contra o gateway local: chat, streaming, modelos e classes de erro |
+| Catálogo fixo no código | `GATEWAY_CATALOG_FILE` aceita um JSON validado que corrige ou completa a tabela padrão |
+| Clientes atuais da OpenAI | `max_completion_tokens` e o papel `developer` são aceitos |
+| Benchmark | Refeito no código atual: mesmos 60% de acerto e zero resposta errada |
+
+Defeitos que a própria revisão encontrou e corrigiu, todos com teste:
+
+- O redator de stream redigia cedo demais um dado ainda incompleto ("ana@example.co" antes de chegar o "m").
+- O texto retido pelo redator era perdido quando o provedor falhava no meio do stream.
+- Se o cliente desconectasse antes do primeiro pedaço, a reserva de orçamento ficava presa e o gateway ainda tentava o provedor seguinte.
+
+Estado ao fim da segunda rodada: 181 testes passam (1 pulado, Redis), 95,3% de statements e 84,1% de branches, `npm run check` e `npm run load:ci` com saída 0, `npm audit` sem avisos.
+
 ## Pendências
 
 - **Não validado nesta máquina:** Dockerfile, Compose e devcontainer (sem Docker), `Makefile` (sem `make`), o teste do store Redis (sem Redis) e o workflow do GitHub Actions. Foram revisados por leitura.
-- **Streaming, catálogo de modelos e embedder neural** seguem fora, pelos motivos da seção anterior.
+- **Adaptadores sem validação real.** O streaming e o caminho comum dos quatro provedores foram testados só com respostas simuladas. O primeiro uso com chave real pode revelar diferença de formato.
+- **Catálogo padrão** continua com IDs e preços antigos. Agora dá para corrigir por arquivo, mas a tabela embutida não foi atualizada, porque não há como conferir sem chamada real.
+- **Tools, embedder neural e deduplicação de pedidos em voo** seguem no roadmap.
+- **Máquina compartilhada.** O benchmark rodou numa VM com outros jobs pesados em paralelo. Custo e acerto de cache são determinísticos. As latências variam entre execuções.
 - **Nota sobre o ambiente:** o shell da máquina de auditoria tinha uma `GEMINI_API_KEY` definida. Um teste manual de `npm run dev` com o modelo `auto` fez uma chamada real ao Gemini, que respondeu com erro e caiu no mock. Nenhum número publicado depende disso: testes, benchmark e avaliação rodam com ambiente explícito e sem chave. A chave não está no repositório.
