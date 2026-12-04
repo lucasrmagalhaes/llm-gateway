@@ -5,10 +5,10 @@ import { ResponseCache } from "./cache/cache.js";
 import { HashingEmbedder } from "./cache/embeddings.js";
 import { CATALOG } from "./catalog.js";
 import { handleChat } from "./chat/handle-chat.js";
-import { authenticate, loadConfig, type AppConfig } from "./config.js";
+import { authenticate, DEMO_KEY, loadConfig, type AppConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
 import { Guardrails } from "./guardrails/guardrails.js";
-import { dashboardHtml } from "./http/dashboard-html.js";
+import { renderDashboard } from "./http/dashboard-html.js";
 import { Metrics } from "./metrics/metrics.js";
 import { createProviders } from "./providers/index.js";
 import type { FetchImpl } from "./providers/http.js";
@@ -148,6 +148,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     };
   });
 
+  const demoKeyActive = config.nodeEnv !== "production" && config.keys.some((key) => key.secret === DEMO_KEY);
+  const dashboardHtml = renderDashboard(demoKeyActive ? DEMO_KEY : "");
   app.get("/", async (_request, reply) => {
     reply.type("text/html; charset=utf-8").send(dashboardHtml);
   });
