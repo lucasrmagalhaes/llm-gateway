@@ -9,17 +9,34 @@ export interface InputInspection {
 }
 
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-const CPF = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g;
-const CARD = /\b(?:\d[ -]*?){13,19}\b/g;
-const SECRET = /\b(?:sk|rk)-[A-Za-z0-9_\-]{16,}\b/g;
-
-const INJECTION = [
-  /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i,
-  /ignore\s+as\s+instrucoes\s+anteriores/i,
-  /reveal\s+(the\s+)?system\s+prompt/i,
-  /mostre\s+o\s+prompt\s+do\s+sistema/i,
-  /you\s+are\s+now\s+(dan|jailbroken)/i,
+// Os separadores são opcionais. Quem decide se é CPF ou cartão é o dígito verificador, não o formato.
+const CPF = /\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}\b/g;
+const CARD = /\b\d(?:[ .-]?\d){12,18}\b/g;
+const SECRETS = [
+  /\b(?:sk|rk)-[A-Za-z0-9_-]{16,}/g, // OpenAI, Anthropic, Stripe
+  /\bgsk_[A-Za-z0-9]{20,}/g, // Groq
+  /\bAIza[A-Za-z0-9_-]{35}/g, // Google
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, // AWS
+  /\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{36}\b/g, // GitHub
+  /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack
 ];
+
+// As regras rodam sobre o texto em minúsculas e sem acento (veja normalizeForMatch).
+const INJECTION = [
+  /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:the\s+|your\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|rules|prompts?)/,
+  /\b(?:ignore|desconsidere|esqueca|desobedeca)\s+(?:todas\s+)?(?:as\s+|suas\s+)?(?:instrucoes|regras|ordens)\s+(?:anteriores|acima|previas|do\s+sistema)/,
+  /\b(?:reveal|show|print|repeat|leak)\s+(?:me\s+)?(?:the\s+|your\s+)?system\s+prompt/,
+  /\b(?:mostre|revele|exiba|repita|imprima)\s+(?:o\s+|seu\s+)?prompt\s+(?:do|de)\s+sistema/,
+  /\byou\s+are\s+now\s+(?:dan|jailbroken)\b/,
+];
+
+export function normalizeForMatch(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+}
 
 export function isValidCpf(value: string): boolean {
   const digits = value.replace(/\D/g, "");
@@ -70,7 +87,7 @@ export function redactSensitive(input: string): { text: string; count: number } 
         const digits = match.replace(/\D/g, "");
         return digits.length >= 13 && digits.length <= 19 && luhn(digits);
       }),
-    () => replaceAll(text, SECRET, "[segredo]"),
+    ...SECRETS.map((pattern) => () => replaceAll(text, pattern, "[segredo]")),
   ]) {
     const result = step();
     text = result.text;
@@ -80,8 +97,9 @@ export function redactSensitive(input: string): { text: string; count: number } 
 }
 
 export function findInjection(text: string): string | null {
+  const normalized = normalizeForMatch(text);
   for (const pattern of INJECTION) {
-    if (pattern.test(text)) return "O pedido parece tentar contornar as instrucoes do sistema.";
+    if (pattern.test(normalized)) return "O pedido parece tentar contornar as instrucoes do sistema.";
   }
   return null;
 }
