@@ -66,4 +66,39 @@ Na ordem: itens 1 a 7, depois 8 a 10, depois 11 a 16, e por fim o README com os 
 
 ## Resultado
 
-Preenchido ao final, na seção abaixo.
+Estado ao fim da rodada, na branch `melhoria/fable-portfolio`:
+
+| Comando | Resultado |
+| --- | --- |
+| `npm run lint` | passa (Biome, 58 arquivos) |
+| `npm run typecheck` | passa, cobrindo `src/`, `test/` e `scripts/` |
+| `npm run test:coverage` | 146 testes passam, 1 pulado (Redis). 94,8% de statements, 84,4% de branches |
+| `npm run build` | passa |
+| `npm run load:ci` | passa, zero resposta errada do cache |
+| `npm audit` | 0 vulnerabilidades |
+
+| Item | Situação |
+| --- | --- |
+| 1. Cache compartilhado entre chaves | Corrigido. A chave entra no escopo do exato e do semântico |
+| 2. Semântico ignora papéis e vem ligado | Corrigido. Compara só a última pergunta, exige contexto idêntico e vem desligado |
+| 3. Disjuntor preso em `half_open` | Corrigido, com teste de integração |
+| 4. Mock na cadeia de produção | Corrigido. `MOCK_FALLBACK_ENABLED` é falso em produção |
+| 5. Chave do Gemini na URL | Corrigido. Vai no cabeçalho `x-goog-api-key` |
+| 6. Buracos dos guardrails | Corrigidos os listados. Continua sendo regex |
+| 7. Configuração sem faixa | Corrigido |
+| 8. Benchmark dependia de corrida | Corrigido. Dá zero com 1 e com 20 conexões, e falha se houver falso positivo |
+| 9. Sem avaliação do semântico | Feito. `npm run eval:semantic`, 90 pares, precisão de 57,1% e recall de 50,0% no limiar padrão |
+| 10. `/metrics` inválido | Corrigido |
+| 11 a 13. Typecheck, lint, cobertura, testes | Feito. De 29 para 146 testes |
+| 14. Avisos do OpenTelemetry | Corrigido com a linha 2.12 |
+| 15. CI | Ampliado. Validado só por execução local dos mesmos comandos |
+| 16. LICENSE, CONTRIBUTING, Makefile, devcontainer | Adicionados |
+| 17. README | Reescrito |
+
+Além da lista: 400 do provedor passou a voltar como 400 em vez de 503, o modelo `auto` deixou de marcar como fallback o pulo de provedor sem chave (e por isso voltou a ser cacheado), a reserva de orçamento usa o modelo mais caro da cadeia, o servidor escuta em `127.0.0.1` fora de produção e os scripts leem o `.env`.
+
+## Pendências
+
+- **Não validado nesta máquina:** Dockerfile, Compose e devcontainer (sem Docker), `Makefile` (sem `make`), o teste do store Redis (sem Redis) e o workflow do GitHub Actions. Foram revisados por leitura.
+- **Streaming, catálogo de modelos e embedder neural** seguem fora, pelos motivos da seção anterior.
+- **Nota sobre o ambiente:** o shell da máquina de auditoria tinha uma `GEMINI_API_KEY` definida. Um teste manual de `npm run dev` com o modelo `auto` fez uma chamada real ao Gemini, que respondeu com erro e caiu no mock. Nenhum número publicado depende disso: testes, benchmark e avaliação rodam com ambiente explícito e sem chave. A chave não está no repositório.
