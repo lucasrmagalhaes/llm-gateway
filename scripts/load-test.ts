@@ -166,7 +166,7 @@ async function main(): Promise<void> {
         savingsRatio: uncached.stats.cost.usd === 0 ? null : savingsVsUncachedUsd / uncached.stats.cost.usd,
       },
       method: [
-        "O servidor sobe em processo local com store em memoria e o provedor mock. Nao ha chave de provedor.",
+        "O servidor sobe em processo local com store em memoria e o provedor mock. Nao ha chave de provedor. O cache semantico, desligado por padrao, e ligado com SEMANTIC_CACHE_ENABLED=true.",
         `Cada chamada do mock espera ${mockLatencyMs} ms fixos antes de responder.`,
         `A carga tem ${workload.total} pedidos. ${workload.counts.exata} repetem palavra por palavra um texto ja visto (${share(workload.counts.exata, workload.total)}). ${workload.counts.parafrase} sao a mesma pergunta com as palavras em outra ordem (${share(workload.counts.parafrase, workload.total)}). ${workload.counts.unica} sao perguntas ineditas e ${workload.counts.primeira} sao a primeira ocorrencia do conjunto quente. Juntas, essas duas ultimas sao textos que ainda nao tinham sido vistos naquela posicao (${share(workload.counts.primeira + workload.counts.unica, workload.total)}).`,
         "As primeiras ocorrencias saem em serie, dentro da janela medida, para o texto existir antes da repeticao. Nao ha um aquecimento fora da contagem e os contadores nao sao zerados entre a serie e a rajada.",
