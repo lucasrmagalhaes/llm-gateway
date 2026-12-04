@@ -8,6 +8,8 @@ export interface AppConfig {
   nodeEnv: string;
   logLevel: string;
   redisUrl: string;
+  /** Arquivo JSON opcional com modelos que substituem ou completam o catálogo padrão. */
+  catalogFile: string;
   keys: ApiKey[];
   publicStats: boolean;
   circuitFailureThreshold: number;
@@ -172,6 +174,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     nodeEnv,
     logLevel: read(env, "LOG_LEVEL", "info"),
     redisUrl: read(env, "REDIS_URL", ""),
+    catalogFile: read(env, "GATEWAY_CATALOG_FILE", ""),
     keys: parseKeys(env.GATEWAY_KEYS, nodeEnv),
     publicStats: readBool(env, "GATEWAY_PUBLIC_STATS", nodeEnv !== "production"),
     circuitFailureThreshold: readNumber(env, "CIRCUIT_FAILURE_THRESHOLD", 5, { min: 1 }),

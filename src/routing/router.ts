@@ -1,4 +1,4 @@
-import { getModel } from "../catalog.js";
+import type { Catalog } from "../catalog.js";
 import { GatewayError, ProviderError } from "../errors.js";
 import type {
   Attempt,
@@ -24,12 +24,13 @@ export interface RouteSuccess {
  * Ele não entra como reserva de um modelo real, para uma queda geral não virar HTTP 200 com eco do prompt.
  */
 export function resolveChain(
+  catalog: Catalog,
   modelId: string,
   fallbackHeader: string | undefined,
   options: { allowMockFallback?: boolean } = {},
 ): { requested: CatalogModel; chain: CatalogModel[] } {
   const allowMockFallback = options.allowMockFallback ?? true;
-  const requested = getModel(modelId);
+  const requested = catalog.get(modelId);
   if (!requested) {
     throw new GatewayError(
       400,
@@ -69,7 +70,7 @@ export function resolveChain(
   const seen = new Set<string>();
   for (const id of ids) {
     if (seen.has(id)) continue;
-    const model = getModel(id);
+    const model = catalog.get(id);
     if (!model || model.provider === "virtual") continue;
     if (model.provider === "mock" && requested.provider !== "mock" && !allowMockFallback) continue;
     seen.add(id);

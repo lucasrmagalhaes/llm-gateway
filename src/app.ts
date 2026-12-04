@@ -4,7 +4,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { ResponseCache } from "./cache/cache.js";
 import { HashingEmbedder } from "./cache/embeddings.js";
-import { CATALOG } from "./catalog.js";
+import { loadCatalog } from "./catalog.js";
 import { handleChat, handleChatStream } from "./chat/handle-chat.js";
 import { type AppConfig, authenticate, DEMO_KEY, loadConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
@@ -92,8 +92,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   await cache.load();
   const budget = new BudgetService(store, clock);
   const guardrails = new Guardrails(config.guardrailMode, 32_000);
+  const catalog = loadCatalog(config.catalogFile);
   const deps = {
     config,
+    catalog,
     cache,
     budget,
     guardrails,
@@ -188,7 +190,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     requireKey(headerValue(request.headers.authorization), config);
     return {
       object: "list",
-      data: CATALOG.map((model) => ({
+      data: catalog.list().map((model) => ({
         id: model.id,
         object: "model",
         owned_by: model.provider,

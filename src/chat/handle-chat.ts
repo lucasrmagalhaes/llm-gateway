@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Span } from "@opentelemetry/api";
 import type { CacheHit, CacheLookup, ResponseCache } from "../cache/cache.js";
+import type { Catalog } from "../catalog.js";
 import type { AppConfig } from "../config.js";
 import { GatewayError } from "../errors.js";
 import { type Guardrails, StreamRedactor } from "../guardrails/guardrails.js";
@@ -42,6 +43,7 @@ export interface ChatStreamResult {
 
 export interface ChatDeps {
   config: AppConfig;
+  catalog: Catalog;
   cache: ResponseCache;
   budget: BudgetService;
   guardrails: Guardrails;
@@ -112,7 +114,7 @@ async function prepare(deps: ChatDeps, apiKey: ApiKey, request: ChatRequest, hea
   const temperature = request.temperature ?? 0;
   const maxTokens = request.maxTokens ?? deps.config.defaultMaxTokens;
   const flags = cacheFlags(headers.cache, deps.config);
-  const { requested, chain } = resolveChain(request.model, headers.fallback, {
+  const { requested, chain } = resolveChain(deps.catalog, request.model, headers.fallback, {
     allowMockFallback: deps.config.mockFallbackEnabled,
   });
   if (chain.length === 0) {

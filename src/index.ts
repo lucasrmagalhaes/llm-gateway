@@ -1,20 +1,29 @@
+import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { type AppConfig, loadConfig } from "./config.js";
 import { startTracing } from "./observability/otel.js";
 
-function loadConfigOrExit(): AppConfig {
-  try {
-    return loadConfig(process.env);
-  } catch (error) {
-    // Erro de configuração é do operador: uma linha clara vale mais que um stack trace.
-    console.error(`Configuracao invalida: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(1);
-  }
+/** Erro de configuração é do operador: uma linha clara vale mais que um stack trace. */
+function exitWithConfigError(error: unknown): never {
+  console.error(`Configuracao invalida: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
 }
 
-const config = loadConfigOrExit();
+let config: AppConfig;
+try {
+  config = loadConfig(process.env);
+} catch (error) {
+  exitWithConfigError(error);
+}
+
 const tracing = await startTracing(config.otelServiceName, config.otelEndpoint);
-const app = await buildApp({ env: process.env });
+
+let app: FastifyInstance;
+try {
+  app = await buildApp({ env: process.env });
+} catch (error) {
+  exitWithConfigError(error);
+}
 
 const shutdown = async () => {
   await app.close();
