@@ -439,6 +439,14 @@ async function semantic(): Promise<Section[]> {
   return sections;
 }
 
+/** Âncora que o GitHub gera para um título: minúsculas, sem pontuação, espaços viram hífens. */
+export function slug(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s/g, "-");
+}
+
 export async function renderExamples(): Promise<string> {
   const groups: Array<{ heading: string; sections: Section[] }> = [
     { heading: "O caminho comum", sections: await basics() },
@@ -465,8 +473,8 @@ export async function renderExamples(): Promise<string> {
     "",
   ];
   for (const group of groups) {
-    out.push(`- ${group.heading}`);
-    for (const section of group.sections) out.push(`  - ${section.title}`);
+    out.push(`- [${group.heading}](#${slug(group.heading)})`);
+    for (const section of group.sections) out.push(`  - [${section.title}](#${slug(section.title)})`);
   }
   for (const group of groups) {
     out.push("", `## ${group.heading}`);

@@ -14,27 +14,27 @@ Como ler:
 
 ## Índice
 
-- O caminho comum
-  - Pedido simples
-  - Mesmo pedido de novo: cache exato
-  - Redação de dados pessoais
-  - Tentativa de injeção de prompt
-  - Streaming
-  - Modelo `auto` sem nenhuma chave de provedor
-  - Erros de validação e de autenticação
-  - Orçamento da chave
-  - Métricas no formato do Prometheus
-  - Lista de modelos
-- Falhas de provedor
-  - Fallback
-  - Disjuntor: do fechado ao aberto e de volta
-  - Fallback entre provedores (simulado)
-  - Falha no meio do stream (simulado)
-- Cotas
-  - Limite de pedidos por minuto
-  - Orçamento diário
-- Cache semântico
-  - Cache semântico: o acerto e o erro
+- [O caminho comum](#o-caminho-comum)
+  - [Pedido simples](#pedido-simples)
+  - [Mesmo pedido de novo: cache exato](#mesmo-pedido-de-novo-cache-exato)
+  - [Redação de dados pessoais](#redação-de-dados-pessoais)
+  - [Tentativa de injeção de prompt](#tentativa-de-injeção-de-prompt)
+  - [Streaming](#streaming)
+  - [Modelo `auto` sem nenhuma chave de provedor](#modelo-auto-sem-nenhuma-chave-de-provedor)
+  - [Erros de validação e de autenticação](#erros-de-validação-e-de-autenticação)
+  - [Orçamento da chave](#orçamento-da-chave)
+  - [Métricas no formato do Prometheus](#métricas-no-formato-do-prometheus)
+  - [Lista de modelos](#lista-de-modelos)
+- [Falhas de provedor](#falhas-de-provedor)
+  - [Fallback](#fallback)
+  - [Disjuntor: do fechado ao aberto e de volta](#disjuntor-do-fechado-ao-aberto-e-de-volta)
+  - [Fallback entre provedores (simulado)](#fallback-entre-provedores-simulado)
+  - [Falha no meio do stream (simulado)](#falha-no-meio-do-stream-simulado)
+- [Cotas](#cotas)
+  - [Limite de pedidos por minuto](#limite-de-pedidos-por-minuto)
+  - [Orçamento diário](#orçamento-diário)
+- [Cache semântico](#cache-semântico)
+  - [Cache semântico: o acerto e o erro](#cache-semântico-o-acerto-e-o-erro)
 
 ## O caminho comum
 

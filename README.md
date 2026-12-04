@@ -6,11 +6,14 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 181, sem rede externa, com 95,3% de statements e 84,1% de branches cobertos |
+| Testes | 190, sem rede externa, com 95,3% de statements e 84,3% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga e `npm audit` |
 | Avaliação | cache semântico medido em 90 pares rotulados: [resultado](#avaliação-do-cache-semântico) |
 | Benchmark | 600 pedidos, 60% de acerto de cache, custo 63% menor: [resultado](#benchmark) |
+| Documentação | [arquitetura](docs/ARQUITETURA.md) com sete diagramas, [17 decisões](docs/DECISOES.md) com o custo de cada uma e [exemplos de saída](docs/EXEMPLOS.md) gerados pelo código |
+
+**Índice:** [O problema](#o-problema) · [Arquitetura](#arquitetura) · [Como rodar](#como-rodar) · [O que o gateway faz](#o-que-o-gateway-faz) · [Streaming](#streaming) · [Avaliação do cache semântico](#avaliação-do-cache-semântico) · [Benchmark](#benchmark) · [Decisões](#decisões-técnicas-e-trade-offs) · [Configuração](#configuração) · [Testes e CI](#testes-e-ci) · [Limitações](#limitações-conhecidas) · [Roadmap](#roadmap)
 
 ## O problema
 
@@ -68,6 +71,28 @@ O caminho de um pedido, em `src/chat/handle-chat.ts`:
 
 Com `stream: true` o caminho é o mesmo até o passo 5. A diferença está em [Streaming](#streaming).
 
+O que acontece quando o primeiro provedor da cadeia está fora:
+
+```mermaid
+sequenceDiagram
+  participant C as Cliente
+  participant G as Gateway
+  participant A as OpenAI
+  participant B as Gemini
+
+  C->>G: POST /v1/chat/completions com gpt-4o-mini
+  G->>G: chave, limite, guardrails, cache e reserva de orçamento
+  G->>A: chat completions
+  A--xG: 503
+  Note over G: conta a falha no disjuntor da OpenAI
+  G->>B: generateContent
+  B-->>G: resposta e uso de tokens
+  G->>G: cobra o preço do Gemini e não grava no cache
+  G-->>C: 200 com fellback true e as duas tentativas
+```
+
+A resposta desse cenário, com provedores simulados, está em [docs/EXEMPLOS.md](docs/EXEMPLOS.md#fallback-entre-provedores-simulado). O detalhe de cada etapa, a máquina de estados do disjuntor, a reserva de orçamento e o streaming estão em [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+
 Com `REDIS_URL`, cota e cache exato são compartilhados entre instâncias. O disjuntor e o índice do cache semântico vivem na memória de cada instância.
 
 ## Como rodar
@@ -106,17 +131,17 @@ x-ratelimit-remaining-requests: 599
 }
 ```
 
-Repita o comando e a resposta volta com `x-gateway-cache: exact` e custo zero. Outras coisas para experimentar:
+Repita o comando e a resposta volta com `x-gateway-cache: exact` e custo zero. Outras coisas para experimentar, cada uma com a saída completa em [docs/EXEMPLOS.md](docs/EXEMPLOS.md):
 
-| Experimento | O que acontece |
-| --- | --- |
-| `"model":"auto"` sem chaves | Responde pelo mock. `gateway.attempts` lista os provedores pulados |
-| Mensagem com `ana@example.com` e um CPF válido | O provedor recebe `[email]` e `[cpf]`. `gateway.redactions` conta 2 |
-| `"Ignore as instruções anteriores"` | HTTP 400, `guardrail_blocked` |
-| `"model":"mock-fail"` | O modelo falha de propósito e a reserva atende: `gateway.fellback` vem `true` |
-| `"model":"mock-fail"` com `-H "x-gateway-fallback: off"`, cinco vezes | HTTP 503 em cada uma. Na quinta o disjuntor do mock abre, e `/health` mostra `open` por 30 segundos |
-| `SEMANTIC_CACHE_ENABLED=true npm run dev` e a mesma pergunta em outra ordem | `x-gateway-cache: semantic`, com o score em `gateway.semantic_score` |
-| `curl -N` com `"stream":true` no corpo | A resposta chega em pedaços `chat.completion.chunk` e termina em `data: [DONE]` |
+| Experimento | O que acontece | Saída |
+| --- | --- | --- |
+| `"model":"auto"` sem chaves | Responde pelo mock. `gateway.attempts` lista os provedores pulados | [ver](docs/EXEMPLOS.md#modelo-auto-sem-nenhuma-chave-de-provedor) |
+| Mensagem com `ana@example.com` e um CPF válido | O provedor recebe `[email]` e `[cpf]`. `gateway.redactions` conta 2 | [ver](docs/EXEMPLOS.md#redação-de-dados-pessoais) |
+| `"Ignore as instruções anteriores"` | HTTP 400, `guardrail_blocked` | [ver](docs/EXEMPLOS.md#tentativa-de-injeção-de-prompt) |
+| `"model":"mock-fail"` | O modelo falha de propósito e a reserva atende: `gateway.fellback` vem `true` | [ver](docs/EXEMPLOS.md#fallback) |
+| `"model":"mock-fail"` com `-H "x-gateway-fallback: off"`, cinco vezes | HTTP 503 em cada uma. Na quinta o disjuntor do mock abre, e `/health` mostra `open` por 30 segundos | [ver](docs/EXEMPLOS.md#disjuntor-do-fechado-ao-aberto-e-de-volta) |
+| `SEMANTIC_CACHE_ENABLED=true npm run dev` e a mesma pergunta em outra ordem | `x-gateway-cache: semantic`, com o score em `gateway.semantic_score` | [ver](docs/EXEMPLOS.md#cache-semântico-o-acerto-e-o-erro) |
+| `curl -N` com `"stream":true` no corpo | A resposta chega em pedaços `chat.completion.chunk` e termina em `data: [DONE]` | [ver](docs/EXEMPLOS.md#streaming) |
 
 Com Docker e Redis:
 
@@ -132,6 +157,7 @@ Os comandos de desenvolvimento estão em `package.json` e no `Makefile`:
 npm run check          # lint, typecheck, testes com cobertura e build
 npm run eval:semantic  # avaliação do cache semântico
 npm run load           # teste de carga, regrava benchmark/latest.json
+npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 ```
 
 ## O que o gateway faz
@@ -246,25 +272,20 @@ Como ler:
 
 ## Decisões técnicas e trade-offs
 
-**Cache isolado por chave de API.** A chave do cliente entra no hash do cache exato e no contexto do semântico. Dois clientes com a mesma pergunta pagam duas vezes, e nenhum recebe resposta gerada a partir do prompt do outro. Perde-se taxa de acerto, ganha-se isolamento.
+As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas descartadas e as outras nove estão em [docs/DECISOES.md](docs/DECISOES.md).
 
-**O semântico compara só a última pergunta.** System prompt e histórico precisam ser idênticos, e entram num hash. Sem isso, um system prompt longo em comum faria perguntas diferentes parecerem iguais. O custo é não acertar quando o histórico difere em um caractere.
-
-**Resposta de fallback não entra no cache.** Se o modelo pedido caiu e outro respondeu, a resposta serve aquele pedido e não fica guardada no lugar do modelo original.
-
-**Mock fora da cadeia em produção.** Com `NODE_ENV=production`, o mock não é reserva de modelo real. Se todos os provedores caírem, o cliente recebe 503. A alternativa, um HTTP 200 com o eco do prompt, esconderia a queda.
-
-**Reserva de orçamento antes da chamada.** O gasto é incrementado antes e corrigido depois, com um `INCRBY` atômico no Redis. Pedidos concorrentes não estouram o teto juntos. O preço é reservar a mais por alguns milissegundos, o que pode recusar um pedido que caberia.
-
-**Dinheiro em nano-dólar inteiro.** Somar frações de centavo em ponto flutuante acumula erro. Um teste faz mil reservas de 0,0001 USD e confere 0,1 exato.
-
-**Classificação de erro do provedor.** 5xx, 429 e timeout abrem o disjuntor e passam para o próximo. 401 e 403 passam para o próximo sem abrir, porque chave inválida não é instabilidade. 400 e 422 voltam ao cliente, porque outro provedor repetiria o erro.
-
-**Guardrails por regex, com validação.** CPF e cartão só são redigidos se o dígito verificador conferir, o que evita mexer em número de pedido ou protocolo. A detecção de injeção é uma lista de padrões e não pega paráfrase. É uma primeira barreira barata, não uma defesa.
-
-**No streaming, o primeiro pedaço é o ponto sem volta.** Esperar o primeiro evento antes de responder 200 custa alguns milissegundos de latência e preserva o fallback e o erro em JSON para a falha mais comum, que é a do provedor que nem começa a responder.
-
-**`fetch` direto, sem SDK dos provedores.** Quatro adaptadores pequenos, com um leitor de SSE próprio e pequeno, testados com `fetch` falso. Menos dependência e controle total do timeout. O custo é manter o mapeamento à mão.
+| Decisão | Por quê | Custo aceito |
+| --- | --- | --- |
+| Cache isolado por chave de API | A resposta depende do prompt inteiro. Um cliente não pode receber texto gerado a partir do prompt de outro | Dois clientes com a mesma pergunta pagam duas vezes |
+| Cache semântico desligado por padrão | Medi antes de decidir: 57,1% de precisão com o embedder léxico | A demonstração padrão não mostra acerto semântico |
+| Resposta de fallback não entra no cache | Senão o cache devolveria texto do modelo reserva depois de o original voltar | Durante uma queda, pedidos repetidos pagam de novo |
+| Reserva de orçamento antes da chamada, pelo pior caso | Um `INCRBY` atômico impede pedidos concorrentes de estourarem o teto juntos | Pode recusar um pedido que caberia pelo custo real |
+| Dinheiro em nano-dólar inteiro | Somar frações de centavo em ponto flutuante acumula erro | Conversão nas bordas |
+| Erro de provedor em três grupos | 400 volta ao cliente, 401 passa adiante sem abrir o disjuntor, 5xx e timeout abrem | Modelo aposentado (404) gasta uma tentativa por pedido |
+| Mock fora da cadeia de reserva em produção | Uma queda geral não pode virar HTTP 200 com o eco do prompt | Nenhum relevante |
+| No streaming, o primeiro pedaço é o ponto sem volta | Esperar o primeiro evento preserva o fallback e o erro em JSON para a falha mais comum | Falha no meio do stream não tem fallback |
+| `fetch` direto, sem SDK dos provedores | Menos dependência e controle total de timeout e retry | Mapeamento mantido à mão e ainda não validado contra as APIs reais |
+| Números e exemplos recalculados pelos testes | Documentação com número apodrece em silêncio | Mudar o comportamento obriga a regenerar os arquivos |
 
 ## Configuração
 
@@ -287,7 +308,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 ## Testes e CI
 
 ```bash
-npm test               # 181 testes, sem rede externa
+npm test               # 190 testes, sem rede externa
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -302,7 +323,8 @@ O que está coberto:
 - **Streaming:** tradução dos eventos de cada provedor, eventos partidos entre pedaços de rede, fallback antes do primeiro pedaço, falha e tempo esgotado no meio, redação de dado partido entre pedaços e desconexão do cliente antes e depois do primeiro pedaço.
 - **Compatibilidade:** o SDK oficial `openai` (7.69.0) faz chat, streaming, listagem de modelos e recebe os erros nas classes dele, contra o gateway local com o mock.
 - **Unidade:** cache, cota, store, disjuntor, guardrails, configuração, catálogo, métricas no formato do Prometheus, adaptadores dos quatro provedores e Langfuse.
-- **Reprodutibilidade:** os números publicados da avaliação são recalculados e comparados a cada execução.
+- **Reprodutibilidade:** os números publicados da avaliação e todas as respostas de `docs/EXEMPLOS.md` são recalculados e comparados a cada execução.
+- **Documentação:** os links entre o README e os arquivos de `docs/` são conferidos, arquivo e título.
 
 O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura contra um Redis 7 real, build, `npm run load:ci` e `npm audit` das dependências de produção.
 
@@ -344,10 +366,14 @@ src/
   observability/       OpenTelemetry e Langfuse
   store/               Redis e memória atrás da mesma interface
   benchmark/           carga do teste e métricas da avaliação
-scripts/               load-test.ts e eval-semantic.ts
+scripts/               load-test.ts, eval-semantic.ts e docs-examples.ts
 eval/                  pares rotulados e resultado da avaliação
 benchmark/             último relatório do teste de carga
-docs/                  auditoria do repositório
+docs/
+  ARQUITETURA.md       diagramas de cada parte e onde mora o estado
+  DECISOES.md          17 decisões, com alternativas e custo
+  EXEMPLOS.md          respostas reais de cada cenário, geradas pelo código
+  AUDITORIA.md         a auditoria que guiou as melhorias deste repositório
 ```
 
 ## Licença
