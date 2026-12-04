@@ -27,10 +27,11 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
     name: "gemini",
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:generateContent?key=${encodeURIComponent(options.apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:generateContent`;
       const payload = await postJson({
         url,
-        headers: {},
+        // A chave vai no cabeçalho, não na query string, para não aparecer em log de proxy.
+        headers: { "x-goog-api-key": options.apiKey },
         body: toGeminiBody(call.messages, call.temperature, call.maxTokens),
         timeoutMs: call.timeoutMs,
         provider: "gemini",

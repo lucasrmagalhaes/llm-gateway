@@ -83,10 +83,12 @@ describe("provedores", () => {
     expect(result).toMatchObject({ content: "resposta", promptTokens: 9, completionTokens: 4, provider: "anthropic" });
   });
 
-  it("chama o Gemini com a chave na query e le usageMetadata", async () => {
+  it("chama o Gemini com a chave no cabecalho, fora da URL, e le usageMetadata", async () => {
     let url = "";
-    const fetchImpl: FetchImpl = async (input) => {
+    let headers = new Headers();
+    const fetchImpl: FetchImpl = async (input, init) => {
       url = String(input);
+      headers = new Headers(init?.headers);
       return jsonResponse({
         candidates: [{ content: { parts: [{ text: "gemini ok" }] }, finishReason: "STOP" }],
         usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2, totalTokenCount: 7 },
@@ -95,7 +97,8 @@ describe("provedores", () => {
     const provider = createGeminiProvider({ apiKey: "gem-key", fetchImpl });
     const result = await provider.complete({ model: "gemini-2.0-flash", messages, temperature: 0, maxTokens: 12, timeoutMs: 1000 });
     expect(url).toContain("/models/gemini-2.0-flash:generateContent");
-    expect(url).toContain("key=gem-key");
+    expect(url).not.toContain("gem-key");
+    expect(headers.get("x-goog-api-key")).toBe("gem-key");
     expect(result).toMatchObject({ content: "gemini ok", promptTokens: 5, completionTokens: 2, provider: "gemini" });
   });
 
