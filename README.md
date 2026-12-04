@@ -11,7 +11,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 | CI | lint, typecheck, testes com Redis real, build, teste de carga e `npm audit` |
 | Avaliação | cache semântico medido em 90 pares rotulados: [resultado](#avaliação-do-cache-semântico) |
 | Benchmark | 600 pedidos, 60% de acerto de cache, custo 63% menor: [resultado](#benchmark) |
-| Documentação | [arquitetura](docs/ARQUITETURA.md) com sete diagramas, [17 decisões](docs/DECISOES.md) com o custo de cada uma e [exemplos de saída](docs/EXEMPLOS.md) gerados pelo código |
+| Documentação | [arquitetura](docs/ARQUITETURA.md) com sete diagramas, [17 decisões](docs/DECISOES.md) com o custo de cada uma, [referência da API](docs/API.md) e [exemplos de saída](docs/EXEMPLOS.md) gerados pelo código |
 
 **Índice:** [O problema](#o-problema) · [Arquitetura](#arquitetura) · [Como rodar](#como-rodar) · [O que o gateway faz](#o-que-o-gateway-faz) · [Streaming](#streaming) · [Avaliação do cache semântico](#avaliação-do-cache-semântico) · [Benchmark](#benchmark) · [Decisões](#decisões-técnicas-e-trade-offs) · [Configuração](#configuração) · [Testes e CI](#testes-e-ci) · [Limitações](#limitações-conhecidas) · [Roadmap](#roadmap)
 
@@ -176,7 +176,7 @@ npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 | Catálogo | Modelos, preços e cadeias de reserva numa tabela padrão, que um arquivo JSON pode corrigir ou completar (`GATEWAY_CATALOG_FILE`) |
 | Traces | Span `chat.completion` com atributos `gen_ai.*`. A exportação OTLP só liga com `OTEL_EXPORTER_OTLP_ENDPOINT`. O Langfuse é opcional e não recebe o texto do pedido por padrão |
 
-Tools e `n` diferente de 1 respondem 400.
+Tools e `n` diferente de 1 respondem 400. Campos, cabeçalhos, códigos de erro e métricas estão descritos um a um em [docs/API.md](docs/API.md).
 
 ## Streaming
 
@@ -333,6 +333,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 - **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido, resposta e eventos de streaming dos quatro provedores é testado com respostas simuladas, escritas a partir da documentação. O formato de saída é validado com o SDK oficial da OpenAI, mas o de entrada de cada provedor só será confirmado com uma chave real.
 - **Catálogo padrão desatualizado.** A tabela em `src/catalog.ts` traz modelos e preços de referência de quando o projeto começou. O `claude-3-5-haiku` e o `gemini-2.0-flash` já foram aposentados pelos provedores. Antes de usar chave real, corrija IDs e preços com `GATEWAY_CATALOG_FILE`.
 - **Sem tools nem `n` maior que 1.** Respondem 400.
+- **Parâmetros de amostragem ignorados.** Só `temperature` e o limite de tokens chegam ao provedor. `top_p`, `stop`, `response_format`, `seed` e os demais campos são aceitos e descartados em silêncio, e partes de conteúdo que não são texto (imagens) também.
 - **Streaming com redação atrasa o fim da resposta** em até 48 caracteres, e uma resposta curta sai em um pedaço só. Um email com mais de 48 caracteres antes do fim do domínio pode ter o começo liberado.
 - **Custo é estimativa.** Vem da tabela de preços e do uso de tokens informado pelo provedor. Não considera desconto, cache do lado do provedor nem cobrança mínima.
 - **Disjuntor e índice semântico são locais.** Com várias instâncias, cada uma descobre a falha de um provedor sozinha, e a busca semântica é linear na memória.
@@ -371,6 +372,7 @@ eval/                  pares rotulados e resultado da avaliação
 benchmark/             último relatório do teste de carga
 docs/
   ARQUITETURA.md       diagramas de cada parte e onde mora o estado
+  API.md               rotas, campos, cabeçalhos, códigos de erro e métricas
   DECISOES.md          17 decisões, com alternativas e custo
   EXEMPLOS.md          respostas reais de cada cenário, geradas pelo código
   AUDITORIA.md         a auditoria que guiou as melhorias deste repositório
