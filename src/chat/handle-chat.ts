@@ -97,6 +97,8 @@ interface Outcome {
   redactions: number;
   redactionTypes: RedactionCounts;
   latencyMs: number;
+  /** Só em streaming atendido por provedor: tempo até o primeiro evento dele. */
+  ttftMs?: number;
 }
 
 function cacheFlags(header: string | undefined, config: AppConfig): { allowExact: boolean; allowSemantic: boolean } {
@@ -210,7 +212,12 @@ function recordSuccess(
     redactions: outcome.redactions,
     redactionTypes: outcome.redactionTypes,
     attempts: outcome.attempts,
+    model: outcome.servedModel,
+    promptTokens: outcome.result.promptTokens,
+    completionTokens: outcome.result.completionTokens,
+    ttftMs: outcome.ttftMs,
   });
+  if (outcome.ttftMs !== undefined) span.setAttribute("gateway.stream.ttft_ms", outcome.ttftMs);
   span.setAttribute("gateway.cache", outcome.cache);
   span.setAttribute("gateway.fallback", outcome.fellback);
   span.setAttribute("gateway.cost_usd", nanoToUsd(outcome.costNano));
@@ -380,6 +387,7 @@ export async function handleChatStream(
       throw error;
     }
 
+    const ttftMs = Math.max(0, performance.now() - started);
     const live = new LiveStream({
       deps,
       span,
@@ -390,6 +398,7 @@ export async function handleChatStream(
       routed,
       disconnect,
       started,
+      ttftMs,
       chunk,
     });
     return { headers: baseHeaders(routed.provider, "miss", prepared.rpm), frames: live.frames() };
@@ -410,6 +419,7 @@ interface LiveContext {
   routed: StreamRoute;
   disconnect: AbortSignal;
   started: number;
+  ttftMs: number;
   chunk: ChunkFactory;
 }
 
@@ -462,7 +472,12 @@ class LiveStream {
         savedNano: 0,
         fellback: routed.fellback,
         redactions: this.redactions,
+        redactionTypes: this.redactionTypes,
         attempts: routed.attempts,
+        model: routed.model.id,
+        promptTokens: estimatePromptTokens(prepared.messages),
+        completionTokens: Math.ceil(this.raw.length / 4),
+        ttftMs: this.context.ttftMs,
       });
     } finally {
       endSpan(span, cause);
@@ -537,6 +552,7 @@ class LiveStream {
         redactions: this.redactions,
         redactionTypes: this.redactionTypes,
         latencyMs: Math.max(0, performance.now() - started),
+        ttftMs: this.context.ttftMs,
       };
       recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
       this.settled = true;
@@ -625,6 +641,7 @@ function gatewayBody(request: ChatRequest, outcome: Outcome): Record<string, unk
     cost_usd: nanoToUsd(outcome.costNano),
     cost_saved_usd: nanoToUsd(outcome.savedNano),
     latency_ms: outcome.latencyMs,
+    ...(outcome.ttftMs === undefined ? {} : { ttft_ms: outcome.ttftMs }),
     redactions: outcome.redactions,
     redactions_by_type: outcome.redactionTypes,
   };

@@ -101,6 +101,24 @@ describe("streaming", () => {
       messages: [{ role: "user", content: "pergunta para o cache" }],
     });
     expect(plain.json().gateway.cache).toBe("exact");
+
+    // Tempo até o primeiro token: só existe quando um provedor foi chamado em streaming.
+    expect(first.gateway?.ttft_ms).toEqual(expect.any(Number));
+    expect(cached.last?.gateway).not.toHaveProperty("ttft_ms");
+    expect(plain.json().gateway).not.toHaveProperty("ttft_ms");
+    const stats = (await app.inject({ method: "GET", url: "/v1/gateway/stats" })).json();
+    expect(stats.streamTtftMs.samples).toBe(1);
+    expect(stats.models.mock).toMatchObject({
+      requests: 3,
+      inputTokens: first.usage?.prompt_tokens,
+      outputTokens: first.usage?.completion_tokens,
+      costUsd: first.gateway?.cost_usd,
+    });
+    const metrics = (await app.inject({ method: "GET", url: "/metrics" })).body;
+    expect(metrics).toContain("llm_gateway_stream_ttft_ms_count 1\n");
+    expect(metrics).toContain(
+      `llm_gateway_tokens_total{model="mock",direction="output"} ${first.usage?.completion_tokens}\n`,
+    );
   });
 
   it("le o stream da OpenAI mesmo com eventos partidos entre pedacos de rede", async () => {

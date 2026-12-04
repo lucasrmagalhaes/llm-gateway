@@ -17,6 +17,49 @@ export interface MetricEvent {
   attempts: Attempt[];
   quotaRejected?: boolean;
   blocked?: boolean;
+  /** Modelo do catálogo que atendeu. Sem ele, o pedido não entra nas séries por modelo. */
+  model?: string;
+  promptTokens?: number;
+  completionTokens?: number;
+  /** Só em streaming: tempo até o primeiro evento do provedor, com as tentativas de fallback incluídas. */
+  ttftMs?: number;
+}
+
+interface ModelBucket {
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  costNano: number;
+}
+
+/** Histograma cumulativo. Só cresce, como o Prometheus espera de um histograma. */
+class Histogram {
+  readonly buckets = BUCKETS.map(() => 0);
+  sum = 0;
+  count = 0;
+
+  observe(value: number): void {
+    this.sum += value;
+    this.count += 1;
+    BUCKETS.forEach((limit, index) => {
+      if (value <= limit) this.buckets[index] = (this.buckets[index] ?? 0) + 1;
+    });
+  }
+
+  reset(): void {
+    this.buckets.fill(0);
+    this.sum = 0;
+    this.count = 0;
+  }
+
+  lines(name: string, help: string): string[] {
+    const lines = [`# HELP ${name} ${help}`, `# TYPE ${name} histogram`];
+    BUCKETS.forEach((limit, index) => {
+      lines.push(`${name}_bucket{le="${limit}"} ${this.buckets[index] ?? 0}`);
+    });
+    lines.push(`${name}_bucket{le="+Inf"} ${this.count}`, `${name}_sum ${this.sum}`, `${name}_count ${this.count}`);
+    return lines;
+  }
 }
 
 interface ProviderBucket {
@@ -43,6 +86,10 @@ export interface StatsSnapshot {
   fallbacks: number;
   quotaRejects: number;
   guardrails: { blocked: number; redactions: number; redactionsByType: Record<string, number> };
+  /** Tempo até o primeiro evento do provedor, nos pedidos com streaming. */
+  streamTtftMs: { p50: number | null; p95: number | null; samples: number };
+  /** Por modelo que atendeu. Tokens e custo só contam chamadas ao provedor. Acerto de cache conta em requests. */
+  models: Record<string, { requests: number; inputTokens: number; outputTokens: number; costUsd: number }>;
   providers: Record<
     string,
     {
@@ -74,8 +121,10 @@ export class Metrics {
   costNano = 0;
   savedNano = 0;
   private readonly latency = new LatencyWindow(4096);
-  /** Histograma cumulativo desde o início (ou o último reset). Só cresce, como o Prometheus espera. */
-  private readonly histogram = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 };
+  private readonly histogram = new Histogram();
+  private readonly ttft = new LatencyWindow(4096);
+  private readonly ttftHistogram = new Histogram();
+  private readonly models = new Map<string, ModelBucket>();
   private readonly providers = new Map<string, ProviderBucket>();
 
   private bucket(name: string): ProviderBucket {
@@ -111,11 +160,21 @@ export class Metrics {
     this.savedNano += event.savedNano;
     if (event.ok) {
       this.latency.add(event.latencyMs);
-      this.histogram.sum += event.latencyMs;
-      this.histogram.count += 1;
-      BUCKETS.forEach((limit, index) => {
-        if (event.latencyMs <= limit) this.histogram.buckets[index] = (this.histogram.buckets[index] ?? 0) + 1;
-      });
+      this.histogram.observe(event.latencyMs);
+    }
+    if (event.ttftMs !== undefined) {
+      this.ttft.add(event.ttftMs);
+      this.ttftHistogram.observe(event.ttftMs);
+    }
+    if (event.model) {
+      const model = this.models.get(event.model) ?? { requests: 0, inputTokens: 0, outputTokens: 0, costNano: 0 };
+      this.models.set(event.model, model);
+      model.requests += 1;
+      model.costNano += event.costNano;
+      if (event.cache === "miss") {
+        model.inputTokens += event.promptTokens ?? 0;
+        model.outputTokens += event.completionTokens ?? 0;
+      }
     }
 
     if (event.cache !== "miss") {
@@ -151,9 +210,10 @@ export class Metrics {
     this.costNano = 0;
     this.savedNano = 0;
     this.latency.reset();
-    this.histogram.buckets.fill(0);
-    this.histogram.sum = 0;
-    this.histogram.count = 0;
+    this.histogram.reset();
+    this.ttft.reset();
+    this.ttftHistogram.reset();
+    this.models.clear();
     this.providers.clear();
   }
 
@@ -203,6 +263,18 @@ export class Metrics {
         redactions: this.guardrailRedactions,
         redactionsByType: Object.fromEntries(this.redactionsByType),
       },
+      streamTtftMs: { p50: this.ttft.p50(), p95: this.ttft.p95(), samples: this.ttft.count() },
+      models: Object.fromEntries(
+        [...this.models.entries()].map(([id, model]) => [
+          id,
+          {
+            requests: model.requests,
+            inputTokens: model.inputTokens,
+            outputTokens: model.outputTokens,
+            costUsd: nanoToUsd(model.costNano),
+          },
+        ]),
+      ),
       providers,
     };
   }
@@ -256,16 +328,38 @@ export class Metrics {
       providers.map(([name, bucket]) => [label(name), bucket.errors]),
     );
 
-    lines.push(
-      "# HELP llm_gateway_latency_ms Latencia dos pedidos bem sucedidos, em milissegundos",
-      "# TYPE llm_gateway_latency_ms histogram",
+    const models = [...this.models.entries()];
+    metric(
+      "counter",
+      "llm_gateway_model_requests_total",
+      "Pedidos atendidos por modelo, inclusive pelo cache",
+      models.map(([id, model]) => [`{model="${id}"}`, model.requests]),
     );
-    BUCKETS.forEach((limit, index) => {
-      lines.push(`llm_gateway_latency_ms_bucket{le="${limit}"} ${this.histogram.buckets[index] ?? 0}`);
-    });
-    lines.push(`llm_gateway_latency_ms_bucket{le="+Inf"} ${this.histogram.count}`);
-    lines.push(`llm_gateway_latency_ms_sum ${this.histogram.sum}`);
-    lines.push(`llm_gateway_latency_ms_count ${this.histogram.count}`);
+    metric(
+      "counter",
+      "llm_gateway_tokens_total",
+      "Tokens cobrados pelos provedores, por modelo e direcao",
+      models.flatMap(
+        ([id, model]): Array<[string, number]> => [
+          [`{model="${id}",direction="input"}`, model.inputTokens],
+          [`{model="${id}",direction="output"}`, model.outputTokens],
+        ],
+      ),
+    );
+    metric(
+      "counter",
+      "llm_gateway_model_cost_usd_total",
+      "Custo estimado cobrado, por modelo",
+      models.map(([id, model]) => [`{model="${id}"}`, nanoToUsd(model.costNano)]),
+    );
+
+    lines.push(
+      ...this.histogram.lines("llm_gateway_latency_ms", "Latencia dos pedidos bem sucedidos, em milissegundos"),
+      ...this.ttftHistogram.lines(
+        "llm_gateway_stream_ttft_ms",
+        "Tempo ate o primeiro evento do provedor nos pedidos com streaming, em milissegundos",
+      ),
+    );
 
     metric(
       "gauge",

@@ -91,6 +91,49 @@ describe("metricas", () => {
     }
   });
 
+  it("separa pedidos, tokens e custo por modelo, e so conta token de chamada ao provedor", () => {
+    const metrics = new Metrics();
+    metrics.record(event({ model: "gpt-4o-mini", promptTokens: 100, completionTokens: 40, costNano: 3_000 }));
+    metrics.record(event({ model: "gpt-4o-mini", promptTokens: 10, completionTokens: 5, costNano: 500 }));
+    metrics.record(
+      event({
+        model: "gpt-4o-mini",
+        cache: "exact",
+        promptTokens: 100,
+        completionTokens: 40,
+        costNano: 0,
+        attempts: [],
+      }),
+    );
+    metrics.record(event({ model: "mock", promptTokens: 7, completionTokens: 3 }));
+    metrics.record(event({ ok: false, provider: "none", costNano: 0, attempts: [] }));
+
+    expect(metrics.snapshot({}).models).toEqual({
+      "gpt-4o-mini": { requests: 3, inputTokens: 110, outputTokens: 45, costUsd: 0.0000035 },
+      mock: { requests: 1, inputTokens: 7, outputTokens: 3, costUsd: 0.000001 },
+    });
+    const text = metrics.prometheus({});
+    expect(text).toContain('llm_gateway_model_requests_total{model="gpt-4o-mini"} 3\n');
+    expect(text).toContain('llm_gateway_tokens_total{model="gpt-4o-mini",direction="input"} 110\n');
+    expect(text).toContain('llm_gateway_tokens_total{model="gpt-4o-mini",direction="output"} 45\n');
+    expect(text).toContain('llm_gateway_model_cost_usd_total{model="mock"} 0.000001\n');
+  });
+
+  it("mede o tempo ate o primeiro token so dos pedidos em streaming", () => {
+    const metrics = new Metrics();
+    metrics.record(event());
+    for (const ttftMs of [4, 30, 600]) metrics.record(event({ ttftMs }));
+    expect(metrics.snapshot({}).streamTtftMs).toEqual({ p50: 30, p95: 600, samples: 3 });
+    const text = metrics.prometheus({});
+    expect(text).toContain("# TYPE llm_gateway_stream_ttft_ms histogram");
+    expect(text).toContain('llm_gateway_stream_ttft_ms_bucket{le="5"} 1\n');
+    expect(text).toContain('llm_gateway_stream_ttft_ms_bucket{le="50"} 2\n');
+    expect(text).toContain('llm_gateway_stream_ttft_ms_bucket{le="+Inf"} 3\n');
+    expect(text).toContain("llm_gateway_stream_ttft_ms_sum 634\n");
+    metrics.reset();
+    expect(metrics.snapshot({})).toMatchObject({ models: {}, streamTtftMs: { samples: 0 } });
+  });
+
   it("zera tudo no reset", () => {
     const metrics = new Metrics();
     metrics.record(event());

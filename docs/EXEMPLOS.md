@@ -243,7 +243,7 @@ data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch
 
 data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"mock","choices":[{"index":0,"delta":{"content":"Mock mock-1: diga ola em streaming"},"finish_reason":null}]}
 
-data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":6,"completion_tokens":9,"total_tokens":15},"gateway":{"provider":"mock","requested_model":"mock","served_model":"mock","upstream_model":"mock-1","cache":"miss","semantic_score":null,"fellback":false,"attempts":["mock:ok"],"cost_usd":0.0000165,"cost_saved_usd":0,"latency_ms":"<ms>","redactions":0,"redactions_by_type":{}}}
+data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"mock","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":6,"completion_tokens":9,"total_tokens":15},"gateway":{"provider":"mock","requested_model":"mock","served_model":"mock","upstream_model":"mock-1","cache":"miss","semantic_score":null,"fellback":false,"attempts":["mock:ok"],"cost_usd":0.0000165,"cost_saved_usd":0,"latency_ms":"<ms>","ttft_ms":"<ms>","redactions":0,"redactions_by_type":{}}}
 
 data: [DONE]
 ```
@@ -432,6 +432,16 @@ llm_gateway_provider_calls_total{provider="mock"} 4
 # HELP llm_gateway_provider_errors_total Chamadas a cada provedor que falharam
 # TYPE llm_gateway_provider_errors_total counter
 llm_gateway_provider_errors_total{provider="mock"} 0
+# HELP llm_gateway_model_requests_total Pedidos atendidos por modelo, inclusive pelo cache
+# TYPE llm_gateway_model_requests_total counter
+llm_gateway_model_requests_total{model="mock"} 5
+# HELP llm_gateway_tokens_total Tokens cobrados pelos provedores, por modelo e direcao
+# TYPE llm_gateway_tokens_total counter
+llm_gateway_tokens_total{model="mock",direction="input"} 28
+llm_gateway_tokens_total{model="mock",direction="output"} 41
+# HELP llm_gateway_model_cost_usd_total Custo estimado cobrado, por modelo
+# TYPE llm_gateway_model_cost_usd_total counter
+llm_gateway_model_cost_usd_total{model="mock"} 0.0000755
 ```
 
 ### Lista de modelos

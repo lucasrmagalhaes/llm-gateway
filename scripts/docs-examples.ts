@@ -52,7 +52,7 @@ function normalize(value: unknown): unknown {
     for (const [key, item] of Object.entries(value)) {
       if (key === "id" && typeof item === "string" && item.startsWith("chatcmpl-")) out[key] = "chatcmpl-<uuid>";
       else if (key === "created") out[key] = "<epoch>";
-      else if (key === "latency_ms") out[key] = "<ms>";
+      else if (key === "latency_ms" || key === "ttft_ms") out[key] = "<ms>";
       else out[key] = normalize(item);
     }
     return out;
@@ -249,7 +249,7 @@ async function basics(): Promise<Section[]> {
       blocks: [
         await run(app, {
           path: "/metrics",
-          lineFilter: (line) => !/latency|circuit/.test(line),
+          lineFilter: (line) => !/latency|ttft|circuit/.test(line),
         }),
       ],
     },
