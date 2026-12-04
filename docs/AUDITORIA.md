@@ -121,6 +121,29 @@ Estado ao fim da segunda rodada: 181 testes passam (1 pulado, Redis), 95,3% de s
 
 Clonei a branch num diretório vazio e segui o README do zero: `npm ci` (0 vulnerabilidades), `npm run check` (181 testes, saída 0), `npm run eval:semantic`, `npm run load:ci` (60% de acerto, zero resposta errada) e os exemplos de `curl` contra `npm run dev` sem chave de provedor: resposta 200, repetição servida pelo cache exato, `stream: true` em SSE, modelo `auto` caindo no mock, painel e `/metrics` no ar. Nada divergiu do que o README afirma.
 
+## Terceira rodada: documentação
+
+Reli o repositório como quem chega pelo link do currículo e tem dez minutos. O README afirmava muita coisa certa, mas quase tudo em prosa: um diagrama só, saídas resumidas à mão e decisões em parágrafos. Faltava mostrar.
+
+| Item | O que foi feito |
+| --- | --- |
+| Exemplos de saída | `docs/EXEMPLOS.md` é gerado por `npm run docs:examples`: o script sobe o gateway em memória, faz os pedidos de 17 cenários e grava as 26 respostas mostradas. Um teste falha se o arquivo divergir do código |
+| Arquitetura | `docs/ARQUITETURA.md`, com sete diagramas mermaid: componentes, sequência do pedido, fluxo do roteamento, estados do disjuntor, reserva de orçamento, chaves do cache e sequência do streaming |
+| Decisões | `docs/DECISOES.md`, com 17 decisões no formato contexto, decisão, alternativa descartada e custo |
+| Referência | `docs/API.md`: rotas, campos, cabeçalhos, 18 códigos de erro e 14 séries de métricas |
+| README | Índice, diagrama de sequência do fallback, tabela de experimentos com link para a saída real de cada um, decisões em tabela com o custo de cada uma |
+| Documentação que não apodrece | Três testes novos: os exemplos são regenerados e comparados, os links entre documentos são conferidos (arquivo e título) e todo código de erro de `src/` precisa estar na tabela da API |
+
+O que escrever a documentação revelou:
+
+- **Parâmetros ignorados em silêncio.** `top_p`, `stop`, `response_format` e os demais campos do formato da OpenAI são aceitos e não chegam ao provedor. Não estava declarado em lugar nenhum. Agora está nas limitações, na referência da API e no roadmap. Não corrigi: repassar esses campos a quatro APIs sem poder validar contra nenhuma seria trocar uma limitação declarada por um comportamento não verificado.
+- **Um teste instável sob carga.** O `beforeAll` do teste com o SDK oficial estourou os 10 segundos padrão numa execução com a máquina sobrecarregada. O tempo limite dos hooks subiu para 30 segundos.
+- **Dois erros meus no roteiro dos exemplos**, que só apareceram porque a saída é real: o disjuntor não abria (um sucesso no meio zerava a contagem de falhas) e a falha "no meio do stream" acontecia antes do primeiro pedaço. Os dois eram erros do roteiro, não do gateway, e o texto que eu teria escrito à mão estaria errado.
+
+Os diagramas foram conferidos com o parser do mermaid 11 (`mermaid.parse`), fora do repositório. Não foram renderizados no GitHub.
+
+Estado ao fim da terceira rodada: 192 testes passam (1 pulado, Redis), 95,3% de statements e 84,3% de branches, `npm run check` e `npm run load:ci` com saída 0, `npm audit` sem avisos.
+
 ## Pendências
 
 - **Não validado nesta máquina:** Dockerfile, Compose e devcontainer (sem Docker), `Makefile` (sem `make`), o teste do store Redis (sem Redis) e o workflow do GitHub Actions. Foram revisados por leitura.

@@ -42,7 +42,14 @@ Mudanças desta rodada que valem no original, da mais urgente para a menos. Cada
 - OpenTelemetry na linha 2.12 / 0.223, que zera o `npm audit`.
 - Os testes novos, em especial `test/routing.test.ts` e o auxiliar `fakeUpstreams` em `test/helpers/app.ts`.
 
+## Documentação
+
+- **Gerador de exemplos:** `scripts/docs-examples.ts` e `test/docs-examples.test.ts`. No privado, troque os cenários pelos que importam lá. O mecanismo (pedidos reais, marcadores para o que varia, teste de sincronia) serve igual.
+- **Teste de links e da tabela de erros:** `test/docs-links.test.ts`. Independe do conteúdo.
+- **`docs/ARQUITETURA.md`, `docs/DECISOES.md` e `docs/API.md`:** descrevem o código, então valem para o privado depois de portados os itens acima. Revise as decisões 2, 12 e 15, que mencionam a falta de validação com chave real: no privado ela pode existir.
+- **`hookTimeout` de 30 segundos** em `vitest.config.ts`.
+
 ## O que não portar
 
 - `benchmark/latest.json` e `eval/results/`: rode de novo no ambiente do privado.
-- O README e a auditoria: foram escritos para o repositório público.
+- O README, a auditoria e `docs/EXEMPLOS.md`: foram escritos, ou gerados, para o repositório público.

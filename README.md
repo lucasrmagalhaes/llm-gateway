@@ -6,7 +6,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 190, sem rede externa, com 95,3% de statements e 84,3% de branches cobertos |
+| Testes | 192, sem rede externa, com 95,3% de statements e 84,3% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga e `npm audit` |
 | Avaliação | cache semântico medido em 90 pares rotulados: [resultado](#avaliação-do-cache-semântico) |
@@ -272,7 +272,7 @@ Como ler:
 
 ## Decisões técnicas e trade-offs
 
-As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas descartadas e as outras nove estão em [docs/DECISOES.md](docs/DECISOES.md).
+As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas descartadas e as outras sete estão em [docs/DECISOES.md](docs/DECISOES.md).
 
 | Decisão | Por quê | Custo aceito |
 | --- | --- | --- |
@@ -284,7 +284,7 @@ As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas des
 | Erro de provedor em três grupos | 400 volta ao cliente, 401 passa adiante sem abrir o disjuntor, 5xx e timeout abrem | Modelo aposentado (404) gasta uma tentativa por pedido |
 | Mock fora da cadeia de reserva em produção | Uma queda geral não pode virar HTTP 200 com o eco do prompt | Nenhum relevante |
 | No streaming, o primeiro pedaço é o ponto sem volta | Esperar o primeiro evento preserva o fallback e o erro em JSON para a falha mais comum | Falha no meio do stream não tem fallback |
-| `fetch` direto, sem SDK dos provedores | Menos dependência e controle total de timeout e retry | Mapeamento mantido à mão e ainda não validado contra as APIs reais |
+| `fetch` direto, sem SDK dos provedores | Menos dependência e controle total do tempo limite, sem a política de retry de cada SDK | Mapeamento mantido à mão e ainda não validado contra as APIs reais |
 | Números e exemplos recalculados pelos testes | Documentação com número apodrece em silêncio | Mudar o comportamento obriga a regenerar os arquivos |
 
 ## Configuração
@@ -308,7 +308,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 ## Testes e CI
 
 ```bash
-npm test               # 190 testes, sem rede externa
+npm test               # 192 testes, sem rede externa
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -345,7 +345,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 ## Roadmap
 
 1. Teste de contrato opcional contra as APIs reais, rodado só quando houver chave, e atualização do catálogo padrão.
-2. Tools (function calling) com tradução entre os formatos dos provedores.
+2. Tools (function calling) com tradução entre os formatos dos provedores, e repasse de `top_p`, `stop` e `response_format`.
 3. Embedder neural atrás da interface `Embedder`, medido com `npm run eval:semantic`.
 4. Deduplicação de pedidos idênticos em voo.
 5. Estado do disjuntor compartilhado no Redis.
