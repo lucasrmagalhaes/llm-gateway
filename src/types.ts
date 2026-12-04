@@ -40,10 +40,28 @@ export interface ProviderCall {
   timeoutMs: number;
 }
 
+/** Pedaço de uma resposta em streaming, já no vocabulário do gateway. */
+export type StreamEvent =
+  | { type: "delta"; text: string }
+  | {
+      type: "done";
+      finishReason: "stop" | "length";
+      promptTokens: number;
+      completionTokens: number;
+      upstreamModel: string;
+    };
+
+export interface StreamCall extends ProviderCall {
+  /** Cancela a chamada ao provedor, por exemplo quando o cliente fecha a conexão. */
+  signal?: AbortSignal;
+}
+
 export interface Provider {
   name: string;
   isConfigured(): boolean;
   complete(call: ProviderCall): Promise<CompletionResult>;
+  /** Emite zero ou mais deltas e termina com exatamente um evento done. */
+  stream(call: StreamCall): AsyncIterable<StreamEvent>;
 }
 
 export type CacheKind = "exact" | "semantic" | "miss";

@@ -311,12 +311,9 @@ describe("API compativel com chat completions", () => {
     expect(body).not.toContain("sk-a");
   });
 
-  it("recusa streaming e modelo desconhecido", async () => {
+  it("recusa modelo desconhecido", async () => {
     const app = await createApp();
     apps.push(app);
-    const stream = await postChat(app, { model: "mock", stream: true, messages: [{ role: "user", content: "oi" }] });
-    expect(stream.statusCode).toBe(400);
-    expect(stream.json().error.code).toBe("stream_unsupported");
     const unknown = await postChat(app, { model: "nao-existe", messages: [{ role: "user", content: "oi" }] });
     expect(unknown.statusCode).toBe(400);
     expect(unknown.json().error.code).toBe("unknown_model");

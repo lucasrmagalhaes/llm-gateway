@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import { ResponseCache } from "./cache/cache.js";
 import { HashingEmbedder } from "./cache/embeddings.js";
 import { CATALOG } from "./catalog.js";
-import { handleChat } from "./chat/handle-chat.js";
+import { handleChat, handleChatStream } from "./chat/handle-chat.js";
 import { type AppConfig, authenticate, DEMO_KEY, loadConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
 import { Guardrails } from "./guardrails/guardrails.js";
@@ -227,21 +228,32 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       }
       messages.push({ role: message.role, content });
     }
-    const result = await handleChat(
-      deps,
-      apiKey,
-      {
-        model: parsed.data.model,
-        messages,
-        temperature: parsed.data.temperature,
-        maxTokens: parsed.data.max_tokens,
-        stream: parsed.data.stream,
-      },
-      {
-        fallback: headerValue(request.headers["x-gateway-fallback"]),
-        cache: headerValue(request.headers["x-gateway-cache"]),
-      },
-    );
+    const chatRequest = {
+      model: parsed.data.model,
+      messages,
+      temperature: parsed.data.temperature,
+      maxTokens: parsed.data.max_tokens,
+    };
+    const chatHeaders = {
+      fallback: headerValue(request.headers["x-gateway-fallback"]),
+      cache: headerValue(request.headers["x-gateway-cache"]),
+    };
+
+    if (parsed.data.stream) {
+      const stream = await handleChatStream(deps, apiKey, chatRequest, chatHeaders);
+      // Se o cliente fechar a conexão no meio, a chamada ao provedor é cancelada.
+      reply.raw.on("close", () => {
+        if (!reply.raw.writableFinished) stream.abort();
+      });
+      return reply
+        .headers(stream.headers)
+        .header("content-type", "text/event-stream; charset=utf-8")
+        .header("cache-control", "no-cache, no-transform")
+        .header("x-accel-buffering", "no")
+        .send(Readable.from(stream.frames));
+    }
+
+    const result = await handleChat(deps, apiKey, chatRequest, chatHeaders);
     reply.headers(result.headers);
     return result.body;
   });

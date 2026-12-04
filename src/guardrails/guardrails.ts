@@ -63,38 +63,48 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-function replaceAll(
-  input: string,
-  pattern: RegExp,
-  replacement: string,
-  accept?: (value: string) => boolean,
-): { text: string; count: number } {
+interface Redaction {
+  text: string;
+  count: number;
+  /**
+   * Só no modo de stream: quantos caracteres do fim precisam esperar mais texto, porque um
+   * padrão casou encostado no fim e ainda pode crescer ("ana@example.co" antes de chegar o "m").
+   */
+  deferredTail: number;
+}
+
+// Um casamento só é definitivo quando já se viram dois caracteres depois dele:
+// um separador e um dígito bastariam para um cartão ou CPF continuar.
+const STREAM_LOOKAHEAD = 2;
+
+function redact(input: string, streaming: boolean): Redaction {
   let count = 0;
-  const text = input.replace(pattern, (match) => {
-    if (accept && !accept(match)) return match;
-    count += 1;
-    return replacement;
+  let deferredTail = 0;
+  let text = input;
+  const replaceAll = (pattern: RegExp, replacement: string, accept?: (value: string) => boolean) => {
+    text = text.replace(pattern, (match: string, offset: number, whole: string) => {
+      if (streaming && offset + match.length > whole.length - STREAM_LOOKAHEAD) {
+        deferredTail = Math.max(deferredTail, whole.length - offset);
+        return match;
+      }
+      if (accept && !accept(match)) return match;
+      count += 1;
+      return replacement;
+    });
+  };
+
+  replaceAll(EMAIL, "[email]");
+  replaceAll(CPF, "[cpf]", isValidCpf);
+  replaceAll(CARD, "[cartao]", (match) => {
+    const digits = match.replace(/\D/g, "");
+    return digits.length >= 13 && digits.length <= 19 && luhn(digits);
   });
-  return { text, count };
+  for (const pattern of SECRETS) replaceAll(pattern, "[segredo]");
+  return { text, count, deferredTail };
 }
 
 export function redactSensitive(input: string): { text: string; count: number } {
-  let count = 0;
-  let text = input;
-  for (const step of [
-    () => replaceAll(text, EMAIL, "[email]"),
-    () => replaceAll(text, CPF, "[cpf]", isValidCpf),
-    () =>
-      replaceAll(text, CARD, "[cartao]", (match) => {
-        const digits = match.replace(/\D/g, "");
-        return digits.length >= 13 && digits.length <= 19 && luhn(digits);
-      }),
-    ...SECRETS.map((pattern) => () => replaceAll(text, pattern, "[segredo]")),
-  ]) {
-    const result = step();
-    text = result.text;
-    count += result.count;
-  }
+  const { text, count } = redact(input, false);
   return { text, count };
 }
 
@@ -106,9 +116,43 @@ export function findInjection(text: string): string | null {
   return null;
 }
 
+/**
+ * Redação para texto que chega aos pedaços.
+ * Um email ou cartão pode vir partido entre dois pedaços. Por isso os últimos caracteres ficam
+ * retidos até chegar mais texto, e um padrão que casou encostado no fim espera para ver se cresce.
+ * O que já foi liberado está redigido, e o resultado é o mesmo de redigir o texto inteiro.
+ *
+ * `holdback` cobre o trecho de um dado sensível que ainda não casa com nenhum padrão: 48 caracteres
+ * bastam para os prefixos de CPF, cartão e chaves. Um email com mais de 48 caracteres antes do fim
+ * do domínio pode ter o começo liberado. O custo é atrasar o fim da resposta nesses caracteres.
+ */
+export class StreamRedactor {
+  private pending = "";
+  redactions = 0;
+
+  constructor(private readonly holdback = 48) {}
+
+  push(text: string): string {
+    const result = redact(this.pending + text, true);
+    this.redactions += result.count;
+    const keep = Math.max(this.holdback, result.deferredTail);
+    const cut = Math.max(0, result.text.length - keep);
+    this.pending = result.text.slice(cut);
+    return result.text.slice(0, cut);
+  }
+
+  /** Fim do stream: não vem mais texto, então o que estava em espera é decidido agora. */
+  flush(): string {
+    const result = redact(this.pending, false);
+    this.redactions += result.count;
+    this.pending = "";
+    return result.text;
+  }
+}
+
 export class Guardrails {
   constructor(
-    private readonly mode: GuardrailMode,
+    readonly mode: GuardrailMode,
     private readonly maxChars: number,
   ) {}
 

@@ -1,6 +1,14 @@
 import { getModel } from "../catalog.js";
 import { GatewayError, ProviderError } from "../errors.js";
-import type { Attempt, CatalogModel, ChatMessage, CompletionResult, Provider } from "../types.js";
+import type {
+  Attempt,
+  CatalogModel,
+  ChatMessage,
+  CompletionResult,
+  Provider,
+  ProviderCall,
+  StreamEvent,
+} from "../types.js";
 import type { BreakerRegistry } from "./circuit-breaker.js";
 
 export interface RouteSuccess {
@@ -80,7 +88,7 @@ function isFallback(requested: CatalogModel, served: CatalogModel, attempts: Att
   return attempts.some((attempt) => attempt.outcome === "error" || attempt.outcome === "skipped_circuit_open");
 }
 
-export async function completeWithFallback(options: {
+export interface RouteOptions {
   requested: CatalogModel;
   chain: CatalogModel[];
   messages: ChatMessage[];
@@ -89,64 +97,72 @@ export async function completeWithFallback(options: {
   providers: Map<string, Provider>;
   breakers: BreakerRegistry;
   timeoutMs: number;
-}): Promise<RouteSuccess> {
+}
+
+function asProviderError(error: unknown, provider: string): ProviderError {
+  if (error instanceof ProviderError) return error;
+  return new ProviderError(error instanceof Error ? error.message : "Falha de provedor.", {
+    retryable: true,
+    tripCircuit: true,
+    statusCode: 502,
+    provider,
+  });
+}
+
+/**
+ * Percorre a cadeia até um provedor atender. `attempt` faz a chamada e decide o que é "atender":
+ * a resposta inteira no caminho comum, ou o primeiro pedaço no streaming.
+ */
+async function runChain<T>(
+  options: RouteOptions,
+  attempt: (provider: Provider, call: ProviderCall, model: CatalogModel) => Promise<T>,
+): Promise<{ value: T; model: CatalogModel; attempts: Attempt[]; fellback: boolean }> {
   const attempts: Attempt[] = [];
   let lastError: ProviderError | undefined;
 
   for (const model of options.chain) {
     const provider = options.providers.get(model.provider);
     if (!provider?.isConfigured()) {
-      attempts.push({
-        provider: model.provider,
-        modelId: model.id,
-        outcome: "skipped_unconfigured",
-        latencyMs: 0,
-      });
+      attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_unconfigured", latencyMs: 0 });
       continue;
     }
 
     const breaker = options.breakers.get(model.provider);
     if (!breaker.canRequest()) {
-      attempts.push({
-        provider: model.provider,
-        modelId: model.id,
-        outcome: "skipped_circuit_open",
-        latencyMs: 0,
-      });
+      attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_circuit_open", latencyMs: 0 });
       continue;
     }
 
     const started = performance.now();
     try {
-      const result = await provider.complete({
-        model: model.upstreamModel,
-        messages: options.messages,
-        temperature: options.temperature,
-        maxTokens: options.maxTokens,
-        timeoutMs: options.timeoutMs,
-      });
-      const latencyMs = performance.now() - started;
+      const value = await attempt(
+        provider,
+        {
+          model: model.upstreamModel,
+          messages: options.messages,
+          temperature: options.temperature,
+          maxTokens: options.maxTokens,
+          timeoutMs: options.timeoutMs,
+        },
+        model,
+      );
       breaker.recordSuccess();
-      attempts.push({ provider: model.provider, modelId: model.id, outcome: "ok", latencyMs });
-      return { result, model, attempts, fellback: isFallback(options.requested, model, attempts) };
+      attempts.push({
+        provider: model.provider,
+        modelId: model.id,
+        outcome: "ok",
+        latencyMs: performance.now() - started,
+      });
+      return { value, model, attempts, fellback: isFallback(options.requested, model, attempts) };
     } catch (error) {
-      const latencyMs = performance.now() - started;
-      const providerError =
-        error instanceof ProviderError
-          ? error
-          : new ProviderError(error instanceof Error ? error.message : "Falha de provedor.", {
-              retryable: true,
-              tripCircuit: true,
-              statusCode: 502,
-              provider: model.provider,
-            });
+      const providerError = asProviderError(error, model.provider);
       if (providerError.tripCircuit) breaker.recordFailure();
       else breaker.recordInconclusive();
       attempts.push({
         provider: model.provider,
         modelId: model.id,
         outcome: "error",
-        latencyMs,
+        latencyMs: performance.now() - started,
         message: providerError.message,
       });
       lastError = providerError;
@@ -174,4 +190,53 @@ export async function completeWithFallback(options: {
   );
   error.attempts = attempts;
   throw error;
+}
+
+export async function completeWithFallback(options: RouteOptions): Promise<RouteSuccess> {
+  const routed = await runChain(options, (provider, call) => provider.complete(call));
+  return { result: routed.value, model: routed.model, attempts: routed.attempts, fellback: routed.fellback };
+}
+
+export interface StreamRoute {
+  model: CatalogModel;
+  provider: string;
+  attempts: Attempt[];
+  fellback: boolean;
+  /** Deltas do provedor escolhido, terminando num evento done. */
+  events: AsyncGenerator<StreamEvent>;
+}
+
+/**
+ * Versão em streaming do fallback. A troca de provedor só é possível antes do primeiro pedaço:
+ * depois que o cliente começou a receber texto, uma falha encerra o stream com erro.
+ * Por isso a função espera o primeiro evento de cada provedor antes de se comprometer com ele.
+ */
+export async function streamWithFallback(options: RouteOptions & { signal: AbortSignal }): Promise<StreamRoute> {
+  const routed = await runChain(options, async (provider, call) => {
+    const iterator = provider.stream({ ...call, signal: options.signal })[Symbol.asyncIterator]();
+    return { iterator, first: await iterator.next() };
+  });
+  const { iterator, first } = routed.value;
+  const breaker = options.breakers.get(routed.model.provider);
+
+  async function* events(): AsyncGenerator<StreamEvent> {
+    try {
+      if (!first.done) yield first.value;
+      for (let next = await iterator.next(); !next.done; next = await iterator.next()) yield next.value;
+    } catch (error) {
+      // Cliente que desconecta não é falha do provedor e não conta para o disjuntor.
+      if (!options.signal.aborted && asProviderError(error, routed.model.provider).tripCircuit) breaker.recordFailure();
+      throw error;
+    } finally {
+      await iterator.return?.();
+    }
+  }
+
+  return {
+    model: routed.model,
+    provider: routed.model.provider,
+    attempts: routed.attempts,
+    fellback: routed.fellback,
+    events: events(),
+  };
 }

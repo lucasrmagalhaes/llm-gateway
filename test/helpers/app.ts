@@ -99,3 +99,63 @@ export function geminiReply(content: string, usage = { promptTokenCount: 10, can
 export function upstreamError(status: number, message = "erro do provedor"): Response {
   return jsonResponse({ error: { message } }, status);
 }
+
+/** Resposta SSE de um provedor falso. Cada item de `chunks` vira um pedaço de rede, do jeito que foi escrito. */
+export function sseResponse(
+  chunks: string[],
+  options: { hangAfter?: boolean; signal?: AbortSignal | null } = {},
+): Response {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      if (!options.hangAfter) {
+        controller.close();
+        return;
+      }
+      // Fica aberto, como um provedor que parou de responder, até a chamada ser abortada.
+      options.signal?.addEventListener("abort", () => {
+        controller.error(Object.assign(new Error("abortado"), { name: "AbortError" }));
+      });
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+
+export function sseData(payload: unknown): string {
+  return `data: ${JSON.stringify(payload)}\n\n`;
+}
+
+/** Stream da OpenAI com um delta por texto e o uso no último pedaço. */
+export function openAiSse(texts: string[], usage = { prompt_tokens: 10, completion_tokens: 5 }): string[] {
+  return [
+    sseData({ model: "upstream", choices: [{ delta: { role: "assistant", content: "" } }] }),
+    ...texts.map((content) => sseData({ model: "upstream", choices: [{ delta: { content } }] })),
+    sseData({ model: "upstream", choices: [{ delta: {}, finish_reason: "stop" }] }),
+    sseData({ model: "upstream", choices: [], usage }),
+    "data: [DONE]\n\n",
+  ];
+}
+
+export interface ParsedStream {
+  frames: Array<Record<string, unknown>>;
+  content: string;
+  done: boolean;
+  last: Record<string, unknown> | undefined;
+  error: Record<string, unknown> | undefined;
+}
+
+/** Lê o corpo SSE devolvido pelo gateway. */
+export function parseStream(body: string): ParsedStream {
+  const datas = body
+    .split("\n\n")
+    .filter((block) => block.startsWith("data: "))
+    .map((block) => block.slice("data: ".length));
+  const frames = datas.filter((data) => data !== "[DONE]").map((data) => JSON.parse(data) as Record<string, unknown>);
+  const chunks = frames.filter((frame) => frame.object === "chat.completion.chunk");
+  const content = chunks
+    .map((frame) => (frame.choices as Array<{ delta: { content?: string } }>)[0]?.delta.content ?? "")
+    .join("");
+  const error = frames.find((frame) => frame.error !== undefined)?.error as Record<string, unknown> | undefined;
+  return { frames, content, done: datas.at(-1) === "[DONE]", last: chunks.at(-1), error };
+}

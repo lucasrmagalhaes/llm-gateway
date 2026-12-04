@@ -21,35 +21,32 @@ export async function postJson(options: {
     });
     const text = await response.text();
     const parsed: unknown = text ? safeJson(text) : null;
-    if (!response.ok) {
-      const flags = classifyHttpStatus(response.status);
-      const message = extractMessage(parsed) || `Provedor ${options.provider} respondeu HTTP ${response.status}.`;
-      throw new ProviderError(message, {
-        retryable: flags.retryable,
-        tripCircuit: flags.tripCircuit,
-        statusCode: response.status,
-        provider: options.provider,
-      });
-    }
+    if (!response.ok) throw httpError(options.provider, response.status, parsed);
     return parsed;
   } catch (error) {
-    if (error instanceof ProviderError) throw error;
-    const aborted = error instanceof Error && error.name === "AbortError";
-    throw new ProviderError(
-      aborted ? `Tempo esgotado no provedor ${options.provider}.` : `Falha de rede no provedor ${options.provider}.`,
-      {
-        retryable: true,
-        tripCircuit: true,
-        statusCode: aborted ? 504 : 502,
-        provider: options.provider,
-      },
-    );
+    throw toProviderError(error, options.provider);
   } finally {
     clearTimeout(timer);
   }
 }
 
-function safeJson(text: string): unknown {
+export function httpError(provider: string, status: number, payload: unknown): ProviderError {
+  const flags = classifyHttpStatus(status);
+  const message = extractMessage(payload) || `Provedor ${provider} respondeu HTTP ${status}.`;
+  return new ProviderError(message, { ...flags, statusCode: status, provider });
+}
+
+/** Erro de rede ou de tempo esgotado vira falha que abre o disjuntor e permite fallback. */
+export function toProviderError(error: unknown, provider: string, timedOut?: boolean): ProviderError {
+  if (error instanceof ProviderError) return error;
+  const aborted = timedOut ?? (error instanceof Error && error.name === "AbortError");
+  return new ProviderError(
+    aborted ? `Tempo esgotado no provedor ${provider}.` : `Falha de rede no provedor ${provider}.`,
+    { retryable: true, tripCircuit: true, statusCode: aborted ? 504 : 502, provider },
+  );
+}
+
+export function safeJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -57,7 +54,7 @@ function safeJson(text: string): unknown {
   }
 }
 
-function extractMessage(payload: unknown): string {
+export function extractMessage(payload: unknown): string {
   if (!payload || typeof payload !== "object") return "";
   const record = payload as Record<string, unknown>;
   if (typeof record.error === "object" && record.error && "message" in record.error) {

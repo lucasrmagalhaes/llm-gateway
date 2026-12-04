@@ -1,6 +1,6 @@
 import type { CompletionResult, Provider, ProviderCall } from "../types.js";
 import { type FetchImpl, postJson } from "./http.js";
-import { readOpenAICompletion } from "./openai.js";
+import { readOpenAICompletion, streamOpenAICompatible } from "./openai.js";
 
 export function createGroqProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
@@ -22,5 +22,13 @@ export function createGroqProvider(options: { apiKey: string; baseUrl: string; f
       });
       return readOpenAICompletion(payload, "groq", call.model);
     },
+    stream: (call) =>
+      streamOpenAICompatible({
+        url: `${options.baseUrl.replace(/\/$/, "")}/chat/completions`,
+        apiKey: options.apiKey,
+        provider: "groq",
+        fetchImpl: options.fetchImpl,
+        call,
+      }),
   };
 }

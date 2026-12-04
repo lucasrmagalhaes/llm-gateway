@@ -26,6 +26,23 @@ export async function withSpan<T>(
   });
 }
 
+/** Span aberto à mão, para operações que continuam depois que a função retorna, como um stream. */
+export function startSpan(name: string, attributes: Record<string, string | number | boolean>): Span {
+  const span = tracer.startSpan(name);
+  for (const [key, value] of Object.entries(attributes)) span.setAttribute(key, value);
+  return span;
+}
+
+export function endSpan(span: Span, error?: unknown): void {
+  if (error === undefined) {
+    span.setStatus({ code: SpanStatusCode.OK });
+  } else {
+    span.recordException(error instanceof Error ? error : new Error(String(error)));
+    span.setStatus({ code: SpanStatusCode.ERROR, message: error instanceof Error ? error.message : "erro" });
+  }
+  span.end();
+}
+
 export async function startTracing(serviceName: string, endpoint: string): Promise<{ shutdown: () => Promise<void> }> {
   if (!endpoint) return { shutdown: async () => undefined };
   const [{ NodeTracerProvider, BatchSpanProcessor }, { OTLPTraceExporter }, { resourceFromAttributes }] =
