@@ -142,6 +142,9 @@ export interface ParsedStream {
   content: string;
   done: boolean;
   last: Record<string, unknown> | undefined;
+  /** Campos do último pedaço, já com tipo, para as asserções numéricas. */
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | undefined;
+  gateway: { cost_usd: number; [key: string]: unknown } | undefined;
   error: Record<string, unknown> | undefined;
 }
 
@@ -157,5 +160,14 @@ export function parseStream(body: string): ParsedStream {
     .map((frame) => (frame.choices as Array<{ delta: { content?: string } }>)[0]?.delta.content ?? "")
     .join("");
   const error = frames.find((frame) => frame.error !== undefined)?.error as Record<string, unknown> | undefined;
-  return { frames, content, done: datas.at(-1) === "[DONE]", last: chunks.at(-1), error };
+  const last = chunks.at(-1);
+  return {
+    frames,
+    content,
+    done: datas.at(-1) === "[DONE]",
+    last,
+    usage: last?.usage as ParsedStream["usage"],
+    gateway: last?.gateway as ParsedStream["gateway"],
+    error,
+  };
 }

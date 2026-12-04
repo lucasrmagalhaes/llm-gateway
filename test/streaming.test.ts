@@ -85,7 +85,7 @@ describe("streaming", () => {
     const first = parseStream((await postChat(app, ask("mock", "pergunta para o cache"))).body);
     const afterFirst = await spent(app);
     expect(afterFirst).toBeGreaterThan(0);
-    expect(afterFirst).toBeCloseTo((first.last?.gateway as { cost_usd: number }).cost_usd, 9);
+    expect(afterFirst).toBeCloseTo(first.gateway?.cost_usd ?? Number.NaN, 9);
 
     const second = await postChat(app, ask("mock", "pergunta para o cache"));
     expect(second.headers["x-gateway-cache"]).toBe("exact");
@@ -120,7 +120,7 @@ describe("streaming", () => {
     const stream = parseStream((await postChat(app, ask("gpt-4o-mini", "diga ola"))).body);
     expect(stream.content).toBe("Olá, mundo");
     expect(stream.last?.usage).toEqual({ prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 });
-    expect((stream.last?.gateway as { cost_usd: number }).cost_usd).toBeCloseTo(0.00045, 9);
+    expect(stream.gateway?.cost_usd).toBeCloseTo(0.00045, 9);
     expect(upstreams.calls[0]?.body).toMatchObject({ stream: true, stream_options: { include_usage: true } });
     expect(upstreams.calls[0]?.headers.get("accept")).toBe("text/event-stream");
   });
@@ -182,7 +182,7 @@ describe("streaming", () => {
       attempts: ["gpt-4o-mini:error", "gemini-2.0-flash:ok"],
     });
     // Sem contagem do provedor, o uso é estimado. E resposta de reserva não entra no cache.
-    expect((stream.last?.usage as { completion_tokens: number }).completion_tokens).toBe(2);
+    expect(stream.usage?.completion_tokens).toBe(2);
     await postChat(app, ask("gpt-4o-mini", "oi"));
     expect(upstreams.calls.filter((call) => call.upstream === "openai")).toHaveLength(2);
   });
