@@ -18,6 +18,8 @@ export interface AppConfig {
   semanticThreshold: number;
   semanticMaxEntries: number;
   mockLatencyMs: number;
+  /** Permite o mock como última reserva de um modelo real. Desligado por padrão em produção. */
+  mockFallbackEnabled: boolean;
   providerTimeoutMs: number;
   defaultMaxTokens: number;
   guardrailMode: "off" | "redact" | "block";
@@ -166,6 +168,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     semanticThreshold: readInt(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD),
     semanticMaxEntries: readInt(env, "SEMANTIC_MAX_ENTRIES", 2000),
     mockLatencyMs: readInt(env, "MOCK_LATENCY_MS", 25),
+    mockFallbackEnabled: readBool(env, "MOCK_FALLBACK_ENABLED", nodeEnv !== "production"),
     providerTimeoutMs: readInt(env, "PROVIDER_TIMEOUT_MS", 20_000),
     defaultMaxTokens: readInt(env, "DEFAULT_MAX_TOKENS", 256),
     guardrailMode,

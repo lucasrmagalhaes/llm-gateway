@@ -10,7 +10,17 @@ export interface RouteSuccess {
   fellback: boolean;
 }
 
-export function resolveChain(modelId: string, fallbackHeader: string | undefined): CatalogModel[] {
+/**
+ * Monta a cadeia de modelos a tentar, na ordem.
+ * Com allowMockFallback false, o mock só é usado quando o cliente pede um modelo mock pelo nome.
+ * Ele não entra como reserva de um modelo real, para uma queda geral não virar HTTP 200 com eco do prompt.
+ */
+export function resolveChain(
+  modelId: string,
+  fallbackHeader: string | undefined,
+  options: { allowMockFallback?: boolean } = {},
+): { requested: CatalogModel; chain: CatalogModel[] } {
+  const allowMockFallback = options.allowMockFallback ?? true;
   const requested = getModel(modelId);
   if (!requested) {
     throw new GatewayError(
@@ -31,7 +41,7 @@ export function resolveChain(modelId: string, fallbackHeader: string | undefined
         "fallback_required",
       );
     }
-    return [requested];
+    return { requested, chain: [requested] };
   }
 
   const ids: string[] = [];
@@ -53,16 +63,25 @@ export function resolveChain(modelId: string, fallbackHeader: string | undefined
     if (seen.has(id)) continue;
     const model = getModel(id);
     if (!model || model.provider === "virtual") continue;
+    if (model.provider === "mock" && requested.provider !== "mock" && !allowMockFallback) continue;
     seen.add(id);
     chain.push(model);
   }
-  if (chain.length === 0) {
-    throw new GatewayError(400, "A cadeia de fallback ficou vazia.", "invalid_request_error", "empty_fallback");
-  }
-  return chain;
+  return { requested, chain };
+}
+
+/**
+ * Um pedido conta como fallback quando a resposta não veio de onde o cliente pediu.
+ * Para um modelo concreto, é qualquer outro modelo. Para o modelo auto, pular provedor sem chave
+ * é o funcionamento normal: só conta quando um candidato anterior falhou ou estava com o circuito aberto.
+ */
+function isFallback(requested: CatalogModel, served: CatalogModel, attempts: Attempt[]): boolean {
+  if (requested.provider !== "virtual") return served.id !== requested.id;
+  return attempts.some((attempt) => attempt.outcome === "error" || attempt.outcome === "skipped_circuit_open");
 }
 
 export async function completeWithFallback(options: {
+  requested: CatalogModel;
   chain: CatalogModel[];
   messages: ChatMessage[];
   temperature: number;
@@ -74,9 +93,7 @@ export async function completeWithFallback(options: {
   const attempts: Attempt[] = [];
   let lastError: ProviderError | undefined;
 
-  for (let index = 0; index < options.chain.length; index += 1) {
-    const model = options.chain[index];
-    if (!model) continue;
+  for (const model of options.chain) {
     const provider = options.providers.get(model.provider);
     if (!provider || !provider.isConfigured()) {
       attempts.push({
@@ -111,7 +128,7 @@ export async function completeWithFallback(options: {
       const latencyMs = performance.now() - started;
       breaker.recordSuccess();
       attempts.push({ provider: model.provider, modelId: model.id, outcome: "ok", latencyMs });
-      return { result, model, attempts, fellback: index > 0 };
+      return { result, model, attempts, fellback: isFallback(options.requested, model, attempts) };
     } catch (error) {
       const latencyMs = performance.now() - started;
       const providerError =
@@ -124,6 +141,7 @@ export async function completeWithFallback(options: {
               provider: model.provider,
             });
       if (providerError.tripCircuit) breaker.recordFailure();
+      else breaker.recordInconclusive();
       attempts.push({
         provider: model.provider,
         modelId: model.id,
@@ -136,6 +154,17 @@ export async function completeWithFallback(options: {
     }
   }
 
+  if (lastError && !lastError.retryable) {
+    // O provedor recusou o pedido em si (400 ou 422). Tentar outro provedor repetiria o erro do cliente.
+    const error = new GatewayError(
+      400,
+      `O provedor ${lastError.provider} recusou o pedido: ${lastError.message}`,
+      "invalid_request_error",
+      "upstream_rejected",
+    );
+    error.attempts = attempts;
+    throw error;
+  }
   const detail = lastError ? ` Ultimo erro: ${lastError.message}` : " Nenhum provedor configurado estava disponivel.";
   const error = new GatewayError(503, `Nenhum provedor atendeu o pedido.${detail}`, "api_error", "providers_unavailable");
   error.attempts = attempts;

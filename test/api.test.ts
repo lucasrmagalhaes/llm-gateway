@@ -1,33 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { buildApp } from "../src/app.js";
 import { PARAPHRASE_PAIRS } from "../src/cache/pairs.js";
 import { loadConfig } from "../src/config.js";
-
-const baseEnv = {
-  LOG_LEVEL: "silent",
-  MOCK_LATENCY_MS: "0",
-  NODE_ENV: "test",
-  GATEWAY_PUBLIC_STATS: "true",
-};
-
-async function createApp(extra: Record<string, string> = {}): Promise<FastifyInstance> {
-  return buildApp({ env: { ...baseEnv, ...extra } });
-}
-
-async function postChat(
-  app: FastifyInstance,
-  body: Record<string, unknown>,
-  headers: Record<string, string> = {},
-  key = "sk-demo-lucas",
-) {
-  return app.inject({
-    method: "POST",
-    url: "/v1/chat/completions",
-    headers: { authorization: `Bearer ${key}`, ...headers },
-    payload: body,
-  });
-}
+import { createApp, postChat } from "./helpers/app.js";
 
 describe("API compativel com chat completions", () => {
   const apps: FastifyInstance[] = [];

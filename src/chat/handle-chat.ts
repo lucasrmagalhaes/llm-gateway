@@ -53,9 +53,12 @@ function cacheFlags(header: string | undefined, config: AppConfig): { allowExact
   };
 }
 
-function estimateUsd(model: CatalogModel, messages: ChatMessage[], maxTokens: number): number {
+/** Reserva pelo modelo mais caro da cadeia, porque ainda não se sabe qual vai atender. */
+function estimateUsd(chain: CatalogModel[], messages: ChatMessage[], maxTokens: number): number {
   const promptTokens = estimatePromptTokens(messages);
-  return (promptTokens * model.inputPerMillion + maxTokens * model.outputPerMillion) / 1_000_000;
+  return Math.max(
+    ...chain.map((model) => (promptTokens * model.inputPerMillion + maxTokens * model.outputPerMillion) / 1_000_000),
+  );
 }
 
 function savedNano(stored: { inputPerMillion: number; outputPerMillion: number; promptTokens: number; completionTokens: number }): number {
@@ -94,10 +97,17 @@ export async function handleChat(
         const temperature = request.temperature ?? 0;
         const maxTokens = request.maxTokens ?? deps.config.defaultMaxTokens;
         const flags = cacheFlags(headers.cache, deps.config);
-        const chain = resolveChain(request.model, headers.fallback);
-        const requested = chain[0];
-        if (!requested) {
-          throw new GatewayError(400, "A cadeia de fallback ficou vazia.", "invalid_request_error", "empty_fallback");
+        const { requested, chain } = resolveChain(request.model, headers.fallback, {
+          allowMockFallback: deps.config.mockFallbackEnabled,
+        });
+        if (chain.length === 0) {
+          // Só acontece com o modelo auto quando o mock não pode ser reserva e não sobrou modelo real.
+          throw new GatewayError(
+            503,
+            "Nenhum provedor atendeu o pedido. Nenhum provedor esta configurado.",
+            "api_error",
+            "providers_unavailable",
+          );
         }
 
         const lookup = {
@@ -149,9 +159,10 @@ export async function handleChat(
           }
         }
 
-        const reservation = await deps.budget.reserve(apiKey, estimateUsd(requested, messages, maxTokens));
+        const reservation = await deps.budget.reserve(apiKey, estimateUsd(chain, messages, maxTokens));
         try {
           const routed = await completeWithFallback({
+            requested,
             chain,
             messages,
             temperature,
