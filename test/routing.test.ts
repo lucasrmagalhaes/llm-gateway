@@ -1,6 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
-import { createApp, DEMO_KEY, fakeUpstreams, geminiReply, openAiReply, postChat, upstreamError } from "./helpers/app.js";
+import {
+  createApp,
+  DEMO_KEY,
+  fakeUpstreams,
+  geminiReply,
+  openAiReply,
+  postChat,
+  upstreamError,
+} from "./helpers/app.js";
 
 const question = (content: string) => ({ messages: [{ role: "user", content }] });
 
@@ -16,12 +24,18 @@ describe("roteamento com provedores falsos", () => {
   });
 
   async function budget(app: FastifyInstance): Promise<{ spentUsd: number }> {
-    const response = await app.inject({ method: "GET", url: "/v1/gateway/budget", headers: { authorization: `Bearer ${DEMO_KEY}` } });
+    const response = await app.inject({
+      method: "GET",
+      url: "/v1/gateway/budget",
+      headers: { authorization: `Bearer ${DEMO_KEY}` },
+    });
     return response.json();
   }
 
   it("atende pelo provedor pedido, cobra pelo uso real e cacheia", async () => {
-    const upstreams = fakeUpstreams({ openai: () => openAiReply("ola", { prompt_tokens: 1000, completion_tokens: 500 }) });
+    const upstreams = fakeUpstreams({
+      openai: () => openAiReply("ola", { prompt_tokens: 1000, completion_tokens: 500 }),
+    });
     const app = track(await createApp({ OPENAI_API_KEY: "chave-falsa" }, { fetchImpl: upstreams.fetchImpl }));
 
     const first = await postChat(app, { model: "gpt-4o-mini", ...question("diga ola") });
@@ -43,12 +57,18 @@ describe("roteamento com provedores falsos", () => {
       openai: () => upstreamError(503, "sobrecarga"),
       gemini: () => geminiReply("resposta da reserva"),
     });
-    const app = track(await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }));
+    const app = track(
+      await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
+    );
 
     const response = await postChat(app, { model: "gpt-4o-mini", ...question("resuma") });
     expect(response.statusCode).toBe(200);
     expect(response.json().choices[0].message.content).toBe("resposta da reserva");
-    expect(response.json().gateway).toMatchObject({ provider: "gemini", served_model: "gemini-2.0-flash", fellback: true });
+    expect(response.json().gateway).toMatchObject({
+      provider: "gemini",
+      served_model: "gemini-2.0-flash",
+      fellback: true,
+    });
     expect(response.json().gateway.attempts).toEqual(["gpt-4o-mini:error", "gemini-2.0-flash:ok"]);
     expect(response.json().model).toBe("gemini-2.0-flash");
 
@@ -57,8 +77,13 @@ describe("roteamento com provedores falsos", () => {
   });
 
   it("respeita x-gateway-fallback: off e devolve o orcamento reservado", async () => {
-    const upstreams = fakeUpstreams({ openai: () => upstreamError(500), gemini: () => geminiReply("nao devia ser chamado") });
-    const app = track(await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }));
+    const upstreams = fakeUpstreams({
+      openai: () => upstreamError(500),
+      gemini: () => geminiReply("nao devia ser chamado"),
+    });
+    const app = track(
+      await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
+    );
 
     const response = await postChat(app, { model: "gpt-4o-mini", ...question("oi") }, { "x-gateway-fallback": "off" });
     expect(response.statusCode).toBe(503);
@@ -68,8 +93,13 @@ describe("roteamento com provedores falsos", () => {
   });
 
   it("nao tenta outro provedor quando o primeiro recusa o pedido com 400", async () => {
-    const upstreams = fakeUpstreams({ openai: () => upstreamError(400, "max_tokens invalido"), gemini: () => geminiReply("x") });
-    const app = track(await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }));
+    const upstreams = fakeUpstreams({
+      openai: () => upstreamError(400, "max_tokens invalido"),
+      gemini: () => geminiReply("x"),
+    });
+    const app = track(
+      await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
+    );
 
     const response = await postChat(app, { model: "gpt-4o-mini", ...question("oi") });
     expect(response.statusCode).toBe(400);
@@ -79,9 +109,15 @@ describe("roteamento com provedores falsos", () => {
   });
 
   it("segue para a reserva com chave invalida (401) sem abrir o disjuntor", async () => {
-    const upstreams = fakeUpstreams({ openai: () => upstreamError(401, "chave invalida"), gemini: () => geminiReply("ok") });
+    const upstreams = fakeUpstreams({
+      openai: () => upstreamError(401, "chave invalida"),
+      gemini: () => geminiReply("ok"),
+    });
     const app = track(
-      await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b", CIRCUIT_FAILURE_THRESHOLD: "1" }, { fetchImpl: upstreams.fetchImpl }),
+      await createApp(
+        { OPENAI_API_KEY: "a", GEMINI_API_KEY: "b", CIRCUIT_FAILURE_THRESHOLD: "1" },
+        { fetchImpl: upstreams.fetchImpl },
+      ),
     );
     const response = await postChat(app, { model: "gpt-4o-mini", ...question("oi") });
     expect(response.json().gateway.provider).toBe("gemini");
@@ -155,7 +191,10 @@ describe("roteamento com provedores falsos", () => {
       gemini: () => geminiReply("reserva"),
     });
     const app = track(
-      await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b", PROVIDER_TIMEOUT_MS: "10" }, { fetchImpl: upstreams.fetchImpl }),
+      await createApp(
+        { OPENAI_API_KEY: "a", GEMINI_API_KEY: "b", PROVIDER_TIMEOUT_MS: "10" },
+        { fetchImpl: upstreams.fetchImpl },
+      ),
     );
     const response = await postChat(app, { model: "gpt-4o-mini", ...question("demora") });
     expect(response.json().gateway.provider).toBe("gemini");

@@ -1,5 +1,5 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall } from "../types.js";
-import { asRecord, postJson, type FetchImpl } from "./http.js";
+import { asRecord, type FetchImpl, postJson } from "./http.js";
 
 export function toGeminiBody(messages: ChatMessage[], temperature: number, maxTokens: number): Record<string, unknown> {
   const system = messages
@@ -51,7 +51,10 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
         content: text,
         finishReason: finish,
         promptTokens: typeof usage.promptTokenCount === "number" ? usage.promptTokenCount : 0,
-        completionTokens: typeof usage.candidatesTokenCount === "number" ? usage.candidatesTokenCount : Math.max(1, Math.ceil(text.length / 4)),
+        completionTokens:
+          typeof usage.candidatesTokenCount === "number"
+            ? usage.candidatesTokenCount
+            : Math.max(1, Math.ceil(text.length / 4)),
         provider: "gemini",
         upstreamModel: call.model,
       };

@@ -1,7 +1,10 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall } from "../types.js";
-import { asRecord, postJson, type FetchImpl } from "./http.js";
+import { asRecord, type FetchImpl, postJson } from "./http.js";
 
-export function splitAnthropicMessages(messages: ChatMessage[]): { system: string; messages: Array<{ role: "user" | "assistant"; content: string }> } {
+export function splitAnthropicMessages(messages: ChatMessage[]): {
+  system: string;
+  messages: Array<{ role: "user" | "assistant"; content: string }>;
+} {
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
@@ -52,7 +55,8 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
         content: text,
         finishReason: body.stop_reason === "max_tokens" ? "length" : "stop",
         promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : 0,
-        completionTokens: typeof usage.output_tokens === "number" ? usage.output_tokens : Math.max(1, Math.ceil(text.length / 4)),
+        completionTokens:
+          typeof usage.output_tokens === "number" ? usage.output_tokens : Math.max(1, Math.ceil(text.length / 4)),
         provider: "anthropic",
         upstreamModel: typeof body.model === "string" ? body.model : call.model,
       };

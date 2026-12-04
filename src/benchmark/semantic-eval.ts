@@ -51,7 +51,11 @@ export function evaluateAt(scored: readonly ScoredPair[], threshold: number): Th
   const byKind: Record<string, KindResult> = {};
   for (const pair of scored) {
     const hit = pair.score >= threshold;
-    const kind = (byKind[pair.kind] ??= { total: 0, hits: 0, wrong: 0 });
+    let kind = byKind[pair.kind];
+    if (!kind) {
+      kind = { total: 0, hits: 0, wrong: 0 };
+      byKind[pair.kind] = kind;
+    }
     kind.total += 1;
     if (hit) kind.hits += 1;
     if (hit !== pair.same) kind.wrong += 1;
@@ -62,7 +66,10 @@ export function evaluateAt(scored: readonly ScoredPair[], threshold: number): Th
   }
   const precision = ratio(truePositives, truePositives + falsePositives);
   const recall = ratio(truePositives, truePositives + falseNegatives);
-  const f1 = precision === null || recall === null || precision + recall === 0 ? null : (2 * precision * recall) / (precision + recall);
+  const f1 =
+    precision === null || recall === null || precision + recall === 0
+      ? null
+      : (2 * precision * recall) / (precision + recall);
   return { threshold, truePositives, falsePositives, falseNegatives, trueNegatives, precision, recall, f1, byKind };
 }
 

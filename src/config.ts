@@ -178,7 +178,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cacheTtlSeconds: readNumber(env, "CACHE_TTL_SECONDS", 600, { min: 1 }),
     exactCacheEnabled: readBool(env, "EXACT_CACHE_ENABLED", true),
     semanticCacheEnabled: readBool(env, "SEMANTIC_CACHE_ENABLED", false),
-    semanticThreshold: readNumber(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD, { min: 0, max: 1, integer: false }),
+    semanticThreshold: readNumber(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD, {
+      min: 0,
+      max: 1,
+      integer: false,
+    }),
     semanticMaxEntries: readNumber(env, "SEMANTIC_MAX_ENTRIES", 2000, { min: 1 }),
     mockLatencyMs: readNumber(env, "MOCK_LATENCY_MS", 25, { min: 0 }),
     mockFallbackEnabled: readBool(env, "MOCK_FALLBACK_ENABLED", nodeEnv !== "production"),

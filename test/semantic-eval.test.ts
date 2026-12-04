@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { evaluateAt, type LabeledPair, scorePairs, type ScoredPair } from "../src/benchmark/semantic-eval.js";
+import { evaluateAt, type LabeledPair, type ScoredPair, scorePairs } from "../src/benchmark/semantic-eval.js";
 import { ResponseCache } from "../src/cache/cache.js";
 import { DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder } from "../src/cache/embeddings.js";
 import { MemoryStore } from "../src/store/store.js";
@@ -68,10 +68,25 @@ describe("avaliacao do cache semantico", () => {
   it("o cache de verdade toma a mesma decisao que a avaliacao", async () => {
     const embedder = new HashingEmbedder();
     const scored = scorePairs(dataset.pairs, embedder);
-    const model = { id: "mock", provider: "mock", upstreamModel: "mock-1", inputPerMillion: 0, outputPerMillion: 0, fallbacks: [], description: "" };
+    const model = {
+      id: "mock",
+      provider: "mock",
+      upstreamModel: "mock-1",
+      inputPerMillion: 0,
+      outputPerMillion: 0,
+      fallbacks: [],
+      description: "",
+    };
     for (const pair of scored) {
       const cache = new ResponseCache(new MemoryStore(), embedder, 60, DEFAULT_SEMANTIC_THRESHOLD, 10);
-      const base = { tenantId: "t", modelId: "mock", temperature: 0, maxTokens: 16, allowExact: false, allowSemantic: true };
+      const base = {
+        tenantId: "t",
+        modelId: "mock",
+        temperature: 0,
+        maxTokens: 16,
+        allowExact: false,
+        allowSemantic: true,
+      };
       await cache.save({ ...base, messages: [{ role: "user", content: pair.a }] }, model, {
         content: pair.a,
         finishReason: "stop",

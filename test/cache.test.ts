@@ -15,7 +15,14 @@ const model: CatalogModel = {
 };
 
 function result(content: string): CompletionResult {
-  return { content, finishReason: "stop", promptTokens: 10, completionTokens: 5, provider: "mock", upstreamModel: "mock-1" };
+  return {
+    content,
+    finishReason: "stop",
+    promptTokens: 10,
+    completionTokens: 5,
+    provider: "mock",
+    upstreamModel: "mock-1",
+  };
 }
 
 function lookup(messages: ChatMessage[], overrides: Partial<CacheLookup> = {}): CacheLookup {
@@ -71,7 +78,10 @@ describe("cache de respostas", () => {
 
   it("so compara a ultima pergunta e exige o mesmo contexto", async () => {
     const cache = createCache();
-    const system: ChatMessage = { role: "system", content: "voce e um assistente de suporte muito detalhista ".repeat(20) };
+    const system: ChatMessage = {
+      role: "system",
+      content: "voce e um assistente de suporte muito detalhista ".repeat(20),
+    };
     await cache.save(lookup([system, user("como cancelo minha assinatura")]), model, result("cancelamento"));
 
     // O system prompt longo em comum nao aproxima perguntas diferentes.
@@ -105,22 +115,34 @@ describe("cache de respostas", () => {
     const first = createCache(store);
     await first.save(lookup([user("redis guarda a cota compartilhada entre processos")]), model, result("persistida"));
     await store.set("sem:lixo", "{nao e json", 60);
-    await store.set("sem:antiga", JSON.stringify({ id: "antiga", embedding: [1, 2], expiresAt: Date.now() + 60_000 }), 60);
+    await store.set(
+      "sem:antiga",
+      JSON.stringify({ id: "antiga", embedding: [1, 2], expiresAt: Date.now() + 60_000 }),
+      60,
+    );
 
     const second = createCache(store);
     await second.load();
-    const hit = await second.lookup(lookup([user("entre processos redis guarda a cota compartilhada")], { allowExact: false }));
+    const hit = await second.lookup(
+      lookup([user("entre processos redis guarda a cota compartilhada")], { allowExact: false }),
+    );
     expect(hit?.kind).toBe("semantic");
     expect(hit?.stored.content).toBe("persistida");
   });
 
   it("descarta as entradas mais antigas quando passa do limite", async () => {
     const cache = createCache(new MemoryStore(), 60, 2);
-    const prompts = ["receita de pao de queijo mineiro", "qual e a capital do brasil", "qual o placar do jogo de ontem"];
+    const prompts = [
+      "receita de pao de queijo mineiro",
+      "qual e a capital do brasil",
+      "qual o placar do jogo de ontem",
+    ];
     for (const prompt of prompts) {
       await cache.save(lookup([user(prompt)], { allowExact: false }), model, result(prompt));
     }
     expect(await cache.lookup(lookup([user(prompts[0] ?? "")], { allowExact: false }))).toBeNull();
-    expect((await cache.lookup(lookup([user(prompts[2] ?? "")], { allowExact: false })))?.stored.content).toBe(prompts[2]);
+    expect((await cache.lookup(lookup([user(prompts[2] ?? "")], { allowExact: false })))?.stored.content).toBe(
+      prompts[2],
+    );
   });
 });

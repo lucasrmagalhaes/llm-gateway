@@ -63,7 +63,10 @@ function upstreamOf(url: string): UpstreamName {
  * Substitui o fetch por respostas programadas, uma função por provedor.
  * Qualquer host fora da lista derruba o teste, então nenhuma chamada real escapa.
  */
-export function fakeUpstreams(handlers: Partial<Record<UpstreamName, Handler>>): { fetchImpl: FetchImpl; calls: UpstreamCall[] } {
+export function fakeUpstreams(handlers: Partial<Record<UpstreamName, Handler>>): {
+  fetchImpl: FetchImpl;
+  calls: UpstreamCall[];
+} {
   const calls: UpstreamCall[] = [];
   const fetchImpl: FetchImpl = async (input, init) => {
     const url = String(input);

@@ -1,7 +1,7 @@
+import type { CircuitState } from "../routing/circuit-breaker.js";
 import type { Attempt, CacheKind } from "../types.js";
 import { nanoToUsd } from "../util/money.js";
 import { LatencyWindow } from "../util/percentile.js";
-import type { CircuitState } from "../routing/circuit-breaker.js";
 
 export interface MetricEvent {
   ok: boolean;
@@ -78,7 +78,14 @@ export class Metrics {
   private bucket(name: string): ProviderBucket {
     let bucket = this.providers.get(name);
     if (!bucket) {
-      bucket = { upstreamCalls: 0, cacheServes: 0, errors: 0, costNano: 0, savedNano: 0, latency: new LatencyWindow(2048) };
+      bucket = {
+        upstreamCalls: 0,
+        cacheServes: 0,
+        errors: 0,
+        costNano: 0,
+        savedNano: 0,
+        latency: new LatencyWindow(2048),
+      };
       this.providers.set(name, bucket);
     }
     return bucket;
@@ -195,7 +202,12 @@ export class Metrics {
   /** Formato de exposição de texto do Prometheus (versão 0.0.4). */
   prometheus(circuits: Record<string, CircuitState>): string {
     const lines: string[] = [];
-    const metric = (type: "counter" | "gauge", name: string, help: string, samples: Array<[labels: string, value: number]>) => {
+    const metric = (
+      type: "counter" | "gauge",
+      name: string,
+      help: string,
+      samples: Array<[labels: string, value: number]>,
+    ) => {
       lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
       for (const [labels, value] of samples) lines.push(`${name}${labels} ${value}`);
     };
@@ -241,10 +253,15 @@ export class Metrics {
     lines.push(`llm_gateway_latency_ms_sum ${this.histogram.sum}`);
     lines.push(`llm_gateway_latency_ms_count ${this.histogram.count}`);
 
-    metric("gauge", "llm_gateway_latency_window_ms", "Percentil nearest-rank na janela dos ultimos 4096 pedidos bem sucedidos", [
-      ['{quantile="0.5"}', this.latency.p50() ?? 0],
-      ['{quantile="0.95"}', this.latency.p95() ?? 0],
-    ]);
+    metric(
+      "gauge",
+      "llm_gateway_latency_window_ms",
+      "Percentil nearest-rank na janela dos ultimos 4096 pedidos bem sucedidos",
+      [
+        ['{quantile="0.5"}', this.latency.p50() ?? 0],
+        ['{quantile="0.95"}', this.latency.p95() ?? 0],
+      ],
+    );
 
     const circuitValue: Record<CircuitState, number> = { closed: 0, half_open: 1, open: 2 };
     metric(

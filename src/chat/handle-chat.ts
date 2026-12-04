@@ -8,8 +8,7 @@ import { buildLangfuseBatch, sendLangfuse } from "../observability/langfuse.js";
 import { withSpan } from "../observability/otel.js";
 import type { FetchImpl } from "../providers/http.js";
 import type { BudgetService } from "../quota/budget.js";
-import type { Clock } from "../routing/circuit-breaker.js";
-import type { BreakerRegistry } from "../routing/circuit-breaker.js";
+import type { BreakerRegistry, Clock } from "../routing/circuit-breaker.js";
 import { completeWithFallback, resolveChain } from "../routing/router.js";
 import type { ApiKey, Attempt, CacheKind, CatalogModel, ChatMessage, CompletionResult, Provider } from "../types.js";
 import { costNano, nanoToUsd } from "../util/money.js";
@@ -61,7 +60,12 @@ function estimateUsd(chain: CatalogModel[], messages: ChatMessage[], maxTokens: 
   );
 }
 
-function savedNano(stored: { inputPerMillion: number; outputPerMillion: number; promptTokens: number; completionTokens: number }): number {
+function savedNano(stored: {
+  inputPerMillion: number;
+  outputPerMillion: number;
+  promptTokens: number;
+  completionTokens: number;
+}): number {
   return costNano(stored.inputPerMillion, stored.outputPerMillion, stored.promptTokens, stored.completionTokens);
 }
 
@@ -214,7 +218,17 @@ export async function handleChat(
             attempts: routed.attempts,
             redactions,
           });
-          void publishLangfuse(deps, apiKey, request, messages, body, result.provider, "miss", latencyMs, nanoToUsd(actualNano));
+          void publishLangfuse(
+            deps,
+            apiKey,
+            request,
+            messages,
+            body,
+            result.provider,
+            "miss",
+            latencyMs,
+            nanoToUsd(actualNano),
+          );
           return { body, headers: responseHeaders(body, rpm) };
         } catch (error) {
           await deps.budget.refund(reservation);
@@ -319,7 +333,7 @@ function publishLangfuse(
 ): Promise<void> {
   if (!deps.config.langfusePublicKey || !deps.config.langfuseSecretKey) return Promise.resolve();
   const usage = body.usage as { prompt_tokens: number; completion_tokens: number };
-  const content = ((body.choices as Array<{ message: { content: string } }>)[0]?.message.content) ?? "";
+  const content = (body.choices as Array<{ message: { content: string } }>)[0]?.message.content ?? "";
   const now = new Date(deps.clock()).toISOString();
   const sendContent = deps.config.langfuseSendContent;
   const batch = buildLangfuseBatch({

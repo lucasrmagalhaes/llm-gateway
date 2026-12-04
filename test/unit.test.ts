@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { cosine, DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder } from "../src/cache/embeddings.js";
 import { PARAPHRASE_PAIRS, UNRELATED_PROMPTS } from "../src/cache/pairs.js";
-import { DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder, cosine } from "../src/cache/embeddings.js";
 import { classifyHttpStatus } from "../src/errors.js";
-import { CircuitBreaker } from "../src/routing/circuit-breaker.js";
-import { nanoToUsd, usdToNano } from "../src/util/money.js";
 import { buildLangfuseBatch } from "../src/observability/langfuse.js";
 import { splitAnthropicMessages } from "../src/providers/anthropic.js";
 import { toGeminiBody } from "../src/providers/gemini.js";
+import { CircuitBreaker } from "../src/routing/circuit-breaker.js";
+import { nanoToUsd, usdToNano } from "../src/util/money.js";
 
 describe("dinheiro", () => {
   it("converte dolar para nano-dolar sem perder o inteiro", () => {

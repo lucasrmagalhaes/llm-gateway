@@ -1,4 +1,4 @@
-import { DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder, cosine } from "../cache/embeddings.js";
+import { cosine, DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder } from "../cache/embeddings.js";
 
 export type RequestKind = "primeira" | "exata" | "parafrase" | "unica";
 
@@ -28,26 +28,106 @@ interface HotQuestion {
  * Os textos são distintos de propósito, para uma não servir de resposta da outra.
  */
 export const HOT_QUESTIONS: readonly HotQuestion[] = [
-  { id: "q01", canonical: "explique em uma frase o que e um circuit breaker", paraphrase: "em uma frase explique o que e um circuit breaker" },
-  { id: "q02", canonical: "como o cache semantico reduz custo de llm", paraphrase: "como reduz custo de llm o cache semantico" },
-  { id: "q03", canonical: "liste vantagens de um gateway de modelos", paraphrase: "liste de um gateway de modelos as vantagens" },
-  { id: "q04", canonical: "qual a diferenca entre cache exato e cache semantico", paraphrase: "qual a diferenca entre cache semantico e cache exato" },
-  { id: "q05", canonical: "por que observar latencia e custo de cada provedor", paraphrase: "por que observar custo e latencia de cada provedor" },
-  { id: "q06", canonical: "quando o disjuntor abre apos falhas consecutivas", paraphrase: "quando apos falhas consecutivas o disjuntor abre" },
-  { id: "q07", canonical: "a cota diaria impede gasto acima do orcamento", paraphrase: "impede gasto acima do orcamento a cota diaria" },
-  { id: "q08", canonical: "guardrails redactam email cpf e cartao antes do provedor", paraphrase: "guardrails redactam cpf email e cartao antes do provedor" },
-  { id: "q09", canonical: "a fila de retentativa usa jitter para evitar rajada", paraphrase: "para evitar rajada a fila de retentativa usa jitter" },
-  { id: "q10", canonical: "o painel mostra tokens de entrada e de saida", paraphrase: "tokens de entrada e de saida o painel mostra" },
-  { id: "q11", canonical: "cada time recebe uma chave de api propria", paraphrase: "uma chave de api propria cada time recebe" },
-  { id: "q12", canonical: "temperatura zero deixa a resposta mais estavel", paraphrase: "a resposta mais estavel temperatura zero deixa" },
-  { id: "q13", canonical: "o timeout do upstream evita espera infinita", paraphrase: "evita espera infinita o timeout do upstream" },
-  { id: "q14", canonical: "o modelo mock serve o teste de carga local", paraphrase: "o teste de carga local o modelo mock serve" },
-  { id: "q15", canonical: "o fallback entra quando o circuito esta aberto", paraphrase: "quando o circuito esta aberto o fallback entra" },
-  { id: "q16", canonical: "a redacao troca dado sensivel por um marcador", paraphrase: "por um marcador a redacao troca dado sensivel" },
-  { id: "q17", canonical: "o percentil p95 usa a amostra ordenada da janela", paraphrase: "a amostra ordenada da janela o percentil p95 usa" },
-  { id: "q18", canonical: "redis guarda a cota compartilhada entre processos", paraphrase: "entre processos redis guarda a cota compartilhada" },
-  { id: "q19", canonical: "pedido longo demais e recusado pelo limite de caracteres", paraphrase: "pelo limite de caracteres pedido longo demais e recusado" },
-  { id: "q20", canonical: "o trace registra modelo provedor e custo sem o texto", paraphrase: "sem o texto o trace registra modelo provedor e custo" },
+  {
+    id: "q01",
+    canonical: "explique em uma frase o que e um circuit breaker",
+    paraphrase: "em uma frase explique o que e um circuit breaker",
+  },
+  {
+    id: "q02",
+    canonical: "como o cache semantico reduz custo de llm",
+    paraphrase: "como reduz custo de llm o cache semantico",
+  },
+  {
+    id: "q03",
+    canonical: "liste vantagens de um gateway de modelos",
+    paraphrase: "liste de um gateway de modelos as vantagens",
+  },
+  {
+    id: "q04",
+    canonical: "qual a diferenca entre cache exato e cache semantico",
+    paraphrase: "qual a diferenca entre cache semantico e cache exato",
+  },
+  {
+    id: "q05",
+    canonical: "por que observar latencia e custo de cada provedor",
+    paraphrase: "por que observar custo e latencia de cada provedor",
+  },
+  {
+    id: "q06",
+    canonical: "quando o disjuntor abre apos falhas consecutivas",
+    paraphrase: "quando apos falhas consecutivas o disjuntor abre",
+  },
+  {
+    id: "q07",
+    canonical: "a cota diaria impede gasto acima do orcamento",
+    paraphrase: "impede gasto acima do orcamento a cota diaria",
+  },
+  {
+    id: "q08",
+    canonical: "guardrails redactam email cpf e cartao antes do provedor",
+    paraphrase: "guardrails redactam cpf email e cartao antes do provedor",
+  },
+  {
+    id: "q09",
+    canonical: "a fila de retentativa usa jitter para evitar rajada",
+    paraphrase: "para evitar rajada a fila de retentativa usa jitter",
+  },
+  {
+    id: "q10",
+    canonical: "o painel mostra tokens de entrada e de saida",
+    paraphrase: "tokens de entrada e de saida o painel mostra",
+  },
+  {
+    id: "q11",
+    canonical: "cada time recebe uma chave de api propria",
+    paraphrase: "uma chave de api propria cada time recebe",
+  },
+  {
+    id: "q12",
+    canonical: "temperatura zero deixa a resposta mais estavel",
+    paraphrase: "a resposta mais estavel temperatura zero deixa",
+  },
+  {
+    id: "q13",
+    canonical: "o timeout do upstream evita espera infinita",
+    paraphrase: "evita espera infinita o timeout do upstream",
+  },
+  {
+    id: "q14",
+    canonical: "o modelo mock serve o teste de carga local",
+    paraphrase: "o teste de carga local o modelo mock serve",
+  },
+  {
+    id: "q15",
+    canonical: "o fallback entra quando o circuito esta aberto",
+    paraphrase: "quando o circuito esta aberto o fallback entra",
+  },
+  {
+    id: "q16",
+    canonical: "a redacao troca dado sensivel por um marcador",
+    paraphrase: "por um marcador a redacao troca dado sensivel",
+  },
+  {
+    id: "q17",
+    canonical: "o percentil p95 usa a amostra ordenada da janela",
+    paraphrase: "a amostra ordenada da janela o percentil p95 usa",
+  },
+  {
+    id: "q18",
+    canonical: "redis guarda a cota compartilhada entre processos",
+    paraphrase: "entre processos redis guarda a cota compartilhada",
+  },
+  {
+    id: "q19",
+    canonical: "pedido longo demais e recusado pelo limite de caracteres",
+    paraphrase: "pelo limite de caracteres pedido longo demais e recusado",
+  },
+  {
+    id: "q20",
+    canonical: "o trace registra modelo provedor e custo sem o texto",
+    paraphrase: "sem o texto o trace registra modelo provedor e custo",
+  },
 ];
 
 /** Pergunta diferente que reaproveita palavras do conjunto quente. É aqui que um falso positivo apareceria. */
@@ -69,12 +149,49 @@ export const NEAR_MISS_PROMPTS: readonly string[] = [
 // Quatro listas com tamanhos primos entre si (13, 11, 9 e 7): o índice gera 9009 combinações sem repetir.
 // Duas perguntas quaisquer diferem em pelo menos uma palavra e não compartilham molde fixo,
 // então ficam abaixo do limiar entre si. O teste confere isso par a par.
-const UNIQUE_VERBS = ["explique", "resuma", "descreva", "compare", "liste", "traduza", "classifique", "corrija", "avalie", "planeje", "simplifique", "ilustre", "revise"];
-const UNIQUE_TOPICS = ["fotossintese", "violino", "maratona", "vulcao", "xadrez", "ponte", "tecido", "planeta", "horta", "bussola", "ceramica"];
-const UNIQUE_AUDIENCES = ["iniciantes", "especialistas", "criancas", "jornalistas", "engenheiros", "medicos", "turistas", "professores", "atletas"];
+const UNIQUE_VERBS = [
+  "explique",
+  "resuma",
+  "descreva",
+  "compare",
+  "liste",
+  "traduza",
+  "classifique",
+  "corrija",
+  "avalie",
+  "planeje",
+  "simplifique",
+  "ilustre",
+  "revise",
+];
+const UNIQUE_TOPICS = [
+  "fotossintese",
+  "violino",
+  "maratona",
+  "vulcao",
+  "xadrez",
+  "ponte",
+  "tecido",
+  "planeta",
+  "horta",
+  "bussola",
+  "ceramica",
+];
+const UNIQUE_AUDIENCES = [
+  "iniciantes",
+  "especialistas",
+  "criancas",
+  "jornalistas",
+  "engenheiros",
+  "medicos",
+  "turistas",
+  "professores",
+  "atletas",
+];
 const UNIQUE_STYLES = ["resumido", "detalhado", "formal", "informal", "tecnico", "poetico", "historico"];
 
-export const UNIQUE_PROMPT_SPACE = UNIQUE_VERBS.length * UNIQUE_TOPICS.length * UNIQUE_AUDIENCES.length * UNIQUE_STYLES.length;
+export const UNIQUE_PROMPT_SPACE =
+  UNIQUE_VERBS.length * UNIQUE_TOPICS.length * UNIQUE_AUDIENCES.length * UNIQUE_STYLES.length;
 
 export function uniquePrompt(index: number): string {
   const pick = (list: readonly string[]) => list[index % list.length] ?? "";
@@ -153,14 +270,28 @@ function interleave(exact: WorkItem[], paraphrases: WorkItem[], uniques: WorkIte
     parafrase: [...paraphrases],
     unica: [...uniques],
   };
-  const pattern: Array<keyof typeof queues> = ["exata", "exata", "unica", "parafrase", "unica", "exata", "unica", "exata", "parafrase", "unica"];
+  const pattern: Array<keyof typeof queues> = [
+    "exata",
+    "exata",
+    "unica",
+    "parafrase",
+    "unica",
+    "exata",
+    "unica",
+    "exata",
+    "parafrase",
+    "unica",
+  ];
   const total = exact.length + paraphrases.length + uniques.length;
   const out: WorkItem[] = [];
   let cursor = 0;
   while (out.length < total) {
     const preferred = pattern[cursor % pattern.length] ?? "exata";
     cursor += 1;
-    const kind = queues[preferred].length > 0 ? preferred : (Object.keys(queues) as Array<keyof typeof queues>).find((name) => queues[name].length > 0);
+    const kind =
+      queues[preferred].length > 0
+        ? preferred
+        : (Object.keys(queues) as Array<keyof typeof queues>).find((name) => queues[name].length > 0);
     if (!kind) break;
     const next = queues[kind].shift();
     if (next) out.push(next);

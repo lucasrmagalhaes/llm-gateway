@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import { buildApp } from "../src/app.js";
 import {
@@ -187,39 +187,54 @@ async function main(): Promise<void> {
     }
 
     const problems: string[] = [];
-    if (uncached.classification.responses !== workload.total) problems.push("a fase sem cache nao classificou todos os pedidos");
-    if (cached.classification.responses !== workload.total) problems.push("a fase com cache nao classificou todos os pedidos");
-    if (uncached.stats.cache.exactHits + uncached.stats.cache.semanticHits !== 0) problems.push("a fase sem cache registrou acerto");
-    if (cached.stats.cache.exactHits < workload.counts.exata * 0.95) problems.push("acerto exato abaixo de 95% das repeticoes");
-    if (cached.stats.cache.semanticHits < workload.counts.parafrase * 0.9) problems.push("acerto semantico abaixo de 90% das parafrases");
+    if (uncached.classification.responses !== workload.total)
+      problems.push("a fase sem cache nao classificou todos os pedidos");
+    if (cached.classification.responses !== workload.total)
+      problems.push("a fase com cache nao classificou todos os pedidos");
+    if (uncached.stats.cache.exactHits + uncached.stats.cache.semanticHits !== 0)
+      problems.push("a fase sem cache registrou acerto");
+    if (cached.stats.cache.exactHits < workload.counts.exata * 0.95)
+      problems.push("acerto exato abaixo de 95% das repeticoes");
+    if (cached.stats.cache.semanticHits < workload.counts.parafrase * 0.9)
+      problems.push("acerto semantico abaixo de 90% das parafrases");
     if (!(uncached.stats.cost.usd > cached.stats.cost.usd)) problems.push("o custo sem cache nao ficou maior");
     if (!(savingsVsUncachedUsd > 0)) problems.push("a economia contra a fase sem cache ficou zerada");
     if (cached.classification.semanticFalsePositives > 0) {
-      problems.push(`o cache semantico devolveu a resposta de outra pergunta ${cached.classification.semanticFalsePositives} vez(es)`);
+      problems.push(
+        `o cache semantico devolveu a resposta de outra pergunta ${cached.classification.semanticFalsePositives} vez(es)`,
+      );
     }
-    if (uncached.classification.httpErrors + cached.classification.httpErrors > 0) problems.push("houve erro HTTP na fase em serie");
-    if (uncached.clientBurst.non2xx + cached.clientBurst.non2xx > 0) problems.push("houve resposta fora de 2xx na rajada");
+    if (uncached.classification.httpErrors + cached.classification.httpErrors > 0)
+      problems.push("houve erro HTTP na fase em serie");
+    if (uncached.clientBurst.non2xx + cached.clientBurst.non2xx > 0)
+      problems.push("houve resposta fora de 2xx na rajada");
 
-    console.log(JSON.stringify({
-      composition: workload.counts,
-      uncached: {
-        hitRate: uncached.stats.cache.hitRate,
-        p50: uncached.stats.latencyMs.p50,
-        p95: uncached.stats.latencyMs.p95,
-        cost: uncached.stats.cost.usd,
-      },
-      cached: {
-        hitRate: cached.stats.cache.hitRate,
-        exact: cached.stats.cache.exactHits,
-        semantic: cached.stats.cache.semanticHits,
-        p50: cached.stats.latencyMs.p50,
-        p95: cached.stats.latencyMs.p95,
-        cost: cached.stats.cost.usd,
-        savedCounter: cached.stats.cost.savedUsd,
-        falsePositives: cached.classification.semanticFalsePositives,
-      },
-      savingsVsUncachedUsd,
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          composition: workload.counts,
+          uncached: {
+            hitRate: uncached.stats.cache.hitRate,
+            p50: uncached.stats.latencyMs.p50,
+            p95: uncached.stats.latencyMs.p95,
+            cost: uncached.stats.cost.usd,
+          },
+          cached: {
+            hitRate: cached.stats.cache.hitRate,
+            exact: cached.stats.cache.exactHits,
+            semantic: cached.stats.cache.semanticHits,
+            p50: cached.stats.latencyMs.p50,
+            p95: cached.stats.latencyMs.p95,
+            cost: cached.stats.cost.usd,
+            savedCounter: cached.stats.cost.savedUsd,
+            falsePositives: cached.classification.semanticFalsePositives,
+          },
+          savingsVsUncachedUsd,
+        },
+        null,
+        2,
+      ),
+    );
     if (problems.length > 0) {
       console.error(problems.join("\n"));
       process.exitCode = 1;
@@ -291,7 +306,10 @@ async function runBurst(
         method: "POST",
         path: "/v1/chat/completions",
         headers,
-        setupRequest: (request: { method: string; path: string; headers: Record<string, string>; body: string }, context: { item?: WorkItem }) => {
+        setupRequest: (
+          request: { method: string; path: string; headers: Record<string, string>; body: string },
+          context: { item?: WorkItem },
+        ) => {
           const item = burst[cursor];
           cursor += 1;
           if (!item) return null;

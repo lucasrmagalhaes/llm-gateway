@@ -1,5 +1,5 @@
 import type { CompletionResult, Provider, ProviderCall } from "../types.js";
-import { postJson, type FetchImpl } from "./http.js";
+import { type FetchImpl, postJson } from "./http.js";
 import { readOpenAICompletion } from "./openai.js";
 
 export function createGroqProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {

@@ -95,7 +95,7 @@ export async function completeWithFallback(options: {
 
   for (const model of options.chain) {
     const provider = options.providers.get(model.provider);
-    if (!provider || !provider.isConfigured()) {
+    if (!provider?.isConfigured()) {
       attempts.push({
         provider: model.provider,
         modelId: model.id,
@@ -166,7 +166,12 @@ export async function completeWithFallback(options: {
     throw error;
   }
   const detail = lastError ? ` Ultimo erro: ${lastError.message}` : " Nenhum provedor configurado estava disponivel.";
-  const error = new GatewayError(503, `Nenhum provedor atendeu o pedido.${detail}`, "api_error", "providers_unavailable");
+  const error = new GatewayError(
+    503,
+    `Nenhum provedor atendeu o pedido.${detail}`,
+    "api_error",
+    "providers_unavailable",
+  );
   error.attempts = attempts;
   throw error;
 }

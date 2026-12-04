@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
 import { PARAPHRASE_PAIRS } from "../src/cache/pairs.js";
 import { createApp, postChat } from "./helpers/app.js";
 
@@ -116,9 +116,17 @@ describe("API compativel com chat completions", () => {
   it("abre o disjuntor do mock depois de falhas seguidas", async () => {
     const app = await createApp({ CIRCUIT_FAILURE_THRESHOLD: "2", CIRCUIT_RESET_MS: "60000" });
     apps.push(app);
-    const fail = await postChat(app, { model: "mock-fail", messages: [{ role: "user", content: "falha" }] }, { "x-gateway-fallback": "off" });
+    const fail = await postChat(
+      app,
+      { model: "mock-fail", messages: [{ role: "user", content: "falha" }] },
+      { "x-gateway-fallback": "off" },
+    );
     expect(fail.statusCode).toBe(503);
-    await postChat(app, { model: "mock-fail", messages: [{ role: "user", content: "falha de novo" }] }, { "x-gateway-fallback": "off" });
+    await postChat(
+      app,
+      { model: "mock-fail", messages: [{ role: "user", content: "falha de novo" }] },
+      { "x-gateway-fallback": "off" },
+    );
     const blocked = await postChat(app, { model: "mock", messages: [{ role: "user", content: "agora devia passar" }] });
     expect(blocked.statusCode).toBe(503);
     expect(blocked.json().error.code).toBe("providers_unavailable");
@@ -137,10 +145,19 @@ describe("API compativel com chat completions", () => {
 
     const poor = await createApp({ GATEWAY_KEYS: "sk-poor:bia:0.0000001:10" });
     apps.push(poor);
-    const rejected = await postChat(poor, { model: "mock", max_tokens: 256, messages: [{ role: "user", content: "oi" }] }, {}, "sk-poor");
+    const rejected = await postChat(
+      poor,
+      { model: "mock", max_tokens: 256, messages: [{ role: "user", content: "oi" }] },
+      {},
+      "sk-poor",
+    );
     expect(rejected.statusCode).toBe(429);
     expect(rejected.json().error.code).toBe("budget_exceeded");
-    const budget = await poor.inject({ method: "GET", url: "/v1/gateway/budget", headers: { authorization: "Bearer sk-poor" } });
+    const budget = await poor.inject({
+      method: "GET",
+      url: "/v1/gateway/budget",
+      headers: { authorization: "Bearer sk-poor" },
+    });
     expect(budget.json().spentUsd).toBe(0);
   });
 
@@ -169,9 +186,15 @@ describe("API compativel com chat completions", () => {
     const app = await createApp();
     apps.push(app);
     await postChat(app, { model: "mock", messages: [{ role: "user", content: "metrica" }] });
-    const models = await app.inject({ method: "GET", url: "/v1/models", headers: { authorization: "Bearer sk-demo-lucas" } });
+    const models = await app.inject({
+      method: "GET",
+      url: "/v1/models",
+      headers: { authorization: "Bearer sk-demo-lucas" },
+    });
     const ids = models.json().data.map((item: { id: string }) => item.id);
-    expect(ids).toEqual(expect.arrayContaining(["mock", "gpt-4o-mini", "claude-3-5-haiku", "gemini-2.0-flash", "llama-3.3-70b", "auto"]));
+    expect(ids).toEqual(
+      expect.arrayContaining(["mock", "gpt-4o-mini", "claude-3-5-haiku", "gemini-2.0-flash", "llama-3.3-70b", "auto"]),
+    );
 
     const stats = await app.inject({ method: "GET", url: "/v1/gateway/stats" });
     expect(stats.json().requests).toBeGreaterThan(0);
@@ -198,5 +221,4 @@ describe("API compativel com chat completions", () => {
     expect(unknown.statusCode).toBe(400);
     expect(unknown.json().error.code).toBe("unknown_model");
   });
-
 });

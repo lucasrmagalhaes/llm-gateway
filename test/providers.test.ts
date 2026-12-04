@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createAnthropicProvider } from "../src/providers/anthropic.js";
 import { createGeminiProvider } from "../src/providers/gemini.js";
 import { createGroqProvider } from "../src/providers/groq.js";
-import { createOpenAIProvider } from "../src/providers/openai.js";
 import type { FetchImpl } from "../src/providers/http.js";
+import { createOpenAIProvider } from "../src/providers/openai.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -37,7 +37,13 @@ describe("provedores", () => {
       baseUrl: "https://api.openai.com/v1/",
       fetchImpl,
     });
-    const result = await provider.complete({ model: "gpt-4o-mini", messages, temperature: 0, maxTokens: 16, timeoutMs: 1000 });
+    const result = await provider.complete({
+      model: "gpt-4o-mini",
+      messages,
+      temperature: 0,
+      maxTokens: 16,
+      timeoutMs: 1000,
+    });
     expect(captured.url).toBe("https://api.openai.com/v1/chat/completions");
     expect(captured.authorization).toBe("Bearer sk-openai");
     expect(captured.body?.model).toBe("gpt-4o-mini");
@@ -55,7 +61,13 @@ describe("provedores", () => {
       });
     };
     const provider = createGroqProvider({ apiKey: "gsk", baseUrl: "https://api.groq.com/openai/v1", fetchImpl });
-    const result = await provider.complete({ model: "llama-3.3-70b-versatile", messages, temperature: 0.2, maxTokens: 8, timeoutMs: 1000 });
+    const result = await provider.complete({
+      model: "llama-3.3-70b-versatile",
+      messages,
+      temperature: 0.2,
+      maxTokens: 8,
+      timeoutMs: 1000,
+    });
     expect(url).toBe("https://api.groq.com/openai/v1/chat/completions");
     expect(result.provider).toBe("groq");
     expect(result.content).toBe("ok");
@@ -75,7 +87,13 @@ describe("provedores", () => {
       });
     };
     const provider = createAnthropicProvider({ apiKey: "sk-ant", fetchImpl });
-    const result = await provider.complete({ model: "claude-3-5-haiku-latest", messages, temperature: 0, maxTokens: 20, timeoutMs: 1000 });
+    const result = await provider.complete({
+      model: "claude-3-5-haiku-latest",
+      messages,
+      temperature: 0,
+      maxTokens: 20,
+      timeoutMs: 1000,
+    });
     expect(headers.get("x-api-key")).toBe("sk-ant");
     expect(headers.get("anthropic-version")).toBe("2023-06-01");
     expect(body.system).toBe("seja breve");
@@ -95,7 +113,13 @@ describe("provedores", () => {
       });
     };
     const provider = createGeminiProvider({ apiKey: "gem-key", fetchImpl });
-    const result = await provider.complete({ model: "gemini-2.0-flash", messages, temperature: 0, maxTokens: 12, timeoutMs: 1000 });
+    const result = await provider.complete({
+      model: "gemini-2.0-flash",
+      messages,
+      temperature: 0,
+      maxTokens: 12,
+      timeoutMs: 1000,
+    });
     expect(url).toContain("/models/gemini-2.0-flash:generateContent");
     expect(url).not.toContain("gem-key");
     expect(headers.get("x-goog-api-key")).toBe("gem-key");

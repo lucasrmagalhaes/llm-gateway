@@ -1,11 +1,7 @@
 import type { CompletionResult, Provider, ProviderCall } from "../types.js";
-import { asRecord, postJson, type FetchImpl } from "./http.js";
+import { asRecord, type FetchImpl, postJson } from "./http.js";
 
-export function createOpenAIProvider(options: {
-  apiKey: string;
-  baseUrl: string;
-  fetchImpl: FetchImpl;
-}): Provider {
+export function createOpenAIProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "openai",
     isConfigured: () => options.apiKey.length > 0,

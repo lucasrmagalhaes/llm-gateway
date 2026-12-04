@@ -71,7 +71,7 @@ export function exactCacheKey(input: CacheLookup): string {
  */
 export function semanticScope(input: CacheLookup): { contextHash: string; question: string } | null {
   const last = input.messages.at(-1);
-  if (!last || last.role !== "user") return null;
+  if (last?.role !== "user") return null;
   return {
     contextHash: sha256(scope(input, input.messages.slice(0, -1))),
     question: last.content,

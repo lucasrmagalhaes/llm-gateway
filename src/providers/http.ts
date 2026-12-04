@@ -35,12 +35,15 @@ export async function postJson(options: {
   } catch (error) {
     if (error instanceof ProviderError) throw error;
     const aborted = error instanceof Error && error.name === "AbortError";
-    throw new ProviderError(aborted ? `Tempo esgotado no provedor ${options.provider}.` : `Falha de rede no provedor ${options.provider}.`, {
-      retryable: true,
-      tripCircuit: true,
-      statusCode: aborted ? 504 : 502,
-      provider: options.provider,
-    });
+    throw new ProviderError(
+      aborted ? `Tempo esgotado no provedor ${options.provider}.` : `Falha de rede no provedor ${options.provider}.`,
+      {
+        retryable: true,
+        tripCircuit: true,
+        statusCode: aborted ? 504 : 502,
+        provider: options.provider,
+      },
+    );
   } finally {
     clearTimeout(timer);
   }

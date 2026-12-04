@@ -7,14 +7,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder } from "../src/cache/embeddings.js";
 import { evaluateAt, scorePairs, sweep, type ThresholdResult } from "../src/benchmark/semantic-eval.js";
+import { DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder } from "../src/cache/embeddings.js";
 
 const datasetSchema = z.object({
   description: z.string(),
   kinds: z.record(z.string(), z.string()),
   pairs: z
-    .array(z.object({ id: z.string(), kind: z.string(), same: z.boolean(), a: z.string().min(1), b: z.string().min(1) }))
+    .array(
+      z.object({ id: z.string(), kind: z.string(), same: z.boolean(), a: z.string().min(1), b: z.string().min(1) }),
+    )
     .min(1),
 });
 
@@ -39,7 +41,9 @@ const scored = scorePairs(dataset.pairs, embedder);
 const atDefault = evaluateAt(scored, DEFAULT_SEMANTIC_THRESHOLD);
 const results = sweep(scored, THRESHOLDS);
 
-console.log(`Conjunto: ${DATASET}, ${scored.length} pares (${scored.filter((pair) => pair.same).length} equivalentes).`);
+console.log(
+  `Conjunto: ${DATASET}, ${scored.length} pares (${scored.filter((pair) => pair.same).length} equivalentes).`,
+);
 console.log(`Embedder: HashingEmbedder de ${embedder.dimensions} dimensoes.\n`);
 console.log("| Limiar | Precisão | Recall | F1 | Acertos corretos | Acertos indevidos | Paráfrases perdidas |");
 console.log("| --- | --- | --- | --- | --- | --- | --- |");

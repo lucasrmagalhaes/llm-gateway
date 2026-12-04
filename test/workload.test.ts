@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SEMANTIC_THRESHOLD } from "../src/cache/embeddings.js";
 import { buildWorkload, inspectWorkload, isSemanticFalsePositive } from "../src/benchmark/workload.js";
+import { DEFAULT_SEMANTIC_THRESHOLD } from "../src/cache/embeddings.js";
 
 describe("carga do benchmark", () => {
   it("mistura cerca de 40 por cento de repeticao, 20 de parafrase e 40 de texto novo", () => {
@@ -21,7 +21,9 @@ describe("carga do benchmark", () => {
   });
 
   it("nao repete pergunta inedita", () => {
-    const uniques = buildWorkload(3000).burst.filter((item) => item.kind === "unica").map((item) => item.prompt);
+    const uniques = buildWorkload(3000)
+      .burst.filter((item) => item.kind === "unica")
+      .map((item) => item.prompt);
     expect(new Set(uniques).size).toBe(uniques.length);
     expect(() => buildWorkload(30_000)).toThrow(/ineditas/);
   });
@@ -31,11 +33,24 @@ describe("carga do benchmark", () => {
       kind: "parafrase" as const,
       questionId: "q01",
       prompt: "em uma frase explique o que e um circuit breaker",
-      sameQuestion: ["explique em uma frase o que e um circuit breaker", "em uma frase explique o que e um circuit breaker"],
+      sameQuestion: [
+        "explique em uma frase o que e um circuit breaker",
+        "em uma frase explique o que e um circuit breaker",
+      ],
     };
-    expect(isSemanticFalsePositive(item, "semantic", "Mock mock-1: explique em uma frase o que e um circuit breaker")).toBe(false);
-    expect(isSemanticFalsePositive(item, "semantic", "Mock mock-1: liste vantagens de um gateway de modelos")).toBe(true);
+    expect(
+      isSemanticFalsePositive(item, "semantic", "Mock mock-1: explique em uma frase o que e um circuit breaker"),
+    ).toBe(false);
+    expect(isSemanticFalsePositive(item, "semantic", "Mock mock-1: liste vantagens de um gateway de modelos")).toBe(
+      true,
+    );
     expect(isSemanticFalsePositive(item, "exact", "Mock mock-1: outra coisa")).toBe(false);
-    expect(isSemanticFalsePositive({ ...item, kind: "unica", questionId: null, sameQuestion: [] }, "semantic", "Mock mock-1: qualquer")).toBe(true);
+    expect(
+      isSemanticFalsePositive(
+        { ...item, kind: "unica", questionId: null, sameQuestion: [] },
+        "semantic",
+        "Mock mock-1: qualquer",
+      ),
+    ).toBe(true);
   });
 });

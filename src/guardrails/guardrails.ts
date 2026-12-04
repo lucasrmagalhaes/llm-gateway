@@ -32,10 +32,7 @@ const INJECTION = [
 ];
 
 export function normalizeForMatch(text: string): string {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "");
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
 }
 
 export function isValidCpf(value: string): boolean {
@@ -66,7 +63,12 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-function replaceAll(input: string, pattern: RegExp, replacement: string, accept?: (value: string) => boolean): { text: string; count: number } {
+function replaceAll(
+  input: string,
+  pattern: RegExp,
+  replacement: string,
+  accept?: (value: string) => boolean,
+): { text: string; count: number } {
   let count = 0;
   const text = input.replace(pattern, (match) => {
     if (accept && !accept(match)) return match;

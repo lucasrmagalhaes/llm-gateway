@@ -6,12 +6,12 @@ Leitura feita como um tech lead avaliando uma candidatura a AI Engineer: README,
 
 Antes de qualquer mudança, numa máquina limpa com Node 22:
 
-| Comando | Resultado |
-| --- | --- |
-| `npm ci` | instala; `npm audit` aponta 9 avisos moderados, todos na cadeia do OpenTelemetry |
-| `npm run typecheck` | passa, mas só cobre `src/` |
-| `npm test` | 29 testes passam, 1 pulado (Redis, sem `REDIS_URL`) |
-| `npm run load:ci` | passa |
+| Comando             | Resultado                                                                        |
+| ------------------- | -------------------------------------------------------------------------------- |
+| `npm ci`            | instala; `npm audit` aponta 9 avisos moderados, todos na cadeia do OpenTelemetry |
+| `npm run typecheck` | passa, mas só cobre `src/`                                                       |
+| `npm test`          | 29 testes passam, 1 pulado (Redis, sem `REDIS_URL`)                              |
+| `npm run load:ci`   | passa                                                                            |
 
 Não encontrei segredo, `.env`, dado pessoal sensível nem dado de empresa no repositório. A chave `sk-demo-lucas` é um placeholder de demonstração, recusado em produção.
 
