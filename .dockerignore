@@ -1,8 +1,14 @@
 node_modules
 dist
+coverage
 .git
+.github
+.devcontainer
 test
 scripts
 benchmark
+eval
+docs
+*.md
 *.log
 .env
