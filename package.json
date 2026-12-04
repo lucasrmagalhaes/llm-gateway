@@ -19,6 +19,7 @@
     "load": "LOAD_OUTPUT=benchmark/latest.json tsx scripts/load-test.ts",
     "load:ci": "LOAD_AMOUNT=120 LOAD_CONNECTIONS=8 MOCK_LATENCY_MS=5 tsx scripts/load-test.ts",
     "eval:semantic": "EVAL_OUTPUT=eval/results/semantic-cache.json tsx scripts/eval-semantic.ts",
+    "docs:examples": "tsx scripts/docs-examples.ts",
     "check": "npm run lint && npm run typecheck && npm run test:coverage && npm run build"
   },
   "dependencies": {
