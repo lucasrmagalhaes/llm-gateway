@@ -44,8 +44,9 @@ export interface ChatDeps {
 function cacheFlags(header: string | undefined, config: AppConfig): { allowExact: boolean; allowSemantic: boolean } {
   const value = header?.trim().toLowerCase();
   if (value === "off" || value === "false") return { allowExact: false, allowSemantic: false };
-  if (value === "exact") return { allowExact: true, allowSemantic: false };
-  if (value === "semantic") return { allowExact: false, allowSemantic: true };
+  // O cabeçalho só restringe. Ele não liga um cache que o operador desligou.
+  if (value === "exact") return { allowExact: config.exactCacheEnabled, allowSemantic: false };
+  if (value === "semantic") return { allowExact: false, allowSemantic: config.semanticCacheEnabled };
   return {
     allowExact: config.exactCacheEnabled,
     allowSemantic: config.semanticCacheEnabled,
@@ -100,6 +101,7 @@ export async function handleChat(
         }
 
         const lookup = {
+          tenantId: apiKey.id,
           modelId: requested.id,
           temperature,
           maxTokens,

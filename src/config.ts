@@ -162,7 +162,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     circuitResetMs: readInt(env, "CIRCUIT_RESET_MS", 30_000),
     cacheTtlSeconds: readInt(env, "CACHE_TTL_SECONDS", 600),
     exactCacheEnabled: readBool(env, "EXACT_CACHE_ENABLED", true),
-    semanticCacheEnabled: readBool(env, "SEMANTIC_CACHE_ENABLED", true),
+    semanticCacheEnabled: readBool(env, "SEMANTIC_CACHE_ENABLED", false),
     semanticThreshold: readInt(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD),
     semanticMaxEntries: readInt(env, "SEMANTIC_MAX_ENTRIES", 2000),
     mockLatencyMs: readInt(env, "MOCK_LATENCY_MS", 25),

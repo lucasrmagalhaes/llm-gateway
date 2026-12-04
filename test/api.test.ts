@@ -62,7 +62,7 @@ describe("API compativel com chat completions", () => {
   });
 
   it("faz cache exato na repeticao e cache semantico na paraphrase", async () => {
-    const app = await createApp();
+    const app = await createApp({ SEMANTIC_CACHE_ENABLED: "true" });
     apps.push(app);
     const payload = {
       model: "mock",
@@ -93,6 +93,30 @@ describe("API compativel com chat completions", () => {
     expect(semantic.json().gateway.cache).toBe("semantic");
     expect(semantic.json().gateway.semantic_score).toBeGreaterThanOrEqual(0.82);
     expect(semantic.json().choices[0].message.content).toContain(base);
+  });
+
+  it("isola o cache por chave de API", async () => {
+    const app = await createApp({ GATEWAY_KEYS: "sk-ana:ana:5:100,sk-bia:bia:5:100", SEMANTIC_CACHE_ENABLED: "true" });
+    apps.push(app);
+    const payload = { model: "mock", messages: [{ role: "user", content: "resuma o contrato confidencial da ana" }] };
+    await postChat(app, payload, {}, "sk-ana");
+    const other = await postChat(app, payload, {}, "sk-bia");
+    expect(other.json().gateway.cache).toBe("miss");
+    const same = await postChat(app, payload, {}, "sk-ana");
+    expect(same.json().gateway.cache).toBe("exact");
+  });
+
+  it("deixa o cache semantico desligado por padrao e o cabecalho nao o religa", async () => {
+    const app = await createApp();
+    apps.push(app);
+    const [base, paraphrase] = PARAPHRASE_PAIRS[0] ?? [];
+    await postChat(app, { model: "mock", messages: [{ role: "user", content: base }] });
+    const second = await postChat(
+      app,
+      { model: "mock", messages: [{ role: "user", content: paraphrase }] },
+      { "x-gateway-cache": "semantic" },
+    );
+    expect(second.json().gateway.cache).toBe("miss");
   });
 
   it("nao grava cache quando o cabecalho desliga", async () => {

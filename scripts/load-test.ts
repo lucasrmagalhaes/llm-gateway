@@ -124,6 +124,7 @@ async function main(): Promise<void> {
       GATEWAY_PUBLIC_STATS: "true",
       MOCK_LATENCY_MS: String(mockLatencyMs),
       CACHE_TTL_SECONDS: "3600",
+      SEMANTIC_CACHE_ENABLED: "true",
       GUARDRAIL_MODE: "redact",
     },
   });
