@@ -5,6 +5,7 @@ describe("configuracao", () => {
   it("usa padroes seguros fora de producao", () => {
     const config = loadConfig({});
     expect(config.port).toBe(8080);
+    expect(config.host).toBe("127.0.0.1");
     expect(config.keys.map((key) => key.userId)).toEqual(["lucas"]);
     expect(config.exactCacheEnabled).toBe(true);
     expect(config.semanticCacheEnabled).toBe(false);
@@ -16,6 +17,7 @@ describe("configuracao", () => {
   it("em producao exige chaves, fecha as metricas e tira o mock da reserva", () => {
     expect(() => loadConfig({ NODE_ENV: "production" })).toThrow(/GATEWAY_KEYS/);
     const config = loadConfig({ NODE_ENV: "production", GATEWAY_KEYS: "sk-a:ana:10:60" });
+    expect(config.host).toBe("0.0.0.0");
     expect(config.publicStats).toBe(false);
     expect(config.mockFallbackEnabled).toBe(false);
   });

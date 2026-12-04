@@ -166,7 +166,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   return {
-    host: read(env, "HOST", "0.0.0.0"),
+    // Fora de produção a chave de demonstração é pública, então o padrão é escutar só na própria máquina.
+    host: read(env, "HOST", nodeEnv === "production" ? "0.0.0.0" : "127.0.0.1"),
     port: readNumber(env, "PORT", 8080, { min: 0, max: 65535 }),
     nodeEnv,
     logLevel: read(env, "LOG_LEVEL", "info"),
