@@ -5,8 +5,10 @@ import type {
   CatalogModel,
   ChatMessage,
   CompletionResult,
+  GenerationOptions,
   Provider,
   ProviderCall,
+  RequestedOptions,
   StreamEvent,
 } from "../types.js";
 import type { BreakerRegistry } from "./circuit-breaker.js";
@@ -95,9 +97,32 @@ export interface RouteOptions {
   messages: ChatMessage[];
   temperature: number;
   maxTokens: number;
+  /** Parâmetros opcionais, na forma que vai para o adaptador. */
+  options: GenerationOptions;
+  /** O que o cliente pediu de forma explícita. Um modelo que não aceita algum destes não é usado. */
+  requestedOptions: RequestedOptions;
   providers: Map<string, Provider>;
   breakers: BreakerRegistry;
   timeoutMs: number;
+}
+
+/**
+ * Recusa o pedido quando o modelo pedido não aceita algum parâmetro. Com o modelo auto, só quando
+ * nenhum da cadeia aceita. Os modelos de reserva que não aceitam são pulados depois, em runChain.
+ */
+export function assertSupported(options: RouteOptions): void {
+  const candidates = options.requested.provider === "virtual" ? options.chain : [options.requested];
+  const rejected = candidates.map((model) =>
+    options.providers.get(model.provider)?.unsupported(model, options.requestedOptions),
+  );
+  const [param] = rejected;
+  if (!param || !rejected.every(Boolean)) return;
+  throw new GatewayError(
+    400,
+    `O modelo ${options.requested.id} nao aceita o parametro ${param} neste pedido.`,
+    "invalid_request_error",
+    "unsupported_parameter",
+  );
 }
 
 function asProviderError(error: unknown, provider: string): ProviderError {
@@ -129,6 +154,11 @@ async function runChain<T>(
       continue;
     }
 
+    if (provider.unsupported(model, options.requestedOptions)) {
+      attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_unsupported", latencyMs: 0 });
+      continue;
+    }
+
     const breaker = options.breakers.get(model.provider);
     if (!breaker.canRequest()) {
       attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_circuit_open", latencyMs: 0 });
@@ -140,6 +170,7 @@ async function runChain<T>(
       const value = await attempt(
         provider,
         {
+          ...options.options,
           model: model.upstreamModel,
           messages: options.messages,
           temperature: model.acceptsTemperature === false ? undefined : options.temperature,

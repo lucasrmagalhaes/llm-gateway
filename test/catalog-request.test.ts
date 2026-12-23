@@ -40,6 +40,8 @@ async function bodyFor(modelId: string): Promise<Record<string, unknown>> {
     messages: [{ role: "user", content: "oi" }],
     temperature: 0,
     maxTokens: 256,
+    options: {},
+    requestedOptions: { stream: false },
     providers,
     breakers: new BreakerRegistry(5, 1000, Date.now),
     timeoutMs: 1000,

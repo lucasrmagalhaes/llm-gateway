@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance } from "fastify";
-import { z } from "zod";
 import { ResponseCache } from "./cache/cache.js";
 import { HashingEmbedder } from "./cache/embeddings.js";
 import { loadCatalog } from "./catalog.js";
 import { handleChat, handleChatStream } from "./chat/handle-chat.js";
+import { SignatureStore } from "./chat/signatures.js";
 import { type AppConfig, authenticate, DEMO_KEY, loadConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
 import { Guardrails } from "./guardrails/guardrails.js";
+import { parseChatRequest } from "./http/chat-request.js";
 import { renderDashboard } from "./http/dashboard-html.js";
 import { Metrics } from "./metrics/metrics.js";
 import type { FetchImpl } from "./providers/http.js";
@@ -16,29 +17,7 @@ import { createProviders } from "./providers/index.js";
 import { BudgetService } from "./quota/budget.js";
 import { BreakerRegistry, type Clock } from "./routing/circuit-breaker.js";
 import { createStore, type Store } from "./store/store.js";
-import type { ApiKey, ChatMessage } from "./types.js";
-
-const contentPartSchema = z.object({ type: z.string().optional(), text: z.string().optional() }).passthrough();
-const messageSchema = z.object({
-  // "developer" é o nome novo de "system" nos clientes da OpenAI. O gateway trata os dois como system.
-  role: z.enum(["system", "developer", "user", "assistant"]),
-  content: z.union([z.string(), z.array(contentPartSchema).min(1)]),
-});
-const chatBodySchema = z
-  .object({
-    model: z.string().min(1),
-    messages: z.array(messageSchema).min(1).max(100),
-    temperature: z.number().min(0).max(2).optional(),
-    max_tokens: z.number().int().positive().max(8192).optional(),
-    // Nome atual do mesmo limite nos SDKs da OpenAI. Se vierem os dois, vale max_completion_tokens.
-    max_completion_tokens: z.number().int().positive().max(8192).optional(),
-    stream: z.boolean().optional(),
-    n: z.number().int().optional(),
-    tools: z.unknown().optional(),
-    functions: z.unknown().optional(),
-    user: z.string().optional(),
-  })
-  .passthrough();
+import type { ApiKey } from "./types.js";
 
 export interface BuildOptions {
   env?: NodeJS.ProcessEnv;
@@ -62,14 +41,6 @@ function requireKey(authorization: string | undefined, config: AppConfig): ApiKe
     }
     throw error;
   }
-}
-
-function normalizeContent(content: string | Array<{ text?: string }>): string {
-  if (typeof content === "string") return content.trim();
-  return content
-    .map((part) => part.text ?? "")
-    .join("\n")
-    .trim();
 }
 
 function headerValue(value: string | string[] | undefined): string | undefined {
@@ -102,6 +73,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     cache,
     budget,
     guardrails,
+    signatures: new SignatureStore(store),
     metrics,
     providers,
     breakers,
@@ -205,46 +177,13 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
 
   app.post("/v1/chat/completions", async (request, reply) => {
     const apiKey = requireKey(headerValue(request.headers.authorization), config);
-    const parsed = chatBodySchema.safeParse(request.body);
-    if (!parsed.success) {
-      throw new GatewayError(
-        400,
-        "Corpo do pedido incompativel com chat completions.",
-        "invalid_request_error",
-        "validation_error",
-      );
-    }
-    if (parsed.data.tools !== undefined || parsed.data.functions !== undefined) {
-      throw new GatewayError(
-        400,
-        "Ferramentas (tools) ainda nao sao aceitas por este gateway.",
-        "invalid_request_error",
-        "tools_unsupported",
-      );
-    }
-    if (parsed.data.n !== undefined && parsed.data.n !== 1) {
-      throw new GatewayError(400, "Apenas n=1 e aceito.", "invalid_request_error", "n_unsupported");
-    }
-    const messages: ChatMessage[] = [];
-    for (const message of parsed.data.messages) {
-      const content = normalizeContent(message.content);
-      if (!content) {
-        throw new GatewayError(400, "Toda mensagem precisa de texto.", "invalid_request_error", "empty_message");
-      }
-      messages.push({ role: message.role === "developer" ? "system" : message.role, content });
-    }
-    const chatRequest = {
-      model: parsed.data.model,
-      messages,
-      temperature: parsed.data.temperature,
-      maxTokens: parsed.data.max_completion_tokens ?? parsed.data.max_tokens,
-    };
+    const { request: chatRequest, stream: streaming } = parseChatRequest(request.body);
     const chatHeaders = {
       fallback: headerValue(request.headers["x-gateway-fallback"]),
       cache: headerValue(request.headers["x-gateway-cache"]),
     };
 
-    if (parsed.data.stream) {
+    if (streaming) {
       // Se o cliente fechar a conexão, antes ou depois do primeiro pedaço, a chamada ao provedor é cancelada.
       const disconnect = new AbortController();
       reply.raw.on("close", () => {

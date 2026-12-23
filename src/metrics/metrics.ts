@@ -185,7 +185,7 @@ export class Metrics {
     }
 
     for (const attempt of event.attempts) {
-      if (attempt.outcome === "skipped_unconfigured" || attempt.outcome === "skipped_circuit_open") continue;
+      if (attempt.outcome !== "ok" && attempt.outcome !== "error") continue;
       const target = this.bucket(attempt.provider);
       target.upstreamCalls += 1;
       if (attempt.outcome === "error") target.errors += 1;

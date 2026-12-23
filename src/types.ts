@@ -141,7 +141,7 @@ export type CacheKind = "exact" | "semantic" | "miss";
 export interface Attempt {
   provider: string;
   modelId: string;
-  outcome: "ok" | "error" | "skipped_unconfigured" | "skipped_circuit_open";
+  outcome: "ok" | "error" | "skipped_unconfigured" | "skipped_circuit_open" | "skipped_unsupported";
   latencyMs: number;
   message?: string;
 }
