@@ -1,25 +1,168 @@
-import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
-import { asRecord, type FetchImpl, postJson } from "./http.js";
-import { postSse, StreamTally, streamError } from "./sse.js";
+import { createHash } from "node:crypto";
+import type {
+  CatalogModel,
+  ChatMessage,
+  CompletionResult,
+  FinishReason,
+  Provider,
+  ProviderCall,
+  RequestedOptions,
+  StreamCall,
+  StreamEvent,
+  ToolCall,
+  ToolChoice,
+} from "../types.js";
+import { estimateOutputTokens } from "../util/tokens.js";
+import { asRecord, type FetchImpl, postJson, safeJson } from "./http.js";
+import { finishWithTools, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
+import { firstRejected } from "./support.js";
 
-export function splitAnthropicMessages(messages: ChatMessage[]): {
-  system: string;
-  messages: Array<{ role: "user" | "assistant"; content: string }>;
-} {
+type AnthropicBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: unknown }
+  | { type: "tool_result"; tool_use_id: string; content?: string };
+
+interface AnthropicMessage {
+  role: "user" | "assistant";
+  content: string | AnthropicBlock[];
+}
+
+/** Modelos que respondem 400 a tool_choice "any" e "tool". O (?!\d) separa a versão 5-2 de uma data, como 5-2026. */
+const NO_FORCED_TOOL = /^claude-(?:(?:fable|mythos)-5-[12]|(?:opus|sonnet)-5-[56])(?!\d)/;
+
+/** Texto vazio é inválido num bloco, então some. */
+function textBlocks(text: string): AnthropicBlock[] {
+  return text ? [{ type: "text", text }] : [];
+}
+
+/**
+ * A Anthropic só aceita letras, dígitos, "_" e "-". Um id de outro provedor pode ter mais que isso.
+ * O hash dá sempre a mesma troca, então a chamada e o resultado continuam ligados.
+ */
+function anthropicId(id = ""): string {
+  if (/^[a-zA-Z0-9_-]+$/.test(id)) return id;
+  return `call_${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+}
+
+/** `input` precisa ser objeto. O que não for vai embrulhado, para o modelo ver o que ele mesmo escreveu. */
+function toolInput(text: string): unknown {
+  const parsed = safeJson(text || "{}");
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : { INVALID_JSON: text };
+}
+
+function toDialog(messages: ChatMessage[]): AnthropicMessage[] {
+  const dialog: AnthropicMessage[] = [];
+  /** Blocos da mensagem de resultados ainda aberta. */
+  let results: AnthropicBlock[] | undefined;
+  for (const message of messages) {
+    if (message.role === "tool") {
+      if (!results) {
+        results = [];
+        dialog.push({ role: "user", content: results });
+      }
+      results.push({
+        type: "tool_result",
+        tool_use_id: anthropicId(message.toolCallId),
+        ...(message.content ? { content: message.content } : {}),
+      });
+      continue;
+    }
+    if (message.role === "user" && results) {
+      results.push(...textBlocks(message.content));
+    } else if (message.toolCalls?.length) {
+      const calls = message.toolCalls.map(
+        (call): AnthropicBlock => ({
+          type: "tool_use",
+          id: anthropicId(call.id),
+          name: call.name,
+          input: toolInput(call.arguments),
+        }),
+      );
+      dialog.push({ role: "assistant", content: [...textBlocks(message.content), ...calls] });
+    } else {
+      dialog.push({ role: message.role === "assistant" ? "assistant" : "user", content: message.content });
+    }
+    results = undefined;
+  }
+  return dialog;
+}
+
+export function splitAnthropicMessages(messages: ChatMessage[]): { system: string; messages: AnthropicMessage[] } {
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
     .join("\n");
-  const dialog = messages
-    .filter((message) => message.role !== "system")
-    .map((message) => ({
-      role: message.role === "assistant" ? ("assistant" as const) : ("user" as const),
-      content: message.content,
-    }));
-  if (dialog.length === 0 || dialog[0]?.role !== "user") {
-    dialog.unshift({ role: "user", content: "." });
-  }
+  const dialog = toDialog(messages.filter((message) => message.role !== "system"));
+  if (dialog[0]?.role !== "user") dialog.unshift({ role: "user", content: "." });
   return { system, messages: dialog };
+}
+
+function anthropicToolChoice(choice: ToolChoice): Record<string, unknown> {
+  if (typeof choice === "object") return { type: "tool", name: choice.name };
+  return { type: choice === "required" ? "any" : choice };
+}
+
+/** Só os campos que o pedido trouxe, para não apagar um valor fixado em upstreamParams. */
+function anthropicOptions(call: ProviderCall): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (call.tools) {
+    out.tools = call.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      // Em strict, todo objeto precisa declarar que não aceita outros campos, até o de uma ferramenta sem parâmetros.
+      input_schema: {
+        type: "object",
+        ...(tool.strict && !tool.parameters ? { additionalProperties: false } : {}),
+        ...tool.parameters,
+      },
+      strict: tool.strict,
+    }));
+  }
+  if (call.toolChoice !== undefined) out.tool_choice = anthropicToolChoice(call.toolChoice);
+  // Com "none" não há chamada para limitar, e a Anthropic não prevê o campo.
+  if (call.tools && call.parallelToolCalls === false && call.toolChoice !== "none") {
+    out.tool_choice = { ...anthropicToolChoice(call.toolChoice ?? "auto"), disable_parallel_tool_use: true };
+  }
+  if (call.stop !== undefined) out.stop_sequences = call.stop;
+  if (call.responseFormat?.type === "json_schema") {
+    const { description, schema } = call.responseFormat;
+    out.output_config = {
+      // O catálogo pode fixar outros campos aqui, como effort.
+      ...asRecord(call.upstreamParams?.output_config),
+      // O formato não tem campo de descrição. Dentro do schema, ela ainda chega ao modelo.
+      format: { type: "json_schema", schema: { ...(description ? { description } : {}), ...schema } },
+    };
+  }
+  return out;
+}
+
+function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
+  const { temperature, toolChoice, responseFormat } = options;
+  const forcesTool = toolChoice === "required" || typeof toolChoice === "object";
+  return firstRejected([
+    // 1 é o padrão da API, então não mandar o campo dá no mesmo.
+    ["temperature", temperature !== undefined && temperature !== 1 && model.acceptsTemperature === false],
+    ["top_p", options.topP !== undefined],
+    ["seed", options.seed !== undefined],
+    // json_schema sem schema equivale a json_object, que a Anthropic não tem.
+    ["response_format", responseFormat !== undefined && !("schema" in responseFormat && responseFormat.schema)],
+    ["tool_choice", forcesTool && NO_FORCED_TOOL.test(model.upstreamModel)],
+  ]);
+}
+
+function finishReason(value: unknown): FinishReason {
+  switch (value) {
+    case "tool_use":
+      return "tool_calls";
+    case "max_tokens":
+    case "model_context_window_exceeded":
+    case "schema_enforcement_failed":
+      return "length";
+    case "refusal":
+      return "content_filter";
+    default:
+      return "stop";
+  }
 }
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -37,6 +180,7 @@ function anthropicRequest(apiKey: string, call: ProviderCall, stream: boolean) {
       system: split.system || undefined,
       messages: split.messages,
       stream: stream || undefined,
+      ...anthropicOptions(call),
     },
     timeoutMs: call.timeoutMs,
     provider: "anthropic",
@@ -44,11 +188,13 @@ function anthropicRequest(apiKey: string, call: ProviderCall, stream: boolean) {
 }
 
 /**
- * Eventos da Messages API: message_start traz o uso de entrada, content_block_delta traz o texto
- * e message_delta traz o motivo de parada e o uso de saída.
+ * Eventos da Messages API: message_start traz o uso de entrada, content_block_start abre uma chamada,
+ * content_block_delta traz o texto ou um fragmento dos argumentos, e message_delta traz o motivo de parada e o uso de saída.
  */
 async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: StreamCall): AsyncGenerator<StreamEvent> {
   const tally = new StreamTally(call.model);
+  /** Do índice do bloco, que conta também os de texto, para o índice da chamada no gateway. */
+  const started = new Map<unknown, number>();
   const messages = postSse({ ...anthropicRequest(apiKey, call, true), fetchImpl, signal: call.signal });
   for await (const message of messages) {
     const event = asRecord(JSON.parse(message.data));
@@ -57,13 +203,26 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
       if (typeof start.model === "string") tally.upstreamModel = start.model;
       const usage = asRecord(start.usage);
       if (typeof usage.input_tokens === "number") tally.promptTokens = usage.input_tokens;
+    } else if (event.type === "content_block_start") {
+      // O input que vem aqui é só um marcador. Os argumentos chegam em input_json_delta.
+      const block = asRecord(event.content_block);
+      if (block.type === "tool_use") {
+        const start = tally.toolStart({ id: block.id, name: String(block.name ?? "") });
+        started.set(event.index, start.index);
+        yield start;
+      }
     } else if (event.type === "content_block_delta") {
       const delta = asRecord(event.delta);
       if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
         yield tally.delta(delta.text);
       }
+      const index = started.get(event.index);
+      if (index !== undefined && typeof delta.partial_json === "string" && delta.partial_json.length > 0) {
+        yield tally.toolArguments(index, delta.partial_json);
+      }
     } else if (event.type === "message_delta") {
-      if (asRecord(event.delta).stop_reason === "max_tokens") tally.finishReason = "length";
+      const reason = asRecord(event.delta).stop_reason;
+      if (reason) tally.finishReason = finishReason(reason);
       const usage = asRecord(event.usage);
       if (typeof usage.output_tokens === "number") tally.completionTokens = usage.output_tokens;
     } else if (event.type === "error") {
@@ -72,14 +231,26 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
       break;
     }
   }
+  yield* tally.closeTools("anthropic");
   yield tally.done();
+}
+
+function readToolCalls(blocks: unknown[]): ToolCall[] {
+  return blocks
+    .map(asRecord)
+    .filter((block) => block.type === "tool_use")
+    .map((block) => ({
+      id: toolCallId(block.id),
+      name: String(block.name ?? ""),
+      arguments: JSON.stringify(block.input ?? {}),
+    }));
 }
 
 export function createAnthropicProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "anthropic",
     isConfigured: () => options.apiKey.length > 0,
-    unsupported: () => null,
+    unsupported,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         ...anthropicRequest(options.apiKey, call, false),
@@ -91,13 +262,15 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
         .map((block) => asRecord(block).text)
         .filter((part): part is string => typeof part === "string")
         .join("");
+      const toolCalls = readToolCalls(blocks);
       const usage = asRecord(body.usage);
       return {
         content: text,
-        finishReason: body.stop_reason === "max_tokens" ? "length" : "stop",
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        finishReason: finishWithTools(finishReason(body.stop_reason), toolCalls.length > 0),
         promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : 0,
         completionTokens:
-          typeof usage.output_tokens === "number" ? usage.output_tokens : Math.max(1, Math.ceil(text.length / 4)),
+          typeof usage.output_tokens === "number" ? usage.output_tokens : estimateOutputTokens(text, toolCalls),
         provider: "anthropic",
         upstreamModel: typeof body.model === "string" ? body.model : call.model,
       };
