@@ -66,9 +66,9 @@ describe("corpo enviado aos modelos do catalogo padrao", () => {
     expect(body).not.toHaveProperty("temperature");
   });
 
-  it("gemini-3.5-flash-lite recebe os limites em generationConfig", async () => {
+  it("gemini-3.5-flash-lite recebe os limites em generationConfig, sem temperature", async () => {
     const body = await bodyFor("gemini-3.5-flash-lite");
-    expect(body.generationConfig).toEqual({ temperature: 0, maxOutputTokens: 256 });
+    expect(body.generationConfig).toEqual({ maxOutputTokens: 256 });
   });
 
   it("gpt-oss-120b vai com o id da Groq e raciocinio baixo", async () => {
