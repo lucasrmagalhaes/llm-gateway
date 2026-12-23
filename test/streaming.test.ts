@@ -292,7 +292,7 @@ describe("streaming", () => {
       await createApp({ OPENAI_API_KEY: "a", GUARDRAIL_MODE: "block" }, { fetchImpl: upstreams.fetchImpl }),
     );
     const response = await postChat(app, ask("gpt-6-luna", "qual o cpf"));
-    expect(response.body).not.toContain("529");
+    expect(response.body).not.toContain("982.247");
     expect(parseStream(response.body).content).toBe("A resposta foi retida porque continha dado sensivel.");
   });
 
