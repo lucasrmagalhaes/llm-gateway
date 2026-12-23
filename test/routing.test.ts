@@ -5,6 +5,7 @@ import {
   DEMO_KEY,
   fakeUpstreams,
   geminiReply,
+  jsonResponse,
   openAiReply,
   postChat,
   upstreamError,
@@ -127,6 +128,33 @@ describe("roteamento com provedores falsos", () => {
     expect(response.json().error.code).toBe("upstream_rejected");
     expect(response.json().error.message).toContain("max_tokens invalido");
     expect(upstreams.calls).toHaveLength(1);
+  });
+
+  it("segue para a reserva quando o modelo da Groq erra a chamada, mas nao num 400 comum", async () => {
+    const upstreams = fakeUpstreams({
+      groq: ({ body }) =>
+        JSON.stringify(body.messages).includes("falha do modelo")
+          ? jsonResponse({ error: { message: "chamada invalida", failed_generation: "{cidade" } }, 400)
+          : upstreamError(400, "pedido invalido"),
+      gemini: () => geminiReply("reserva"),
+    });
+    const app = track(
+      await createApp(
+        { GROQ_API_KEY: "a", GEMINI_API_KEY: "b", CIRCUIT_FAILURE_THRESHOLD: "1" },
+        { fetchImpl: upstreams.fetchImpl },
+      ),
+    );
+
+    const fallback = await postChat(app, { model: "gpt-oss-120b", ...question("falha do modelo") });
+    expect(fallback.statusCode).toBe(200);
+    expect(fallback.json().gateway.attempts).toEqual(["gpt-oss-120b:error", "gemini-3.5-flash-lite:ok"]);
+    const health = await app.inject({ method: "GET", url: "/health" });
+    expect(health.json().providers.groq.circuit).toBe("closed");
+
+    const rejected = await postChat(app, { model: "gpt-oss-120b", ...question("pedido ruim") });
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().error.code).toBe("upstream_rejected");
+    expect(upstreams.calls.map((call) => call.upstream)).toEqual(["groq", "gemini", "groq"]);
   });
 
   it("segue para a reserva com chave invalida (401) sem abrir o disjuntor", async () => {

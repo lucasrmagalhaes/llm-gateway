@@ -170,10 +170,10 @@ export function toolCallId(id: unknown): string {
   return typeof id === "string" && id.length > 0 ? id : `call_${randomUUID().replaceAll("-", "")}`;
 }
 
-export function streamError(provider: string, message: string): ProviderError {
+export function streamError(provider: string, message: string, tripCircuit = true): ProviderError {
   return new ProviderError(message || `O provedor ${provider} interrompeu o stream.`, {
     retryable: true,
-    tripCircuit: true,
+    tripCircuit,
     statusCode: 502,
     provider,
   });
