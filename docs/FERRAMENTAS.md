@@ -1,0 +1,244 @@
+# Ferramentas (function calling): contrato de tradução
+
+> **Estado: proposta, ainda não implementada.** Hoje o gateway responde 400 (`tools_unsupported`) a um pedido com `tools`. Este documento define como ele vai traduzir ferramentas entre OpenAI, Anthropic, Gemini e Groq.
+
+O cliente fala sempre o formato Chat Completions da OpenAI. Cada adaptador traduz na ida e na volta. A documentação foi consultada em 2026-12-23, sem nenhuma chamada a modelo. O que ela não diz está em [O que não foi confirmado](#o-que-não-foi-confirmado).
+
+- [Resumo](#resumo)
+- [Definição da ferramenta](#definição-da-ferramenta)
+- [tool_choice](#tool_choice)
+- [Chamadas paralelas](#chamadas-paralelas)
+- [Chamada e resultado](#chamada-e-resultado)
+- [Eventos de streaming](#eventos-de-streaming)
+- [Motivo de parada](#motivo-de-parada)
+- [O que cada provedor não aceita](#o-que-cada-provedor-não-aceita)
+- [Regras do gateway](#regras-do-gateway)
+- [O que não foi confirmado](#o-que-não-foi-confirmado)
+- [Fontes](#fontes)
+
+As colunas valem para a API e o modelo padrão do catálogo:
+
+| Provedor | API | Modelo |
+| --- | --- | --- |
+| OpenAI | Chat Completions | `gpt-6-luna`, com `reasoning_effort: "none"` |
+| Anthropic | Messages, versão `2023-06-01` | `claude-haiku-5-5`, com `thinking` desligado |
+| Gemini | `generateContent`, v1beta | `gemini-3.5-flash-lite` |
+| Groq | Chat Completions compatível | `openai/gpt-oss-120b`, com `reasoning_effort: "low"` |
+
+## Resumo
+
+| | OpenAI | Anthropic | Gemini | Groq |
+| --- | --- | --- | --- | --- |
+| Definição | sem mudança | `input_schema` | `functionDeclarations` | sem mudança |
+| `tool_choice` | sem mudança | `auto`, `any`, `tool`, `none` | `AUTO`, `ANY`, `NONE` | sem mudança |
+| Mais de uma chamada por resposta | sim | sim | sim | não no `gpt-oss-120b` |
+| `parallel_tool_calls: false` | sim | sim, dentro de `tool_choice` | **erro** | sim |
+| Argumentos da chamada | texto JSON | objeto | objeto | texto JSON |
+| Resultado | mensagem `tool` | bloco `tool_result` em mensagem `user` | parte `functionResponse` em mensagem `user` | mensagem `tool` |
+| Argumentos no stream | em fragmentos | em fragmentos | inteiros | inteiros ou em fragmentos |
+| Particularidade | só aceita ferramentas sem raciocínio | recusa resultado fora de ordem | exige assinatura em cada etapa | responde 400 quando o modelo erra a chamada |
+
+## Definição da ferramenta
+
+| OpenAI (entrada) | Anthropic | Gemini | Groq |
+| --- | --- | --- | --- |
+| `tools[].type: "function"` | some | agrupa tudo em `tools: [{ functionDeclarations: [...] }]` | igual |
+| `function.name` | `name` | `name` | igual |
+| `function.description` | `description` | `description`; sem ela, vai o nome, porque a API a marca como obrigatória | igual |
+| `function.parameters` | `input_schema` | `parametersJsonSchema`, que aceita JSON Schema | igual |
+| sem `parameters` | `{ "type": "object" }`, porque o campo é obrigatório | o campo é omitido | igual |
+| `function.strict: true` | `strict: true` na ferramenta | não há campo; usa o modo `VALIDATED`, que vale para o pedido inteiro | repassado, efeito não documentado |
+
+Limites que o gateway confere antes de chamar o provedor, para o mesmo pedido servir em toda a cadeia de reserva:
+
+- **Nome:** letras, dígitos, `_` e `-`, até 64 caracteres. É a regra da OpenAI e da Groq. O Gemini também exige começar por letra ou `_`.
+- **Quantidade:** até 128 ferramentas, o limite publicado pela Groq. Nomes repetidos são recusados.
+- **`strict` no Haiku 5.5:** até 20 ferramentas, 24 parâmetros opcionais e 16 com união de tipos. O jeito da OpenAI de declarar um opcional, `["string", "null"]`, conta como união. O gateway não confere isso: repassa a recusa da Anthropic.
+
+## tool_choice
+
+| OpenAI (entrada) | Anthropic | Gemini (`functionCallingConfig`) | Groq |
+| --- | --- | --- | --- |
+| ausente ou `"auto"` | `{ type: "auto" }` | `mode: "AUTO"`, ou `"VALIDATED"` com `strict` | igual |
+| `"none"` | `{ type: "none" }` | `mode: "NONE"` | igual |
+| `"required"` | `{ type: "any" }` | `mode: "ANY"` | igual |
+| função nomeada | `{ type: "tool", name }` | `mode: "ANY"` e `allowedFunctionNames: [name]` | igual |
+
+- `tool_choice` sem `tools`, ou com um nome que não está em `tools`, é recusado pelo gateway.
+- **Anthropic:** `any` e `tool` dão 400 nos modelos Fable e Mythos 5.1 e 5.2, e em Opus e Sonnet 5.5 e 5.6. O Haiku 5.5 aceita.
+- **Groq:** se o modelo não cumprir a escolha, a resposta é 400. Isso inclui `"none"` quando ele tenta chamar mesmo assim.
+
+## Chamadas paralelas
+
+| OpenAI (entrada) | Anthropic | Gemini | Groq |
+| --- | --- | --- | --- |
+| ausente ou `true` | padrão do provedor | padrão do provedor | padrão do provedor |
+| `false` | `disable_parallel_tool_use: true` dentro de `tool_choice` (não vai com `none`) | **sem equivalente: erro** | `parallel_tool_calls: false` |
+
+`true` permite mais de uma chamada, não obriga. Por isso não é erro no `gpt-oss-120b`, que faz uma por vez segundo a tabela da Groq.
+
+## Chamada e resultado
+
+A chamada, na mensagem do assistente:
+
+| OpenAI | Anthropic | Gemini | Groq |
+| --- | --- | --- | --- |
+| `tool_calls[]` | bloco `tool_use` em `content` | parte `functionCall`, em mensagem `model` | igual |
+| `id` | `id`, só com letras, dígitos, `_` e `-` | `id`; se faltar, o gateway cria um | igual |
+| `function.name` | `name` | `name` | igual |
+| `function.arguments` (texto) | `input` (objeto) | `args` (objeto) | igual |
+| `content: null` | sem bloco de texto, porque texto vazio é inválido | sem parte de texto | igual |
+| sem equivalente | sem equivalente | `thoughtSignature` na primeira chamada de cada etapa | sem equivalente |
+
+O resultado, enviado pelo cliente:
+
+| OpenAI | Anthropic | Gemini | Groq |
+| --- | --- | --- | --- |
+| mensagem `role: "tool"` | bloco `tool_result`, em mensagem `user` | parte `functionResponse`, em mensagem `user` | igual, sem o campo `name` |
+| `tool_call_id` | `tool_use_id` | `id`, mais o `name` da função, tirado da chamada | igual |
+| `content` (texto) | `content` (texto); vazio, o campo é omitido | `response: { output: texto }`, porque precisa ser objeto | igual |
+| vários resultados seguidos | todos na mesma mensagem, antes de qualquer texto | todos na mesma mensagem, na ordem das chamadas | igual |
+
+O gateway confere o histórico: cada chamada tem um resultado logo depois, e não há resultado sem chamada. Sem essa checagem o mesmo erro teria efeitos diferentes. A Anthropic responde 400, e o Gemini devolve uma resposta vazia, sem erro.
+
+O formato da OpenAI não tem marca de erro para o resultado. A falha vai descrita no texto, e o gateway não preenche `is_error` nem `error`, para não adivinhar.
+
+## Eventos de streaming
+
+O cliente recebe sempre os pedaços da OpenAI:
+
+```text
+delta: { role: "assistant" }
+delta: { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: "" } }] }
+delta: { tool_calls: [{ index: 0, function: { arguments: "{\"cid" } }] }
+delta: { tool_calls: [{ index: 0, function: { arguments: "ade\":\"Recife\"}" } }] }
+delta: {}, finish_reason: "tool_calls"
+[DONE]
+```
+
+| Momento | OpenAI | Anthropic | Gemini | Groq |
+| --- | --- | --- | --- | --- |
+| Começa a chamada | `delta.tool_calls[]` com `id` e `name` | `content_block_start` com bloco `tool_use` | parte `functionCall`, já completa | `delta.tool_calls[]` |
+| Argumentos | fragmentos de `function.arguments` | `input_json_delta.partial_json` | `args`, objeto inteiro | fragmentos ou texto inteiro |
+| Termina a chamada | próximo `index` ou `finish_reason` | `content_block_stop` | a própria parte | próximo `index` ou `finish_reason` |
+| Fim | `finish_reason`, depois `usage` | `message_delta`, depois `message_stop` | último pedaço com `finishReason` | `finish_reason` |
+| Erro no meio | objeto `error` | evento `error` | objeto `error` | objeto `error` ou texto em `x_groq.error` |
+
+- **Índice:** na Anthropic, `index` conta também os blocos de texto. O gateway numera as chamadas por conta própria, a partir de 0.
+- **Primeiro pedaço:** na OpenAI, `role` e a primeira chamada podem vir juntos ou separados. O leitor aceita os dois.
+- **Sem argumentos:** se a Anthropic não mandar nenhum fragmento, os argumentos são `{}`.
+
+## Motivo de parada
+
+| `finish_reason` devolvido | OpenAI e Groq | Anthropic | Gemini |
+| --- | --- | --- | --- |
+| `tool_calls` | há `tool_calls` na resposta | `tool_use` | há `functionCall`, porque não existe um motivo próprio |
+| `stop` | `stop` | `end_turn`, `stop_sequence` | `STOP` |
+| `length` | `length` | `max_tokens`, `model_context_window_exceeded` | `MAX_TOKENS` |
+| `content_filter` | `content_filter` (só OpenAI) | `refusal` | `SAFETY`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `RECITATION`, ou pedido bloqueado |
+| falha do modelo, tenta a reserva | 400 com `failed_generation` (Groq) | nenhum | `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MALFORMED_RESPONSE` |
+
+`length` e `content_filter` têm prioridade sobre `tool_calls`. Com `length`, a chamada pode estar cortada. Na Anthropic, uma recusa pode chegar depois de uma chamada completa, que não deve ser executada.
+
+## O que cada provedor não aceita
+
+"Erro" é um 400 do gateway que diz o campo e o modelo.
+
+| Parâmetro | OpenAI | Anthropic | Gemini | Groq |
+| --- | --- | --- | --- | --- |
+| `temperature` | repassa | **erro**, exceto 1 | **erro**: obsoleto, o provedor ignora | repassa |
+| `top_p` | repassa | **erro** | **erro**: obsoleto, o provedor ignora | repassa |
+| `stop` | **erro** no `gpt-6-luna`; nos demais, até 4 | `stop_sequences` | `stopSequences`, até 5 | até 4 |
+| `seed` | repassa (obsoleto) | **erro** | repassa | repassa |
+| `response_format: json_object` | repassa | **erro** | `responseMimeType: "application/json"` | repassa |
+| `response_format: json_schema` | repassa | `output_config.format` | `responseFormat.text` | repassa; **erro** com `tools` ou `stream` |
+| `parallel_tool_calls: false` | repassa | traduz | **erro** | repassa |
+| `tools` | **erro** nos modelos abaixo | traduz | traduz | repassa |
+
+- **Modelos da OpenAI que só aceitam ferramentas na Responses API:** GPT-6, 6.2 e 6.3 Astra, GPT-6.1 e 6.2 Sol, e GPT-6.1 Terra. Nenhum está no catálogo padrão. O gateway não fala a Responses API.
+- **Raciocínio na OpenAI:** desde o GPT-5.4, Chat Completions só aceita ferramentas com `reasoning_effort: "none"`. O catálogo já manda esse valor para o `gpt-6-luna`.
+- **JSON com ferramentas no Haiku 5.5:** é aceito, mas a Anthropic avisa que, com `thinking` desligado, o modelo pode deixar de fazer uma chamada necessária.
+- **Recusados em todos:** `functions` e `function_call` (obsoletos), ferramentas `type: "custom"` e `tool_choice` do tipo `allowed_tools`.
+
+## Regras do gateway
+
+### Parâmetro sem suporte
+
+1. A checagem é feita contra o **modelo pedido**. Se ele não aceita o parâmetro, a resposta é 400 com o código `unsupported_parameter`, sem chamar ninguém.
+2. Um **modelo de reserva** que não aceita o parâmetro é pulado. Ele aparece em `gateway.attempts` como `skipped_unsupported`.
+3. Com `auto`, vale o primeiro modelo da cadeia que aceita tudo. Se nenhum aceita, a resposta é 400.
+4. Valores neutros não são erro: `n: 1`, `parallel_tool_calls: true`, `response_format: { type: "text" }` e campos `null`.
+5. Um campo que o gateway não conhece também dá 400. As exceções são `user`, que não muda a resposta, e `stream_options`, porque o uso de tokens já vem sempre no último pedaço.
+
+**Isto muda o que funciona hoje.** Um cliente que manda `temperature` para `claude-haiku-5-5` recebe 200 e o valor é descartado. Passa a receber 400. No Gemini acontece o mesmo. Quem não manda `temperature` não é afetado.
+
+### Assinatura do Gemini
+
+O Gemini 3 devolve uma `thoughtSignature` com a chamada e responde 400 se ela não voltar junto com o resultado. O formato da OpenAI não tem campo para isso.
+
+O Google usa um campo extra, `extra_content`. Medi com o SDK oficial `openai` 7.69.0 e um `fetch` falso:
+
+| Forma de uso do SDK | Devolve `extra_content`? |
+| --- | --- |
+| `create()`, reenviando a mensagem recebida | sim |
+| `stream()`, reenviando a mensagem final | sim |
+| `runTools()`, com e sem streaming | **não** |
+
+Por isso o gateway guarda a assinatura no store (Redis ou memória), por cliente e `id` da chamada, com prazo de validade. O cliente não precisa fazer nada.
+
+Quando não há assinatura guardada, vai o valor que o Google documenta para histórico vindo de outro modelo, `skip_thought_signature_validator`. É o caso do fallback no meio da conversa. O Google desaconselha esse uso como rotina.
+
+### Fallback no meio da conversa
+
+O histórico é traduzido do zero para cada provedor, então a conversa pode mudar de um para outro entre duas etapas. O `id` da chamada é mantido. Só na Anthropic ele é trocado, e de forma repetível, quando tem caractere que ela não aceita.
+
+### JSON inválido vindo do modelo
+
+- **Na resposta:** os argumentos vão ao cliente como vieram, porque o contrato da OpenAI avisa que podem ser inválidos. Essa resposta não entra no cache.
+- **No histórico:** OpenAI e Groq recebem o texto como está. Anthropic e Gemini exigem objeto, então o texto vai dentro de `{ "INVALID_JSON": "..." }`.
+- **Na Groq:** o 400 com `failed_generation` é falha do modelo, não do cliente. Passa a tentar a reserva, sem contar para o disjuntor. Hoje um 400 encerra o pedido.
+
+### Dados pessoais nos argumentos
+
+A redação lê o JSON e troca só os valores. Trocar direto no texto quebraria o JSON quando o dado é um número: `{"cartao":4111111111111111}` viraria `{"cartao":[cartao]}`.
+
+Isso tem dois custos:
+
+- **No streaming**, com a redação ligada, os argumentos ficam retidos e saem de uma vez, no fim da resposta. Com `GUARDRAIL_MODE=off`, passam em fragmentos.
+- **A ferramenta recebe o marcador.** Uma função `enviar_email` recebe `[email]` no lugar do endereço. Quem precisa do dado real tem que desligar a redação.
+
+## O que não foi confirmado
+
+A documentação não responde a estes pontos. A última coluna é o que o adaptador faz para não depender da resposta.
+
+| Provedor | Dúvida | Como o adaptador se protege |
+| --- | --- | --- |
+| OpenAI | `finish_reason` com função forçada: `stop` ou `tool_calls` | decide pela presença de chamadas |
+| OpenAI | `top_p` e `seed` no `gpt-6-luna` | repassa; uma recusa volta como `upstream_rejected` |
+| Anthropic | tamanho máximo do `id` e quantidade máxima de ferramentas | repassa a recusa |
+| Gemini | se o `gemini-3.5-flash-lite` exige a assinatura; a página fala em "Gemini 3" | trata como exigida |
+| Gemini | em que pedaço do stream vem a assinatura | lê em qualquer parte, inclusive de texto vazio |
+| Gemini | palavras-chave aceitas em `parametersJsonSchema` | repassa o schema sem mexer |
+| Groq | se os argumentos chegam inteiros ou em fragmentos | junta por `index`, serve para os dois |
+| Groq | efeito de `strict` em ferramentas | repassa |
+| Groq | se o 400 de `tool_choice` não cumprido traz `failed_generation` | sem o campo, continua como erro do pedido |
+| Groq | `json_object` junto com `tools` | repassa |
+
+Fontes oficiais que se contradizem, e o lado escolhido:
+
+- **`stop` no `gpt-6-luna`:** o SDK 7.69.0 não cita a restrição, a especificação atual cita. Vale a especificação.
+- **Paralelismo no `gpt-oss-120b`:** a tabela da Groq diz que não, um exemplo dela usa esse modelo. Vale a tabela, e o leitor aceita várias chamadas.
+- **`temperature` no `gemini-3.5-flash-lite`:** a API diz que é ignorada a partir do Gemini 3.6 Flash, e o guia inclui o 3.5 Flash-Lite. Vale o guia.
+
+O teste de contrato opcional com chave real, primeiro item do roadmap, é o que resolveria esta lista.
+
+## Fontes
+
+As páginas da OpenAI, da Groq e do Gemini foram lidas por uma ferramenta que devolve cópias e trechos, e não a página original. As do Gemini eram cópias do começo de novembro de 2026. A especificação da OpenAI, a descrição da API do Gemini, os SDKs e as páginas da Anthropic foram lidos direto.
+
+- **OpenAI:** [especificação da API](https://github.com/openai/openai-openapi), [function calling](https://developers.openai.com/api/docs/guides/function-calling), [gpt-6-luna](https://developers.openai.com/api/docs/models/gpt-6-luna), [migração para Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses), [lista de implantação](https://developers.openai.com/api/docs/guides/deployment-checklist)
+- **Anthropic:** [definir ferramentas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [tratar chamadas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls), [uso paralelo](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [motivos de parada](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons), [limites de strict](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models), [parâmetros por modelo](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration)
+- **Gemini:** [function calling no generateContent](https://ai.google.dev/gemini-api/docs/generate-content/function-calling), [assinaturas](https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures), [novidades do 3.6 Flash e do 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.6), [saída estruturada](https://ai.google.dev/gemini-api/docs/generate-content/structured-output), [descrição da API](https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta)
+- **Groq:** [ferramentas locais](https://console.groq.com/docs/tool-use/local-tool-calling), [modelos e paralelismo](https://console.groq.com/docs/tool-use/overview), [referência da API](https://console.groq.com/docs/api-reference), [compatibilidade com a OpenAI](https://console.groq.com/docs/openai), [saída estruturada](https://console.groq.com/docs/structured-outputs)
+
+O guia de function calling que o Google mostra primeiro é o da Interactions API, outra API. O gateway usa `generateContent`, que o Google chama de legada, mas com suporte completo.
