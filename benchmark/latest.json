@@ -1,10 +1,10 @@
 {
-  "measuredAt": "2026-11-20T02:37:20.880Z",
-  "node": "v22.23.4",
+  "measuredAt": "2026-12-04T12:38:17.714Z",
+  "node": "v22.20.0",
   "platform": "linux 6.12.113+",
   "cpu": "Intel(R) Xeon(R) Processor",
-  "cpuCount": 4,
-  "memoryMb": 16003,
+  "cpuCount": 8,
+  "memoryMb": 16002,
   "tool": "autocannon",
   "toolVersion": "9.0.0",
   "mockLatencyMs": 30,
@@ -27,16 +27,17 @@
     "minParaphrase": 0.8750000636855937,
     "maxCrossQuestion": 0.3644908135033065,
     "maxNearMiss": 0.5416667060910818,
-    "maxUnique": 0.31846486639391935
+    "maxUnique": 0.3157894620427917,
+    "maxUniquePair": 0.7653837650183832
   },
   "comparison": {
-    "costUncachedUsd": 0.017264,
-    "costCachedUsd": 0.006686,
+    "costUncachedUsd": 0.016781,
+    "costCachedUsd": 0.006203,
     "savingsVsUncachedUsd": 0.010578,
-    "savingsRatio": 0.6127201112140871
+    "savingsRatio": 0.6303557594898993
   },
   "method": [
-    "O servidor sobe em processo local com store em memoria e o provedor mock. Nao ha chave de provedor.",
+    "O servidor sobe em processo local com store em memoria e o provedor mock. Nao ha chave de provedor. O cache semantico, desligado por padrao, e ligado com SEMANTIC_CACHE_ENABLED=true.",
     "Cada chamada do mock espera 30 ms fixos antes de responder.",
     "A carga tem 600 pedidos. 240 repetem palavra por palavra um texto ja visto (40.0%). 120 sao a mesma pergunta com as palavras em outra ordem (20.0%). 220 sao perguntas ineditas e 20 sao a primeira ocorrencia do conjunto quente. Juntas, essas duas ultimas sao textos que ainda nao tinham sido vistos naquela posicao (40.0%).",
     "As primeiras ocorrencias saem em serie, dentro da janela medida, para o texto existir antes da repeticao. Nao ha um aquecimento fora da contagem e os contadores nao sao zerados entre a serie e a rajada.",
@@ -62,12 +63,12 @@
           "hitRate": 0
         },
         "latencyMs": {
-          "p50": 30.244564999999966,
-          "p95": 31.87392900000009,
+          "p50": 30.257318999999825,
+          "p95": 31.02937799999995,
           "samples": 600
         },
         "cost": {
-          "usd": 0.017264,
+          "usd": 0.016781,
           "savedUsd": 0
         },
         "fallbacks": 0,
@@ -83,11 +84,11 @@
             "errors": 0,
             "circuit": "closed",
             "latencyMs": {
-              "p50": 30.201659000000063,
-              "p95": 31.854575999999952,
+              "p50": 30.197922000000062,
+              "p95": 30.984995000000026,
               "samples": 600
             },
-            "costUsd": 0.017264,
+            "costUsd": 0.016781,
             "savedUsd": 0
           }
         }
@@ -134,11 +135,11 @@
         "durationSec": 0.96,
         "requestsPerSec": 604.1666666666667,
         "latencyMs": {
-          "average": 31.17,
+          "average": 31.43,
           "p50": 31,
-          "p90": 33,
-          "p97_5": 37,
-          "max": 54
+          "p90": 32,
+          "p97_5": 59,
+          "max": 63
         },
         "errors": 0,
         "non2xx": 0,
@@ -160,12 +161,12 @@
           "hitRate": 0.6
         },
         "latencyMs": {
-          "p50": 0.2935099999999693,
-          "p95": 31.018872999999985,
+          "p50": 0.13279999999986103,
+          "p95": 30.53009400000019,
           "samples": 600
         },
         "cost": {
-          "usd": 0.006686,
+          "usd": 0.006203,
           "savedUsd": 0.010575
         },
         "fallbacks": 0,
@@ -181,11 +182,11 @@
             "errors": 0,
             "circuit": "closed",
             "latencyMs": {
-              "p50": 29.96965399999999,
-              "p95": 30.86165400000027,
+              "p50": 29.85377500000004,
+              "p95": 30.47300000000041,
               "samples": 240
             },
-            "costUsd": 0.006686,
+            "costUsd": 0.006203,
             "savedUsd": 0.010575
           }
         }
@@ -232,11 +233,11 @@
         "durationSec": 0.45,
         "requestsPerSec": 1288.888888888889,
         "latencyMs": {
-          "average": 12.38,
+          "average": 11.99,
           "p50": 1,
           "p90": 31,
-          "p97_5": 33,
-          "max": 50
+          "p97_5": 31,
+          "max": 46
         },
         "errors": 0,
         "non2xx": 0,

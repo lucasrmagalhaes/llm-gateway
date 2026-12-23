@@ -1,0 +1,642 @@
+{
+  "description": "Pares de perguntas rotulados a mao para avaliar o cache semantico. 'same' diz se a resposta de 'a' serve para 'b'. Conjunto sintetico, escrito para este repositorio. Nao e trafego real.",
+  "kinds": {
+    "reordenacao": "Mesma pergunta com as palavras em outra ordem. Deveria acertar.",
+    "sinonimo": "Mesma pergunta com outras palavras. Deveria acertar.",
+    "troca-de-papeis": "Mesmas palavras com os papeis invertidos. O sentido muda. Nao deveria acertar.",
+    "quase-igual": "Uma palavra ou numero diferente muda a resposta. Nao deveria acertar.",
+    "sem-relacao": "Assuntos diferentes. Nao deveria acertar."
+  },
+  "pairs": [
+    {
+      "id": "reordenacao-01",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "como cancelo minha assinatura mensal",
+      "b": "minha assinatura mensal como cancelo"
+    },
+    {
+      "id": "reordenacao-02",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "qual o prazo de entrega para porto alegre",
+      "b": "para porto alegre qual o prazo de entrega"
+    },
+    {
+      "id": "reordenacao-03",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "explique a diferenca entre tcp e udp",
+      "b": "a diferenca entre tcp e udp explique"
+    },
+    {
+      "id": "reordenacao-04",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "quais documentos preciso para abrir conta",
+      "b": "para abrir conta quais documentos preciso"
+    },
+    {
+      "id": "reordenacao-05",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "resuma o relatorio trimestral de vendas",
+      "b": "o relatorio trimestral de vendas resuma"
+    },
+    {
+      "id": "reordenacao-06",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "como redefinir a senha do aplicativo",
+      "b": "a senha do aplicativo como redefinir"
+    },
+    {
+      "id": "reordenacao-07",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "onde encontro a segunda via do boleto",
+      "b": "a segunda via do boleto onde encontro"
+    },
+    {
+      "id": "reordenacao-08",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "quando vence a fatura do cartao",
+      "b": "a fatura do cartao quando vence"
+    },
+    {
+      "id": "reordenacao-09",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "traduza este paragrafo para o ingles",
+      "b": "para o ingles traduza este paragrafo"
+    },
+    {
+      "id": "reordenacao-10",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "liste os beneficios do plano premium",
+      "b": "do plano premium liste os beneficios"
+    },
+    {
+      "id": "reordenacao-11",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "por que meu pedido foi recusado",
+      "b": "meu pedido foi recusado por que"
+    },
+    {
+      "id": "reordenacao-12",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "como configuro o backup automatico",
+      "b": "o backup automatico como configuro"
+    },
+    {
+      "id": "reordenacao-13",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "qual o limite de upload por arquivo",
+      "b": "por arquivo qual o limite de upload"
+    },
+    {
+      "id": "reordenacao-14",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "escreva um email pedindo reembolso",
+      "b": "pedindo reembolso escreva um email"
+    },
+    {
+      "id": "reordenacao-15",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "o que significa erro 502 no servidor",
+      "b": "erro 502 no servidor o que significa"
+    },
+    {
+      "id": "reordenacao-16",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "como exportar os dados em csv",
+      "b": "em csv como exportar os dados"
+    },
+    {
+      "id": "reordenacao-17",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "quais linguagens o sdk suporta",
+      "b": "o sdk suporta quais linguagens"
+    },
+    {
+      "id": "reordenacao-18",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "crie um titulo para o artigo sobre redis",
+      "b": "para o artigo sobre redis crie um titulo"
+    },
+    {
+      "id": "reordenacao-19",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "como funciona a garantia estendida",
+      "b": "a garantia estendida como funciona"
+    },
+    {
+      "id": "reordenacao-20",
+      "kind": "reordenacao",
+      "same": true,
+      "a": "qual a politica de privacidade da loja",
+      "b": "da loja qual a politica de privacidade"
+    },
+    {
+      "id": "sinonimo-01",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "como cancelo minha assinatura",
+      "b": "qual o procedimento para encerrar meu plano"
+    },
+    {
+      "id": "sinonimo-02",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "qual o prazo de entrega",
+      "b": "em quantos dias o produto chega"
+    },
+    {
+      "id": "sinonimo-03",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "esqueci minha senha",
+      "b": "nao lembro meu codigo de acesso"
+    },
+    {
+      "id": "sinonimo-04",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "como falo com um atendente",
+      "b": "quero conversar com uma pessoa do suporte"
+    },
+    {
+      "id": "sinonimo-05",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "o aplicativo esta travando",
+      "b": "o app congela toda hora"
+    },
+    {
+      "id": "sinonimo-06",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "quanto custa o plano anual",
+      "b": "qual o valor da mensalidade paga por ano"
+    },
+    {
+      "id": "sinonimo-07",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "onde vejo meu historico de compras",
+      "b": "em que tela aparecem meus pedidos antigos"
+    },
+    {
+      "id": "sinonimo-08",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "preciso da nota fiscal",
+      "b": "pode me enviar o comprovante fiscal da compra"
+    },
+    {
+      "id": "sinonimo-09",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "como aumento meu limite",
+      "b": "da para liberar mais credito no cartao"
+    },
+    {
+      "id": "sinonimo-10",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "o site esta fora do ar",
+      "b": "a pagina nao abre"
+    },
+    {
+      "id": "sinonimo-11",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "quero devolver o produto",
+      "b": "como faco a devolucao da mercadoria"
+    },
+    {
+      "id": "sinonimo-12",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "resuma este texto",
+      "b": "faca uma sintese do conteudo abaixo"
+    },
+    {
+      "id": "sinonimo-13",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "corrija os erros de portugues",
+      "b": "revise a gramatica desta redacao"
+    },
+    {
+      "id": "sinonimo-14",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "explique o que e um disjuntor",
+      "b": "o que significa circuit breaker"
+    },
+    {
+      "id": "sinonimo-15",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "como reduzir o custo com llm",
+      "b": "maneiras de gastar menos com modelos de linguagem"
+    },
+    {
+      "id": "sinonimo-16",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "qual a capital da franca",
+      "b": "que cidade e a sede do governo frances"
+    },
+    {
+      "id": "sinonimo-17",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "o pagamento nao foi aprovado",
+      "b": "minha compra foi negada pela operadora"
+    },
+    {
+      "id": "sinonimo-18",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "como mudo meu endereco",
+      "b": "preciso atualizar onde eu moro no cadastro"
+    },
+    {
+      "id": "sinonimo-19",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "tem desconto para estudante",
+      "b": "alunos pagam mais barato"
+    },
+    {
+      "id": "sinonimo-20",
+      "kind": "sinonimo",
+      "same": true,
+      "a": "quais sao os horarios de atendimento",
+      "b": "que horas o suporte funciona"
+    },
+    {
+      "id": "troca-de-papeis-01",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "converta 100 reais para dolares",
+      "b": "converta 100 dolares para reais"
+    },
+    {
+      "id": "troca-de-papeis-02",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "traduza do ingles para o portugues",
+      "b": "traduza do portugues para o ingles"
+    },
+    {
+      "id": "troca-de-papeis-03",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "quanto o joao deve para a maria",
+      "b": "quanto a maria deve para o joao"
+    },
+    {
+      "id": "troca-de-papeis-04",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "voo de sao paulo para lisboa",
+      "b": "voo de lisboa para sao paulo"
+    },
+    {
+      "id": "troca-de-papeis-05",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "transfira da conta corrente para a poupanca",
+      "b": "transfira da poupanca para a conta corrente"
+    },
+    {
+      "id": "troca-de-papeis-06",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "migre os dados do postgres para o mysql",
+      "b": "migre os dados do mysql para o postgres"
+    },
+    {
+      "id": "troca-de-papeis-07",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "o gato persegue o cachorro",
+      "b": "o cachorro persegue o gato"
+    },
+    {
+      "id": "troca-de-papeis-08",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "o cliente processou a empresa",
+      "b": "a empresa processou o cliente"
+    },
+    {
+      "id": "troca-de-papeis-09",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "copie o arquivo do servidor para o notebook",
+      "b": "copie o arquivo do notebook para o servidor"
+    },
+    {
+      "id": "troca-de-papeis-10",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "compare o plano basico com o premium pelo preco do basico",
+      "b": "compare o plano premium com o basico pelo preco do premium"
+    },
+    {
+      "id": "troca-de-papeis-11",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "o time a venceu o time b",
+      "b": "o time b venceu o time a"
+    },
+    {
+      "id": "troca-de-papeis-12",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "qual a distancia de curitiba ate recife saindo de curitiba",
+      "b": "qual a distancia de recife ate curitiba saindo de recife"
+    },
+    {
+      "id": "troca-de-papeis-13",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "o fornecedor paga o frete ao comprador",
+      "b": "o comprador paga o frete ao fornecedor"
+    },
+    {
+      "id": "troca-de-papeis-14",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "subtraia 20 de 50",
+      "b": "subtraia 50 de 20"
+    },
+    {
+      "id": "troca-de-papeis-15",
+      "kind": "troca-de-papeis",
+      "same": false,
+      "a": "o professor avaliou o aluno",
+      "b": "o aluno avaliou o professor"
+    },
+    {
+      "id": "quase-igual-01",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "qual a capital da franca",
+      "b": "qual a capital da alemanha"
+    },
+    {
+      "id": "quase-igual-02",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "resuma o capitulo 3 do livro",
+      "b": "resuma o capitulo 4 do livro"
+    },
+    {
+      "id": "quase-igual-03",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "posso tomar este remedio com alcool",
+      "b": "nao posso tomar este remedio com alcool"
+    },
+    {
+      "id": "quase-igual-04",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "como ativar a autenticacao em dois fatores",
+      "b": "como desativar a autenticacao em dois fatores"
+    },
+    {
+      "id": "quase-igual-05",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "qual o preco do plano basico",
+      "b": "qual o preco do plano premium"
+    },
+    {
+      "id": "quase-igual-06",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "previsao do tempo para hoje em porto alegre",
+      "b": "previsao do tempo para amanha em porto alegre"
+    },
+    {
+      "id": "quase-igual-07",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "quanto e 15 por cento de 200",
+      "b": "quanto e 25 por cento de 200"
+    },
+    {
+      "id": "quase-igual-08",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "como instalar o python no windows",
+      "b": "como instalar o python no linux"
+    },
+    {
+      "id": "quase-igual-09",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "o pedido 1042 ja foi enviado",
+      "b": "o pedido 1043 ja foi enviado"
+    },
+    {
+      "id": "quase-igual-10",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "escreva um email formal para o cliente",
+      "b": "escreva um email informal para o cliente"
+    },
+    {
+      "id": "quase-igual-11",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "quais os sintomas da gripe",
+      "b": "quais os sintomas da dengue"
+    },
+    {
+      "id": "quase-igual-12",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "como aumentar o limite do cartao",
+      "b": "como reduzir o limite do cartao"
+    },
+    {
+      "id": "quase-igual-13",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "qual o horario de abertura da loja no sabado",
+      "b": "qual o horario de abertura da loja no domingo"
+    },
+    {
+      "id": "quase-igual-14",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "liste as vantagens do trabalho remoto",
+      "b": "liste as desvantagens do trabalho remoto"
+    },
+    {
+      "id": "quase-igual-15",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "como criar uma tabela no postgres",
+      "b": "como apagar uma tabela no postgres"
+    },
+    {
+      "id": "quase-igual-16",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "o voo 3050 esta atrasado",
+      "b": "o voo 3051 esta atrasado"
+    },
+    {
+      "id": "quase-igual-17",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "gere um relatorio de vendas de janeiro",
+      "b": "gere um relatorio de vendas de fevereiro"
+    },
+    {
+      "id": "quase-igual-18",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "o contrato permite sublocacao",
+      "b": "o contrato proibe sublocacao"
+    },
+    {
+      "id": "quase-igual-19",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "qual a dose para adultos",
+      "b": "qual a dose para criancas"
+    },
+    {
+      "id": "quase-igual-20",
+      "kind": "quase-igual",
+      "same": false,
+      "a": "explique o que e um mutex",
+      "b": "explique o que e um semaforo"
+    },
+    {
+      "id": "sem-relacao-01",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "como cancelo minha assinatura",
+      "b": "receita de pao de queijo mineiro"
+    },
+    {
+      "id": "sem-relacao-02",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "qual o prazo de entrega",
+      "b": "explique a teoria da relatividade"
+    },
+    {
+      "id": "sem-relacao-03",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "esqueci minha senha",
+      "b": "qual o placar do jogo de ontem"
+    },
+    {
+      "id": "sem-relacao-04",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "resuma este texto",
+      "b": "quanto custa uma passagem para manaus"
+    },
+    {
+      "id": "sem-relacao-05",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "o que e um disjuntor",
+      "b": "como plantar tomate em vaso"
+    },
+    {
+      "id": "sem-relacao-06",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "traduza para o ingles",
+      "b": "qual a altura do monte everest"
+    },
+    {
+      "id": "sem-relacao-07",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "quero devolver o produto",
+      "b": "escreva um poema sobre o mar"
+    },
+    {
+      "id": "sem-relacao-08",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "o site esta fora do ar",
+      "b": "quantas calorias tem uma banana"
+    },
+    {
+      "id": "sem-relacao-09",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "como aumento meu limite",
+      "b": "quem descobriu a penicilina"
+    },
+    {
+      "id": "sem-relacao-10",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "preciso da nota fiscal",
+      "b": "como afinar um violao"
+    },
+    {
+      "id": "sem-relacao-11",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "qual a capital da franca",
+      "b": "como trocar o pneu do carro"
+    },
+    {
+      "id": "sem-relacao-12",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "tem desconto para estudante",
+      "b": "explique o algoritmo quicksort"
+    },
+    {
+      "id": "sem-relacao-13",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "gere um relatorio de vendas",
+      "b": "qual a origem do carnaval"
+    },
+    {
+      "id": "sem-relacao-14",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "como instalar o python",
+      "b": "dicas para dormir melhor"
+    },
+    {
+      "id": "sem-relacao-15",
+      "kind": "sem-relacao",
+      "same": false,
+      "a": "o pagamento nao foi aprovado",
+      "b": "historia da imigracao italiana no sul"
+    }
+  ]
+}

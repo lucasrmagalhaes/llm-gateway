@@ -7,7 +7,10 @@ export const PARAPHRASE_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["por que observar latencia e custo de cada provedor", "por que observar custo e latencia de cada provedor"],
   ["quando o disjuntor abre apos falhas consecutivas", "quando apos falhas consecutivas o disjuntor abre"],
   ["a cota diaria impede gasto acima do orcamento", "impede gasto acima do orcamento a cota diaria"],
-  ["guardrails redactam email cpf e cartao antes do provedor", "guardrails redactam cpf email e cartao antes do provedor"],
+  [
+    "guardrails redactam email cpf e cartao antes do provedor",
+    "guardrails redactam cpf email e cartao antes do provedor",
+  ],
 ];
 
 export const UNRELATED_PROMPTS: readonly string[] = [

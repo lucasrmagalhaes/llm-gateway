@@ -1,8 +1,8 @@
 import { GatewayError } from "../errors.js";
+import type { Clock } from "../routing/circuit-breaker.js";
 import type { Store } from "../store/store.js";
 import type { ApiKey } from "../types.js";
 import { nanoToUsd, usdToNano } from "../util/money.js";
-import type { Clock } from "../routing/circuit-breaker.js";
 
 export interface Reservation {
   storageKey: string;

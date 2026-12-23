@@ -8,6 +8,8 @@ export interface AppConfig {
   nodeEnv: string;
   logLevel: string;
   redisUrl: string;
+  /** Arquivo JSON opcional com modelos que substituem ou completam o catálogo padrão. */
+  catalogFile: string;
   keys: ApiKey[];
   publicStats: boolean;
   circuitFailureThreshold: number;
@@ -18,6 +20,8 @@ export interface AppConfig {
   semanticThreshold: number;
   semanticMaxEntries: number;
   mockLatencyMs: number;
+  /** Permite o mock como última reserva de um modelo real. Desligado por padrão em produção. */
+  mockFallbackEnabled: boolean;
   providerTimeoutMs: number;
   defaultMaxTokens: number;
   guardrailMode: "off" | "redact" | "block";
@@ -41,12 +45,22 @@ function read(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
   return value.trim();
 }
 
-function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+interface NumberRule {
+  min: number;
+  max?: number;
+  integer?: boolean;
+}
+
+function readNumber(env: NodeJS.ProcessEnv, name: string, fallback: number, rule: NumberRule): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
   const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) {
-    throw new Error(`Variavel ${name} precisa ser numerica.`);
+  const integer = rule.integer ?? true;
+  const max = rule.max ?? Number.MAX_SAFE_INTEGER;
+  if (!Number.isFinite(parsed) || parsed < rule.min || parsed > max || (integer && !Number.isInteger(parsed))) {
+    const kind = integer ? "um inteiro" : "um numero";
+    const range = rule.max === undefined ? `maior ou igual a ${rule.min}` : `entre ${rule.min} e ${rule.max}`;
+    throw new Error(`Variavel ${name} precisa ser ${kind} ${range}. Recebido: ${raw}.`);
   }
   return parsed;
 }
@@ -59,13 +73,16 @@ function readBool(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bool
   throw new Error(`Variavel ${name} precisa ser true ou false.`);
 }
 
+/** Chave de demonstração. Só entra sozinha fora de produção, quando GATEWAY_KEYS está vazio. */
+export const DEMO_KEY = "sk-demo-lucas";
+
 export function keyId(secret: string): string {
   return createHash("sha256").update(secret).digest("hex").slice(0, 16);
 }
 
 export function parseKeys(raw: string | undefined, nodeEnv: string): ApiKey[] {
   const trimmed = raw?.trim() ?? "";
-  const value = trimmed || (nodeEnv === "production" ? "" : "sk-demo-lucas:lucas:5:600");
+  const value = trimmed || (nodeEnv === "production" ? "" : `${DEMO_KEY}:lucas:5:600`);
   if (!value) {
     throw new Error("GATEWAY_KEYS e obrigatorio quando NODE_ENV=production.");
   }
@@ -151,23 +168,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   return {
-    host: read(env, "HOST", "0.0.0.0"),
-    port: readInt(env, "PORT", 8080),
+    // Fora de produção a chave de demonstração é pública, então o padrão é escutar só na própria máquina.
+    host: read(env, "HOST", nodeEnv === "production" ? "0.0.0.0" : "127.0.0.1"),
+    port: readNumber(env, "PORT", 8080, { min: 0, max: 65535 }),
     nodeEnv,
     logLevel: read(env, "LOG_LEVEL", "info"),
     redisUrl: read(env, "REDIS_URL", ""),
+    catalogFile: read(env, "GATEWAY_CATALOG_FILE", ""),
     keys: parseKeys(env.GATEWAY_KEYS, nodeEnv),
     publicStats: readBool(env, "GATEWAY_PUBLIC_STATS", nodeEnv !== "production"),
-    circuitFailureThreshold: readInt(env, "CIRCUIT_FAILURE_THRESHOLD", 5),
-    circuitResetMs: readInt(env, "CIRCUIT_RESET_MS", 30_000),
-    cacheTtlSeconds: readInt(env, "CACHE_TTL_SECONDS", 600),
+    circuitFailureThreshold: readNumber(env, "CIRCUIT_FAILURE_THRESHOLD", 5, { min: 1 }),
+    circuitResetMs: readNumber(env, "CIRCUIT_RESET_MS", 30_000, { min: 1 }),
+    cacheTtlSeconds: readNumber(env, "CACHE_TTL_SECONDS", 600, { min: 1 }),
     exactCacheEnabled: readBool(env, "EXACT_CACHE_ENABLED", true),
-    semanticCacheEnabled: readBool(env, "SEMANTIC_CACHE_ENABLED", true),
-    semanticThreshold: readInt(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD),
-    semanticMaxEntries: readInt(env, "SEMANTIC_MAX_ENTRIES", 2000),
-    mockLatencyMs: readInt(env, "MOCK_LATENCY_MS", 25),
-    providerTimeoutMs: readInt(env, "PROVIDER_TIMEOUT_MS", 20_000),
-    defaultMaxTokens: readInt(env, "DEFAULT_MAX_TOKENS", 256),
+    semanticCacheEnabled: readBool(env, "SEMANTIC_CACHE_ENABLED", false),
+    semanticThreshold: readNumber(env, "SEMANTIC_THRESHOLD", DEFAULT_SEMANTIC_THRESHOLD, {
+      min: 0,
+      max: 1,
+      integer: false,
+    }),
+    semanticMaxEntries: readNumber(env, "SEMANTIC_MAX_ENTRIES", 2000, { min: 1 }),
+    mockLatencyMs: readNumber(env, "MOCK_LATENCY_MS", 25, { min: 0 }),
+    mockFallbackEnabled: readBool(env, "MOCK_FALLBACK_ENABLED", nodeEnv !== "production"),
+    providerTimeoutMs: readNumber(env, "PROVIDER_TIMEOUT_MS", 20_000, { min: 1 }),
+    defaultMaxTokens: readNumber(env, "DEFAULT_MAX_TOKENS", 256, { min: 1, max: 8192 }),
     guardrailMode,
     otelEndpoint: read(env, "OTEL_EXPORTER_OTLP_ENDPOINT", ""),
     otelServiceName: read(env, "OTEL_SERVICE_NAME", "llm-gateway"),

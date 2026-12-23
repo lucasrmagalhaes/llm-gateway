@@ -1,4 +1,4 @@
-export const dashboardHtml = `<!doctype html>
+const dashboardHtml = `<!doctype html>
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
@@ -104,7 +104,7 @@ export const dashboardHtml = `<!doctype html>
     <main>
       <form class="toolbar" id="toolbar">
         <label>Chave da API
-          <input id="key" value="sk-demo-lucas" autocomplete="off" />
+          <input id="key" value="__DEFAULT_KEY__" autocomplete="off" />
         </label>
         <button type="submit">Atualizar</button>
         <button class="secondary" id="reset" type="button">Zerar contadores</button>
@@ -219,3 +219,9 @@ export const dashboardHtml = `<!doctype html>
   </body>
 </html>
 `;
+
+/** O campo da chave só vem preenchido quando a chave de demonstração está de fato em uso. */
+export function renderDashboard(defaultKey: string): string {
+  const escaped = defaultKey.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+  return dashboardHtml.replace("__DEFAULT_KEY__", escaped);
+}

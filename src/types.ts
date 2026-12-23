@@ -21,6 +21,13 @@ export interface CatalogModel {
   outputPerMillion: number;
   fallbacks: string[];
   description: string;
+  /** false quando o provedor recusa temperature nesse modelo. O gateway então não manda o campo. */
+  acceptsTemperature?: boolean;
+  /**
+   * Campos fixos somados ao corpo enviado ao provedor, como reasoning_effort.
+   * No Gemini eles entram em generationConfig. Modelo, mensagens e limites do pedido têm prioridade.
+   */
+  upstreamParams?: Record<string, unknown>;
 }
 
 export interface CompletionResult {
@@ -35,15 +42,36 @@ export interface CompletionResult {
 export interface ProviderCall {
   model: string;
   messages: ChatMessage[];
-  temperature: number;
+  /** Ausente quando o modelo não aceita o campo. */
+  temperature?: number;
   maxTokens: number;
   timeoutMs: number;
+  /** Vem de upstreamParams, no catálogo. */
+  upstreamParams?: Record<string, unknown>;
+}
+
+/** Pedaço de uma resposta em streaming, já no vocabulário do gateway. */
+export type StreamEvent =
+  | { type: "delta"; text: string }
+  | {
+      type: "done";
+      finishReason: "stop" | "length";
+      promptTokens: number;
+      completionTokens: number;
+      upstreamModel: string;
+    };
+
+export interface StreamCall extends ProviderCall {
+  /** Cancela a chamada ao provedor, por exemplo quando o cliente fecha a conexão. */
+  signal?: AbortSignal;
 }
 
 export interface Provider {
   name: string;
   isConfigured(): boolean;
   complete(call: ProviderCall): Promise<CompletionResult>;
+  /** Emite zero ou mais deltas e termina com exatamente um evento done. */
+  stream(call: StreamCall): AsyncIterable<StreamEvent>;
 }
 
 export type CacheKind = "exact" | "semantic" | "miss";

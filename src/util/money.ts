@@ -9,7 +9,12 @@ export function nanoToUsd(nano: number): number {
   return nano / NANO;
 }
 
-export function costNano(inputPerMillion: number, outputPerMillion: number, promptTokens: number, completionTokens: number): number {
+export function costNano(
+  inputPerMillion: number,
+  outputPerMillion: number,
+  promptTokens: number,
+  completionTokens: number,
+): number {
   const usd = (promptTokens * inputPerMillion + completionTokens * outputPerMillion) / 1_000_000;
   return usdToNano(usd);
 }

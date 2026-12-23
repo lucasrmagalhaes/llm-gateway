@@ -1,0 +1,21 @@
+[
+  {
+    "id": "gpt-6-luna",
+    "provider": "openai",
+    "upstreamModel": "gpt-6-luna",
+    "inputPerMillion": 0.1,
+    "outputPerMillion": 0.5,
+    "fallbacks": ["meu-modelo-de-reserva", "mock"],
+    "description": "Substitui a entrada padrao: mesmo id, outra cadeia de reserva.",
+    "upstreamParams": { "reasoning_effort": "none" }
+  },
+  {
+    "id": "meu-modelo-de-reserva",
+    "provider": "groq",
+    "upstreamModel": "ID-DO-MODELO-NO-PROVEDOR",
+    "inputPerMillion": 0.5,
+    "outputPerMillion": 1.0,
+    "fallbacks": ["mock"],
+    "description": "Entrada nova. Troque o upstreamModel e os precos pelos valores atuais do provedor."
+  }
+]

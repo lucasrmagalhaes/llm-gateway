@@ -1,9 +1,9 @@
 import type { AppConfig } from "../config.js";
 import type { Provider } from "../types.js";
 import { createAnthropicProvider } from "./anthropic.js";
-import type { FetchImpl } from "./http.js";
 import { createGeminiProvider } from "./gemini.js";
 import { createGroqProvider } from "./groq.js";
+import type { FetchImpl } from "./http.js";
 import { createMockProvider } from "./mock.js";
 import { createOpenAIProvider } from "./openai.js";
 

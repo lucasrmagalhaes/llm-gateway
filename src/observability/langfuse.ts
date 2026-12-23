@@ -1,5 +1,5 @@
-import type { ChatMessage } from "../types.js";
 import type { FetchImpl } from "../providers/http.js";
+import type { ChatMessage } from "../types.js";
 
 export interface LangfuseEvent {
   id: string;
