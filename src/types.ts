@@ -136,7 +136,8 @@ export interface Provider {
   stream(call: StreamCall): AsyncIterable<StreamEvent>;
 }
 
-export type CacheKind = "exact" | "semantic" | "miss";
+/** `coalesced`: a resposta veio de um pedido idêntico que já estava em andamento. */
+export type CacheKind = "exact" | "semantic" | "coalesced" | "miss";
 
 export interface Attempt {
   provider: string;

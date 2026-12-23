@@ -532,6 +532,7 @@ llm_gateway_errors_total 3
 # TYPE llm_gateway_cache_requests_total counter
 llm_gateway_cache_requests_total{result="exact"} 1
 llm_gateway_cache_requests_total{result="semantic"} 0
+llm_gateway_cache_requests_total{result="coalesced"} 0
 llm_gateway_cache_requests_total{result="miss"} 9
 # HELP llm_gateway_fallbacks_total Pedidos atendidos por um provedor de reserva
 # TYPE llm_gateway_fallbacks_total counter
