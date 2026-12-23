@@ -79,6 +79,7 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
   return {
     name: "anthropic",
     isConfigured: () => options.apiKey.length > 0,
+    unsupported: () => null,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         ...anthropicRequest(options.apiKey, call, false),

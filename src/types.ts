@@ -1,9 +1,60 @@
-export type Role = "system" | "user" | "assistant";
+export type Role = "system" | "user" | "assistant" | "tool";
+
+/** Chamada de ferramenta pedida pelo modelo, no vocabulário do gateway. */
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** Texto JSON, como na OpenAI. Vem do modelo, então pode ser inválido. */
+  arguments: string;
+  /** Assinatura opaca do Gemini, que precisa voltar com a chamada. Os outros provedores ignoram. */
+  signature?: string;
+}
 
 export interface ChatMessage {
   role: Role;
+  /** Vazio quando a mensagem do assistente só tem chamadas, ou quando a ferramenta não devolveu texto. */
   content: string;
+  /** Só em mensagem do assistente. */
+  toolCalls?: ToolCall[];
+  /** Só em mensagem de ferramenta: a chamada que este resultado responde. */
+  toolCallId?: string;
 }
+
+export interface ToolDefinition {
+  name: string;
+  description?: string;
+  /** JSON Schema dos argumentos. Ausente quando a ferramenta não tem parâmetros. */
+  parameters?: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type ToolChoice = "auto" | "none" | "required" | { name: string };
+
+export type ResponseFormat =
+  | { type: "json_object" }
+  | { type: "json_schema"; name: string; description?: string; schema?: Record<string, unknown>; strict?: boolean };
+
+/**
+ * Parâmetros opcionais do pedido. Um campo ausente não foi pedido pelo cliente.
+ * Um adaptador traduz cada campo presente ou o recusa em `unsupported`. Nunca o descarta calado.
+ */
+export interface GenerationOptions {
+  tools?: ToolDefinition[];
+  toolChoice?: ToolChoice;
+  parallelToolCalls?: boolean;
+  topP?: number;
+  stop?: string[];
+  seed?: number;
+  responseFormat?: ResponseFormat;
+}
+
+/** O que o cliente pediu de forma explícita, para o adaptador dizer se aceita. */
+export interface RequestedOptions extends GenerationOptions {
+  temperature?: number;
+  stream: boolean;
+}
+
+export type FinishReason = "stop" | "length" | "tool_calls" | "content_filter";
 
 export interface ApiKey {
   id: string;
@@ -32,14 +83,16 @@ export interface CatalogModel {
 
 export interface CompletionResult {
   content: string;
-  finishReason: "stop" | "length";
+  /** Ausente quando o modelo não chamou ferramenta. */
+  toolCalls?: ToolCall[];
+  finishReason: FinishReason;
   promptTokens: number;
   completionTokens: number;
   provider: string;
   upstreamModel: string;
 }
 
-export interface ProviderCall {
+export interface ProviderCall extends GenerationOptions {
   model: string;
   messages: ChatMessage[];
   /** Ausente quando o modelo não aceita o campo. */
@@ -53,9 +106,13 @@ export interface ProviderCall {
 /** Pedaço de uma resposta em streaming, já no vocabulário do gateway. */
 export type StreamEvent =
   | { type: "delta"; text: string }
+  /** Começo de uma chamada. `index` conta só as chamadas, a partir de 0. */
+  | { type: "tool_start"; index: number; id: string; name: string; signature?: string }
+  /** Fragmento dos argumentos. Juntar os fragmentos de um mesmo índice dá o texto inteiro. */
+  | { type: "tool_arguments"; index: number; text: string }
   | {
       type: "done";
-      finishReason: "stop" | "length";
+      finishReason: FinishReason;
       promptTokens: number;
       completionTokens: number;
       upstreamModel: string;
@@ -69,8 +126,10 @@ export interface StreamCall extends ProviderCall {
 export interface Provider {
   name: string;
   isConfigured(): boolean;
+  /** Nome do primeiro parâmetro que este modelo não aceita, no vocabulário da OpenAI, ou null. */
+  unsupported(model: CatalogModel, options: RequestedOptions): string | null;
   complete(call: ProviderCall): Promise<CompletionResult>;
-  /** Emite zero ou mais deltas e termina com exatamente um evento done. */
+  /** Emite zero ou mais pedaços de texto e de chamadas, e termina com exatamente um evento done. */
   stream(call: StreamCall): AsyncIterable<StreamEvent>;
 }
 

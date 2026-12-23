@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Store } from "../store/store.js";
-import type { CatalogModel, ChatMessage, CompletionResult } from "../types.js";
+import type { CatalogModel, ChatMessage, CompletionResult, FinishReason } from "../types.js";
 import { cosine, type Embedder } from "./embeddings.js";
 
 export interface CacheLookup {
@@ -22,7 +22,7 @@ export interface CacheHit {
 
 export interface CachedCompletion {
   content: string;
-  finishReason: "stop" | "length";
+  finishReason: FinishReason;
   promptTokens: number;
   completionTokens: number;
   provider: string;

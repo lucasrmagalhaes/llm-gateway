@@ -504,6 +504,8 @@ class LiveStream {
           done = event;
           continue;
         }
+        // O gateway ainda recusa tools no pedido, então nenhum provedor emite chamada aqui.
+        if (event.type !== "delta") continue;
         this.raw += event.text;
         const visible = mode === "block" ? "" : redactor ? redactor.push(event.text) : event.text;
         if (visible) {
