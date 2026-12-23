@@ -1,6 +1,6 @@
 # Ferramentas (function calling): contrato de tradução
 
-> **Estado: proposta, ainda não implementada.** Hoje o gateway responde 400 (`tools_unsupported`) a um pedido com `tools`. Este documento define como ele vai traduzir ferramentas entre OpenAI, Anthropic, Gemini e Groq.
+> **Estado: implementado**, testado só com provedores simulados. Nenhuma linha desta tabela foi confirmada com uma chave real.
 
 O cliente fala sempre o formato Chat Completions da OpenAI. Cada adaptador traduz na ida e na volta. A documentação foi consultada em 2026-12-23, sem nenhuma chamada a modelo. O que ela não diz está em [O que não foi confirmado](#o-que-não-foi-confirmado).
 
@@ -13,6 +13,7 @@ O cliente fala sempre o formato Chat Completions da OpenAI. Cada adaptador tradu
 - [Motivo de parada](#motivo-de-parada)
 - [O que cada provedor não aceita](#o-que-cada-provedor-não-aceita)
 - [Regras do gateway](#regras-do-gateway)
+- [Decisões da implementação](#decisões-da-implementação)
 - [O que não foi confirmado](#o-que-não-foi-confirmado)
 - [Fontes](#fontes)
 
@@ -170,7 +171,7 @@ delta: {}, finish_reason: "tool_calls"
 4. Valores neutros não são erro: `n: 1`, `parallel_tool_calls: true`, `response_format: { type: "text" }` e campos `null`.
 5. Um campo que o gateway não conhece também dá 400. As exceções são `user`, que não muda a resposta, e `stream_options`, porque o uso de tokens já vem sempre no último pedaço.
 
-**Isto muda o que funciona hoje.** Um cliente que manda `temperature` para `claude-haiku-5-5` recebe 200 e o valor é descartado. Passa a receber 400. No Gemini acontece o mesmo. Quem não manda `temperature` não é afetado.
+**Isto mudou o que funcionava.** Um cliente que manda `temperature` para `claude-haiku-5-5` recebia 200 e o valor era descartado. Agora recebe 400. No Gemini acontece o mesmo. Quem não manda `temperature` não é afetado.
 
 ### Assinatura do Gemini
 
@@ -196,7 +197,7 @@ O histórico é traduzido do zero para cada provedor, então a conversa pode mud
 
 - **Na resposta:** os argumentos vão ao cliente como vieram, porque o contrato da OpenAI avisa que podem ser inválidos. Essa resposta não entra no cache.
 - **No histórico:** OpenAI e Groq recebem o texto como está. Anthropic e Gemini exigem objeto, então o texto vai dentro de `{ "INVALID_JSON": "..." }`.
-- **Na Groq:** o 400 com `failed_generation` é falha do modelo, não do cliente. Passa a tentar a reserva, sem contar para o disjuntor. Hoje um 400 encerra o pedido.
+- **Na Groq:** o 400 com `failed_generation` é falha do modelo, não do cliente. O gateway tenta a reserva, sem contar para o disjuntor. Os outros 400 encerram o pedido.
 
 ### Dados pessoais nos argumentos
 
@@ -206,6 +207,19 @@ Isso tem dois custos:
 
 - **No streaming**, com a redação ligada, os argumentos ficam retidos e saem de uma vez, no fim da resposta. Com `GUARDRAIL_MODE=off`, passam em fragmentos.
 - **A ferramenta recebe o marcador.** Uma função `enviar_email` recebe `[email]` no lugar do endereço. Quem precisa do dado real tem que desligar a redação.
+
+## Decisões da implementação
+
+Pontos que só apareceram ao escrever os adaptadores:
+
+- **`json_schema` fora da OpenAI e da Groq.** Só o schema é traduzido. `name` e `strict` não têm campo na Anthropic nem no Gemini. A `description` vai dentro do schema na Anthropic e não é enviada ao Gemini. Essa é a única informação que se perde sem erro. Sem `schema`, a Anthropic recusa o pedido.
+- **`strict` na Anthropic** exige `additionalProperties: false`. O gateway só acrescenta isso à ferramenta sem `parameters`. Nas outras, o schema vai como veio.
+- **`stop`** é limitado a 4 sequências para todos, inclusive o Gemini, que aceita 5. Assim o pedido serve em toda a cadeia.
+- **Gemini no stream.** As chamadas saem no fim da resposta, porque a assinatura pode vir numa parte separada. Uma assinatura solta fica com a primeira chamada.
+- **Tokens de raciocínio do Gemini** agora entram na saída e no custo. Antes ficavam de fora.
+- **Stream com chamada e sem motivo de parada** é tratado como falha do provedor, porque os argumentos podem estar cortados.
+- **`schema_enforcement_failed`**, da Anthropic, vira `length`.
+- **Cache.** O semântico fica fora dos pedidos com `tools`, e uma resposta com `content_filter` não é gravada em nenhum dos dois.
 
 ## O que não foi confirmado
 
@@ -218,6 +232,7 @@ A documentação não responde a estes pontos. A última coluna é o que o adapt
 | Anthropic | tamanho máximo do `id` e quantidade máxima de ferramentas | repassa a recusa |
 | Gemini | se o `gemini-3.5-flash-lite` exige a assinatura; a página fala em "Gemini 3" | trata como exigida |
 | Gemini | em que pedaço do stream vem a assinatura | lê em qualquer parte, inclusive de texto vazio |
+| Gemini | se a assinatura continua válida quando a redação troca um argumento | envia assim mesmo; uma recusa volta como `upstream_rejected` |
 | Gemini | palavras-chave aceitas em `parametersJsonSchema` | repassa o schema sem mexer |
 | Groq | se os argumentos chegam inteiros ou em fragmentos | junta por `index`, serve para os dois |
 | Groq | efeito de `strict` em ferramentas | repassa |
