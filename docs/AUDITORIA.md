@@ -1,6 +1,6 @@
 # Auditoria do repositório
 
-Leitura feita como um tech lead avaliando uma candidatura a AI Engineer: README, estrutura, testes, CI, código e a honestidade dos números. Data: 04/12/2026.
+Leitura feita nesta ordem: README, estrutura, testes, CI, código e a honestidade dos números. Data: 04/12/2026.
 
 ## Linha de base
 
@@ -23,7 +23,7 @@ Não encontrei segredo, `.env`, dado pessoal sensível nem dado de empresa no re
 
 ## Problemas, por ordem de impacto
 
-O README atual confessa vários defeitos em vez de corrigi-los. Para quem avalia, defeito conhecido e barato de corrigir pesa mais do que funcionalidade ausente.
+O README atual confessa vários defeitos em vez de corrigi-los. Para quem lê, defeito conhecido e barato de corrigir pesa mais do que funcionalidade ausente.
 
 ### P0. Correção e segurança
 

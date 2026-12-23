@@ -308,7 +308,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 ## Testes e CI
 
 ```bash
-npm test               # 220 testes, sem rede externa
+npm test               # 219 testes, sem rede externa
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
