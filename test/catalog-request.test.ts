@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { Catalog } from "../src/catalog.js";
+import { createAnthropicProvider } from "../src/providers/anthropic.js";
+import { createGeminiProvider } from "../src/providers/gemini.js";
+import { createGroqProvider } from "../src/providers/groq.js";
+import type { FetchImpl } from "../src/providers/http.js";
+import { createOpenAIProvider } from "../src/providers/openai.js";
+import { BreakerRegistry } from "../src/routing/circuit-breaker.js";
+import { completeWithFallback } from "../src/routing/router.js";
+import type { Provider } from "../src/types.js";
+
+/** Corpo que o gateway manda ao provedor para cada modelo do catálogo padrão. */
+async function bodyFor(modelId: string): Promise<Record<string, unknown>> {
+  let body: Record<string, unknown> = {};
+  const fetchImpl: FetchImpl = async (_url, init) => {
+    body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+        content: [
+          { type: "thinking", thinking: "rascunho" },
+          { type: "text", text: "ok" },
+        ],
+        candidates: [{ content: { parts: [{ text: "ok" }] } }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const providers = new Map<string, Provider>([
+    ["openai", createOpenAIProvider({ apiKey: "k", baseUrl: "https://api.openai.com/v1", fetchImpl })],
+    ["anthropic", createAnthropicProvider({ apiKey: "k", fetchImpl })],
+    ["gemini", createGeminiProvider({ apiKey: "k", fetchImpl })],
+    ["groq", createGroqProvider({ apiKey: "k", baseUrl: "https://api.groq.com/openai/v1", fetchImpl })],
+  ]);
+  const model = new Catalog().get(modelId);
+  if (!model) throw new Error(`${modelId} fora do catalogo`);
+  const routed = await completeWithFallback({
+    requested: model,
+    chain: [model],
+    messages: [{ role: "user", content: "oi" }],
+    temperature: 0,
+    maxTokens: 256,
+    providers,
+    breakers: new BreakerRegistry(5, 1000, Date.now),
+    timeoutMs: 1000,
+  });
+  expect(routed.result.content).toBe("ok");
+  return body;
+}
+
+describe("corpo enviado aos modelos do catalogo padrao", () => {
+  it("gpt-6-luna recebe max_completion_tokens e raciocinio desligado", async () => {
+    const body = await bodyFor("gpt-6-luna");
+    expect(body).toMatchObject({
+      model: "gpt-6-luna",
+      max_completion_tokens: 256,
+      reasoning_effort: "none",
+      temperature: 0,
+    });
+    expect(body).not.toHaveProperty("max_tokens");
+  });
+
+  it("claude-haiku-5-5 nao recebe temperature e vai com thinking desligado", async () => {
+    const body = await bodyFor("claude-haiku-5-5");
+    expect(body).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 256, thinking: { type: "disabled" } });
+    expect(body).not.toHaveProperty("temperature");
+  });
+
+  it("gemini-3.5-flash-lite recebe os limites em generationConfig", async () => {
+    const body = await bodyFor("gemini-3.5-flash-lite");
+    expect(body.generationConfig).toEqual({ temperature: 0, maxOutputTokens: 256 });
+  });
+
+  it("gpt-oss-120b vai com o id da Groq e raciocinio baixo", async () => {
+    const body = await bodyFor("gpt-oss-120b");
+    expect(body).toMatchObject({
+      model: "openai/gpt-oss-120b",
+      max_tokens: 256,
+      reasoning_effort: "low",
+      temperature: 0,
+    });
+  });
+
+  it("nenhum modelo aposentado volta ao catalogo padrao", () => {
+    const retired = ["gpt-4o-mini", "gemini-2.0-flash", "claude-3-5-haiku-latest", "llama-3.3-70b-versatile"];
+    const upstream = new Catalog().list().map((model) => model.upstreamModel);
+    expect(upstream.filter((id) => retired.includes(id))).toEqual([]);
+  });
+});

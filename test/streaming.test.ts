@@ -135,10 +135,10 @@ describe("streaming", () => {
     const upstreams = fakeUpstreams({ openai: () => new Response(body(), { status: 200 }) });
     const app = track(await createApp({ OPENAI_API_KEY: "chave-falsa" }, { fetchImpl: upstreams.fetchImpl }));
 
-    const stream = parseStream((await postChat(app, ask("gpt-4o-mini", "diga ola"))).body);
+    const stream = parseStream((await postChat(app, ask("gpt-6-luna", "diga ola"))).body);
     expect(stream.content).toBe("Olá, mundo");
     expect(stream.last?.usage).toEqual({ prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 });
-    expect(stream.gateway?.cost_usd).toBeCloseTo(0.00045, 9);
+    expect(stream.gateway?.cost_usd).toBeCloseTo(0.00035, 9);
     expect(upstreams.calls[0]?.body).toMatchObject({ stream: true, stream_options: { include_usage: true } });
     expect(upstreams.calls[0]?.headers.get("accept")).toBe("text/event-stream");
   });
@@ -156,7 +156,7 @@ describe("streaming", () => {
         ]),
     });
     const app = track(await createApp({ ANTHROPIC_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
-    const stream = parseStream((await postChat(app, ask("claude-3-5-haiku", "oi"))).body);
+    const stream = parseStream((await postChat(app, ask("claude-haiku-5-5", "oi"))).body);
     expect(stream.content).toBe("resposta da anthropic");
     expect(stream.last).toMatchObject({
       choices: [{ finish_reason: "length" }],
@@ -176,7 +176,7 @@ describe("streaming", () => {
       gemini: () => sseResponse([part("resposta "), part("do gemini", { finishReason: "STOP" })]),
     });
     const app = track(await createApp({ GEMINI_API_KEY: "g" }, { fetchImpl: upstreams.fetchImpl }));
-    const stream = parseStream((await postChat(app, ask("gemini-2.0-flash", "oi"))).body);
+    const stream = parseStream((await postChat(app, ask("gemini-3.5-flash-lite", "oi"))).body);
     expect(stream.content).toBe("resposta do gemini");
     expect(stream.last?.usage).toMatchObject({ prompt_tokens: 4, completion_tokens: 2 });
     expect(upstreams.calls[0]?.url).toContain(":streamGenerateContent?alt=sse");
@@ -191,17 +191,17 @@ describe("streaming", () => {
     const app = track(
       await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
     );
-    const response = await postChat(app, ask("gpt-4o-mini", "oi"));
+    const response = await postChat(app, ask("gpt-6-luna", "oi"));
     expect(response.headers["x-gateway-provider"]).toBe("gemini");
     const stream = parseStream(response.body);
     expect(stream.content).toBe("reserva");
     expect(stream.last?.gateway).toMatchObject({
       fellback: true,
-      attempts: ["gpt-4o-mini:error", "gemini-2.0-flash:ok"],
+      attempts: ["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"],
     });
     // Sem contagem do provedor, o uso é estimado. E resposta de reserva não entra no cache.
     expect(stream.usage?.completion_tokens).toBe(2);
-    await postChat(app, ask("gpt-4o-mini", "oi"));
+    await postChat(app, ask("gpt-6-luna", "oi"));
     expect(upstreams.calls.filter((call) => call.upstream === "openai")).toHaveLength(2);
   });
 
@@ -213,7 +213,7 @@ describe("streaming", () => {
         { fetchImpl: upstreams.fetchImpl },
       ),
     );
-    const response = await postChat(app, ask("gpt-4o-mini", "oi"));
+    const response = await postChat(app, ask("gpt-6-luna", "oi"));
     expect(response.statusCode).toBe(503);
     expect(response.headers["content-type"]).toContain("application/json");
     expect(response.json().error.code).toBe("providers_unavailable");
@@ -240,7 +240,7 @@ describe("streaming", () => {
     const app = track(
       await createApp({ OPENAI_API_KEY: "a", CIRCUIT_FAILURE_THRESHOLD: "1" }, { fetchImpl: upstreams.fetchImpl }),
     );
-    const response = await postChat(app, ask("gpt-4o-mini", "oi"));
+    const response = await postChat(app, ask("gpt-6-luna", "oi"));
     expect(response.statusCode).toBe(200);
     const stream = parseStream(response.body);
     expect(stream.content).toBe("comeco da resposta ");
@@ -254,7 +254,7 @@ describe("streaming", () => {
     expect(snapshot).toMatchObject({ requests: 1, errors: 1 });
     expect(snapshot.providers.openai.circuit).toBe("open");
     // Nada foi gravado no cache: o pedido seguinte nao acerta (e encontra o circuito aberto).
-    const next = await postChat(app, ask("gpt-4o-mini", "oi"));
+    const next = await postChat(app, ask("gpt-6-luna", "oi"));
     expect(next.headers["x-gateway-cache"]).not.toBe("exact");
   });
 
@@ -266,7 +266,7 @@ describe("streaming", () => {
       });
     };
     const app = track(await createApp({ OPENAI_API_KEY: "a", PROVIDER_TIMEOUT_MS: "40" }, { fetchImpl }));
-    const stream = parseStream((await postChat(app, ask("gpt-4o-mini", "oi"))).body);
+    const stream = parseStream((await postChat(app, ask("gpt-6-luna", "oi"))).body);
     expect(stream.content).toBe("primeiro pedaco");
     expect(String(stream.error?.message)).toContain("Tempo esgotado");
   });
@@ -276,7 +276,7 @@ describe("streaming", () => {
       openai: () => sseResponse(openAiSse(["escreva para ana.sil", "va@exam", "ple.com e pronto. ", "x".repeat(120)])),
     });
     const app = track(await createApp({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
-    const response = await postChat(app, ask("gpt-4o-mini", "qual o contato"));
+    const response = await postChat(app, ask("gpt-6-luna", "qual o contato"));
     const stream = parseStream(response.body);
     expect(response.body).not.toContain("va@exam");
     expect(response.body).not.toContain("ana.sil");
@@ -291,7 +291,7 @@ describe("streaming", () => {
     const app = track(
       await createApp({ OPENAI_API_KEY: "a", GUARDRAIL_MODE: "block" }, { fetchImpl: upstreams.fetchImpl }),
     );
-    const response = await postChat(app, ask("gpt-4o-mini", "qual o cpf"));
+    const response = await postChat(app, ask("gpt-6-luna", "qual o cpf"));
     expect(response.body).not.toContain("529");
     expect(parseStream(response.body).content).toBe("A resposta foi retida porque continha dado sensivel.");
   });
@@ -317,7 +317,7 @@ describe("streaming", () => {
       method: "POST",
       headers: { authorization: `Bearer ${DEMO_KEY}`, "content-type": "application/json" },
     });
-    client.end(JSON.stringify(ask("gpt-4o-mini", "oi")));
+    client.end(JSON.stringify(ask("gpt-6-luna", "oi")));
     const received = await new Promise<string>((resolve) => {
       client.on("response", (response) => {
         let text = "";
@@ -364,7 +364,7 @@ describe("desconexao antes do primeiro pedaco", () => {
         headers: { authorization: `Bearer ${DEMO_KEY}`, "content-type": "application/json" },
       });
       client.on("error", () => undefined);
-      client.end(JSON.stringify(ask("gpt-4o-mini", "oi")));
+      client.end(JSON.stringify(ask("gpt-6-luna", "oi")));
       await expect.poll(() => called.length, { timeout: 2000 }).toBe(1);
       client.destroy();
 

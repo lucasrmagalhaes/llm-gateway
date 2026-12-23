@@ -30,6 +30,7 @@ function anthropicRequest(apiKey: string, call: ProviderCall, stream: boolean) {
     url: ANTHROPIC_URL,
     headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
     body: {
+      ...call.upstreamParams,
       model: call.model,
       max_tokens: call.maxTokens,
       temperature: call.temperature,

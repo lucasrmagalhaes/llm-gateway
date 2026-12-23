@@ -1,6 +1,6 @@
 # Auditoria do repositório
 
-Leitura feita como um tech lead avaliando uma candidatura a AI Engineer: README, estrutura, testes, CI, código e a honestidade dos números. Data: 04/12/2026.
+Leitura feita nesta ordem: README, estrutura, testes, CI, código e a honestidade dos números. Data: 04/12/2026.
 
 ## Linha de base
 
@@ -23,7 +23,7 @@ Não encontrei segredo, `.env`, dado pessoal sensível nem dado de empresa no re
 
 ## Problemas, por ordem de impacto
 
-O README atual confessa vários defeitos em vez de corrigi-los. Para quem avalia, defeito conhecido e barato de corrigir pesa mais do que funcionalidade ausente.
+O README atual confessa vários defeitos em vez de corrigi-los. Para quem lê, defeito conhecido e barato de corrigir pesa mais do que funcionalidade ausente.
 
 ### P0. Correção e segurança
 
@@ -148,7 +148,24 @@ Estado ao fim da terceira rodada: 192 testes passam (1 pulado, Redis), 95,3% de 
 
 - **Não validado nesta máquina:** Dockerfile, Compose e devcontainer (sem Docker), `Makefile` (sem `make`), o teste do store Redis (sem Redis) e o workflow do GitHub Actions. Foram revisados por leitura.
 - **Adaptadores sem validação real.** O streaming e o caminho comum dos quatro provedores foram testados só com respostas simuladas. O primeiro uso com chave real pode revelar diferença de formato.
-- **Catálogo padrão** continua com IDs e preços antigos. Agora dá para corrigir por arquivo, mas a tabela embutida não foi atualizada, porque não há como conferir sem chamada real.
+- **Catálogo padrão** continua com IDs e preços antigos. Agora dá para corrigir por arquivo, mas a tabela embutida não foi atualizada, porque não há como conferir sem chamada real. *Atualização de 23/12/2026: resolvido pela documentação dos provedores, ver a seção seguinte.*
 - **Tools, embedder neural e deduplicação de pedidos em voo** seguem no roadmap.
 - **Máquina compartilhada.** O benchmark rodou numa VM com outros jobs pesados em paralelo. Custo e acerto de cache são determinísticos. As latências variam entre execuções.
 - **Nota sobre o ambiente:** o shell da máquina de auditoria tinha uma `GEMINI_API_KEY` definida. Um teste manual de `npm run dev` com o modelo `auto` fez uma chamada real ao Gemini, que respondeu com erro e caiu no mock. Nenhum número publicado depende disso: testes, benchmark e avaliação rodam com ambiente explícito e sem chave. A chave não está no repositório.
+
+## Revisão de 23/12/2026: catálogo padrão
+
+Dos quatro modelos reais do catálogo, três já tinham saído do ar (`gemini-2.0-flash`, `claude-3-5-haiku` e `llama-3.3-70b-versatile`), e o `gpt-4o-mini` sai em 14/01/2027. Com chave real, o gateway padrão ficaria sem nenhum modelo.
+
+Trocar só o ID não bastava, porque os modelos novos recusam campos que o gateway sempre mandava:
+
+| Antes | Agora | O que mudou no pedido ao provedor |
+|---|---|---|
+| `gpt-4o-mini` | `gpt-6-luna` | `max_completion_tokens` no lugar de `max_tokens`, e `reasoning_effort: none`, porque com raciocínio ligado o modelo recusa `temperature` |
+| `claude-3-5-haiku` | `claude-haiku-5-5` | Sem `temperature`, que o modelo recusa fora do padrão, e `thinking` desligado, porque ele conta no limite de saída |
+| `gemini-2.0-flash` | `gemini-3.5-flash-lite` | Nada |
+| `llama-3.3-70b` | `gpt-oss-120b` | `reasoning_effort: low` |
+
+O catálogo ganhou dois campos opcionais, `acceptsTemperature` e `upstreamParams`, que também valem em `GATEWAY_CATALOG_FILE`. Os IDs antigos agora voltam 400 `unknown_model`.
+
+**Não verificado:** nenhuma chamada com chave real foi feita. Os testes conferem o corpo enviado a cada provedor contra a documentação.

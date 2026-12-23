@@ -30,9 +30,9 @@ describe("metricas", () => {
         redactions: 2,
         redactionTypes: { email: 1, cpf: 1 },
         attempts: [
-          { provider: "openai", modelId: "gpt-4o-mini", outcome: "error", latencyMs: 5 },
-          { provider: "groq", modelId: "llama-3.3-70b", outcome: "skipped_unconfigured", latencyMs: 0 },
-          { provider: "gemini", modelId: "gemini-2.0-flash", outcome: "ok", latencyMs: 9 },
+          { provider: "openai", modelId: "gpt-6-luna", outcome: "error", latencyMs: 5 },
+          { provider: "groq", modelId: "gpt-oss-120b", outcome: "skipped_unconfigured", latencyMs: 0 },
+          { provider: "gemini", modelId: "gemini-3.5-flash-lite", outcome: "ok", latencyMs: 9 },
         ],
       }),
     );
@@ -93,11 +93,11 @@ describe("metricas", () => {
 
   it("separa pedidos, tokens e custo por modelo, e so conta token de chamada ao provedor", () => {
     const metrics = new Metrics();
-    metrics.record(event({ model: "gpt-4o-mini", promptTokens: 100, completionTokens: 40, costNano: 3_000 }));
-    metrics.record(event({ model: "gpt-4o-mini", promptTokens: 10, completionTokens: 5, costNano: 500 }));
+    metrics.record(event({ model: "gpt-6-luna", promptTokens: 100, completionTokens: 40, costNano: 3_000 }));
+    metrics.record(event({ model: "gpt-6-luna", promptTokens: 10, completionTokens: 5, costNano: 500 }));
     metrics.record(
       event({
-        model: "gpt-4o-mini",
+        model: "gpt-6-luna",
         cache: "exact",
         promptTokens: 100,
         completionTokens: 40,
@@ -109,13 +109,13 @@ describe("metricas", () => {
     metrics.record(event({ ok: false, provider: "none", costNano: 0, attempts: [] }));
 
     expect(metrics.snapshot({}).models).toEqual({
-      "gpt-4o-mini": { requests: 3, inputTokens: 110, outputTokens: 45, costUsd: 0.0000035 },
+      "gpt-6-luna": { requests: 3, inputTokens: 110, outputTokens: 45, costUsd: 0.0000035 },
       mock: { requests: 1, inputTokens: 7, outputTokens: 3, costUsd: 0.000001 },
     });
     const text = metrics.prometheus({});
-    expect(text).toContain('llm_gateway_model_requests_total{model="gpt-4o-mini"} 3\n');
-    expect(text).toContain('llm_gateway_tokens_total{model="gpt-4o-mini",direction="input"} 110\n');
-    expect(text).toContain('llm_gateway_tokens_total{model="gpt-4o-mini",direction="output"} 45\n');
+    expect(text).toContain('llm_gateway_model_requests_total{model="gpt-6-luna"} 3\n');
+    expect(text).toContain('llm_gateway_tokens_total{model="gpt-6-luna",direction="input"} 110\n');
+    expect(text).toContain('llm_gateway_tokens_total{model="gpt-6-luna",direction="output"} 45\n');
     expect(text).toContain('llm_gateway_model_cost_usd_total{model="mock"} 0.000001\n');
   });
 

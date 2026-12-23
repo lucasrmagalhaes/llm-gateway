@@ -80,7 +80,7 @@ sequenceDiagram
   participant A as OpenAI
   participant B as Gemini
 
-  C->>G: POST /v1/chat/completions com gpt-4o-mini
+  C->>G: POST /v1/chat/completions com gpt-6-luna
   G->>G: chave, limite, guardrails, cache e reserva de orçamento
   G->>A: chat completions
   A--xG: 503
@@ -308,7 +308,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 ## Testes e CI
 
 ```bash
-npm test               # 192 testes, sem rede externa
+npm test               # 219 testes, sem rede externa
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -331,7 +331,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 ## Limitações conhecidas
 
 - **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido, resposta e eventos de streaming dos quatro provedores é testado com respostas simuladas, escritas a partir da documentação. O formato de saída é validado com o SDK oficial da OpenAI, mas o de entrada de cada provedor só será confirmado com uma chave real.
-- **Catálogo padrão desatualizado.** A tabela em `src/catalog.ts` traz modelos e preços de referência de quando o projeto começou. O `claude-3-5-haiku` e o `gemini-2.0-flash` já foram aposentados pelos provedores. Antes de usar chave real, corrija IDs e preços com `GATEWAY_CATALOG_FILE`.
+- **Catálogo conferido só na documentação.** Os IDs, os preços e os parâmetros de cada modelo em `src/catalog.ts` foram conferidos na documentação dos provedores em 23/12/2026, sem chamada com chave real. OpenAI e Anthropic cobram mais em prompts longos, e a estimativa de custo não separa essa faixa. Quando um modelo sair do ar, corrija a entrada com `GATEWAY_CATALOG_FILE`.
 - **Sem tools nem `n` maior que 1.** Respondem 400.
 - **Parâmetros de amostragem ignorados.** Só `temperature` e o limite de tokens chegam ao provedor. `top_p`, `stop`, `response_format`, `seed` e os demais campos são aceitos e descartados em silêncio, e partes de conteúdo que não são texto (imagens) também.
 - **Streaming com redação atrasa o fim da resposta** em até 48 caracteres, e uma resposta curta sai em um pedaço só. Um email com mais de 48 caracteres antes do fim do domínio pode ter o começo liberado.
@@ -344,7 +344,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 
 ## Roadmap
 
-1. Teste de contrato opcional contra as APIs reais, rodado só quando houver chave, e atualização do catálogo padrão.
+1. Teste de contrato opcional contra as APIs reais, rodado só quando houver chave, para confirmar o catálogo padrão.
 2. Tools (function calling) com tradução entre os formatos dos provedores, e repasse de `top_p`, `stop` e `response_format`.
 3. Embedder neural atrás da interface `Embedder`, medido com `npm run eval:semantic`.
 4. Deduplicação de pedidos idênticos em voo.

@@ -38,25 +38,25 @@ describe("roteamento com provedores falsos", () => {
     });
     const app = track(await createApp({ OPENAI_API_KEY: "chave-falsa" }, { fetchImpl: upstreams.fetchImpl }));
 
-    const first = await postChat(app, { model: "gpt-4o-mini", ...question("diga ola") });
+    const first = await postChat(app, { model: "gpt-6-luna", ...question("diga ola") });
     expect(first.statusCode).toBe(200);
     expect(first.json().gateway).toMatchObject({ provider: "openai", fellback: false, cache: "miss" });
-    // 1000 tokens a 0,15 e 500 a 0,60 por milhao.
-    expect(first.json().gateway.cost_usd).toBeCloseTo(0.00045, 9);
-    expect((await budget(app)).spentUsd).toBeCloseTo(0.00045, 9);
+    // 1000 tokens a 0,10 e 500 a 0,50 por milhao.
+    expect(first.json().gateway.cost_usd).toBeCloseTo(0.00035, 9);
+    expect((await budget(app)).spentUsd).toBeCloseTo(0.00035, 9);
     expect(upstreams.calls[0]?.headers.get("authorization")).toBe("Bearer chave-falsa");
 
-    const second = await postChat(app, { model: "gpt-4o-mini", ...question("diga ola") });
+    const second = await postChat(app, { model: "gpt-6-luna", ...question("diga ola") });
     expect(second.json().gateway.cache).toBe("exact");
     expect(upstreams.calls).toHaveLength(1);
-    expect((await budget(app)).spentUsd).toBeCloseTo(0.00045, 9);
+    expect((await budget(app)).spentUsd).toBeCloseTo(0.00035, 9);
   });
 
   it("aceita max_completion_tokens e o papel developer, como os SDKs atuais enviam", async () => {
     const upstreams = fakeUpstreams({ openai: () => openAiReply("ok") });
     const app = track(await createApp({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
     const response = await postChat(app, {
-      model: "gpt-4o-mini",
+      model: "gpt-6-luna",
       max_completion_tokens: 77,
       messages: [
         { role: "developer", content: "seja breve" },
@@ -65,7 +65,7 @@ describe("roteamento com provedores falsos", () => {
     });
     expect(response.statusCode).toBe(200);
     expect(upstreams.calls[0]?.body).toMatchObject({
-      max_tokens: 77,
+      max_completion_tokens: 77,
       messages: [
         { role: "system", content: "seja breve" },
         { role: "user", content: "oi" },
@@ -82,18 +82,18 @@ describe("roteamento com provedores falsos", () => {
       await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
     );
 
-    const response = await postChat(app, { model: "gpt-4o-mini", ...question("resuma") });
+    const response = await postChat(app, { model: "gpt-6-luna", ...question("resuma") });
     expect(response.statusCode).toBe(200);
     expect(response.json().choices[0].message.content).toBe("resposta da reserva");
     expect(response.json().gateway).toMatchObject({
       provider: "gemini",
-      served_model: "gemini-2.0-flash",
+      served_model: "gemini-3.5-flash-lite",
       fellback: true,
     });
-    expect(response.json().gateway.attempts).toEqual(["gpt-4o-mini:error", "gemini-2.0-flash:ok"]);
-    expect(response.json().model).toBe("gemini-2.0-flash");
+    expect(response.json().gateway.attempts).toEqual(["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"]);
+    expect(response.json().model).toBe("gemini-3.5-flash-lite");
 
-    await postChat(app, { model: "gpt-4o-mini", ...question("resuma") });
+    await postChat(app, { model: "gpt-6-luna", ...question("resuma") });
     expect(upstreams.calls.filter((call) => call.upstream === "openai")).toHaveLength(2);
   });
 
@@ -106,7 +106,7 @@ describe("roteamento com provedores falsos", () => {
       await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
     );
 
-    const response = await postChat(app, { model: "gpt-4o-mini", ...question("oi") }, { "x-gateway-fallback": "off" });
+    const response = await postChat(app, { model: "gpt-6-luna", ...question("oi") }, { "x-gateway-fallback": "off" });
     expect(response.statusCode).toBe(503);
     expect(response.json().error.code).toBe("providers_unavailable");
     expect(upstreams.calls.map((call) => call.upstream)).toEqual(["openai"]);
@@ -122,7 +122,7 @@ describe("roteamento com provedores falsos", () => {
       await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
     );
 
-    const response = await postChat(app, { model: "gpt-4o-mini", ...question("oi") });
+    const response = await postChat(app, { model: "gpt-6-luna", ...question("oi") });
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe("upstream_rejected");
     expect(response.json().error.message).toContain("max_tokens invalido");
@@ -140,7 +140,7 @@ describe("roteamento com provedores falsos", () => {
         { fetchImpl: upstreams.fetchImpl },
       ),
     );
-    const response = await postChat(app, { model: "gpt-4o-mini", ...question("oi") });
+    const response = await postChat(app, { model: "gpt-6-luna", ...question("oi") });
     expect(response.json().gateway.provider).toBe("gemini");
     const health = await app.inject({ method: "GET", url: "/health" });
     expect(health.json().providers.openai.circuit).toBe("closed");
@@ -159,13 +159,13 @@ describe("roteamento com provedores falsos", () => {
         { fetchImpl: upstreams.fetchImpl, clock: () => now },
       ),
     );
-    const ask = (text: string) => postChat(app, { model: "gpt-4o-mini", ...question(text) });
+    const ask = (text: string) => postChat(app, { model: "gpt-6-luna", ...question(text) });
     const openaiCalls = () => upstreams.calls.filter((call) => call.upstream === "openai").length;
 
     await ask("um");
     await ask("dois");
     const skipped = await ask("tres");
-    expect(skipped.json().gateway.attempts).toEqual(["gpt-4o-mini:skipped_circuit_open", "gemini-2.0-flash:ok"]);
+    expect(skipped.json().gateway.attempts).toEqual(["gpt-6-luna:skipped_circuit_open", "gemini-3.5-flash-lite:ok"]);
     expect(openaiCalls()).toBe(2);
 
     now += 30_000;
@@ -189,13 +189,13 @@ describe("roteamento com provedores falsos", () => {
         { fetchImpl: upstreams.fetchImpl, clock: () => now },
       ),
     );
-    const ask = (text: string) => postChat(app, { model: "gpt-4o-mini", ...question(text) });
+    const ask = (text: string) => postChat(app, { model: "gpt-6-luna", ...question(text) });
 
     await ask("abre o circuito");
     now += 1_000;
     status = 401;
     const probe = await ask("sonda com chave invalida");
-    expect(probe.json().gateway.attempts).toEqual(["gpt-4o-mini:error", "gemini-2.0-flash:ok"]);
+    expect(probe.json().gateway.attempts).toEqual(["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"]);
 
     status = 200;
     const next = await ask("sonda seguinte");
@@ -217,7 +217,7 @@ describe("roteamento com provedores falsos", () => {
         { fetchImpl: upstreams.fetchImpl },
       ),
     );
-    const response = await postChat(app, { model: "gpt-4o-mini", ...question("demora") });
+    const response = await postChat(app, { model: "gpt-6-luna", ...question("demora") });
     expect(response.json().gateway.provider).toBe("gemini");
     const stats = await app.inject({ method: "GET", url: "/v1/gateway/stats" });
     expect(stats.json().providers.openai.errors).toBe(1);
@@ -239,7 +239,7 @@ describe("roteamento com provedores falsos", () => {
     it("nao usa o mock como reserva de um modelo real", async () => {
       const upstreams = fakeUpstreams({ openai: () => upstreamError(503) });
       const app = track(await createApp({ ...production, OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
-      const response = await postChat(app, { model: "gpt-4o-mini", ...question("oi") });
+      const response = await postChat(app, { model: "gpt-6-luna", ...question("oi") });
       expect(response.statusCode).toBe(503);
       expect(response.json().error.code).toBe("providers_unavailable");
     });

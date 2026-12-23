@@ -280,10 +280,10 @@ x-ratelimit-remaining-requests: 594
     "semantic_score": null,
     "fellback": false,
     "attempts": [
-      "gemini-2.0-flash:skipped_unconfigured",
-      "llama-3.3-70b:skipped_unconfigured",
-      "gpt-4o-mini:skipped_unconfigured",
-      "claude-3-5-haiku:skipped_unconfigured",
+      "gemini-3.5-flash-lite:skipped_unconfigured",
+      "gpt-oss-120b:skipped_unconfigured",
+      "gpt-6-luna:skipped_unconfigured",
+      "claude-haiku-5-5:skipped_unconfigured",
       "mock:ok"
     ],
     "cost_usd": 0.0000065,
@@ -468,14 +468,14 @@ content-type: application/json; charset=utf-8
       "fallbacks": []
     },
     {
-      "id": "gpt-4o-mini",
+      "id": "gpt-6-luna",
       "object": "model",
       "owned_by": "openai",
       "description": "OpenAI, com fallback para Gemini, Groq, Anthropic e mock.",
       "fallbacks": [
-        "gemini-2.0-flash",
-        "llama-3.3-70b",
-        "claude-3-5-haiku",
+        "gemini-3.5-flash-lite",
+        "gpt-oss-120b",
+        "claude-haiku-5-5",
         "mock"
       ]
     },
@@ -485,10 +485,10 @@ content-type: application/json; charset=utf-8
       "owned_by": "virtual",
       "description": "Escolhe o primeiro provedor configurado e saudavel, mock por ultimo.",
       "fallbacks": [
-        "gemini-2.0-flash",
-        "llama-3.3-70b",
-        "gpt-4o-mini",
-        "claude-3-5-haiku",
+        "gemini-3.5-flash-lite",
+        "gpt-oss-120b",
+        "gpt-6-luna",
+        "claude-haiku-5-5",
         "mock"
       ]
     }
@@ -706,7 +706,7 @@ Aqui a OpenAI e o Gemini são **simulados** por um `fetch` injetado: a OpenAI re
 curl -si http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-demo-lucas" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"o que e um disjuntor?"}]}'
+  -d '{"model":"gpt-6-luna","messages":[{"role":"user","content":"o que e um disjuntor?"}]}'
 ```
 
 ```http
@@ -714,7 +714,7 @@ HTTP/1.1 200 OK
 content-type: application/json; charset=utf-8
 x-gateway-provider: gemini
 x-gateway-cache: miss
-x-gateway-cost-usd: 0.0000036
+x-gateway-cost-usd: 0.0000186
 x-gateway-cost-saved-usd: 0
 x-ratelimit-limit-requests: 600
 x-ratelimit-remaining-requests: 599
@@ -723,7 +723,7 @@ x-ratelimit-remaining-requests: 599
   "id": "chatcmpl-<uuid>",
   "object": "chat.completion",
   "created": "<epoch>",
-  "model": "gemini-2.0-flash",
+  "model": "gemini-3.5-flash-lite",
   "choices": [
     {
       "index": 0,
@@ -741,17 +741,17 @@ x-ratelimit-remaining-requests: 599
   },
   "gateway": {
     "provider": "gemini",
-    "requested_model": "gpt-4o-mini",
-    "served_model": "gemini-2.0-flash",
-    "upstream_model": "gemini-2.0-flash",
+    "requested_model": "gpt-6-luna",
+    "served_model": "gemini-3.5-flash-lite",
+    "upstream_model": "gemini-3.5-flash-lite",
     "cache": "miss",
     "semantic_score": null,
     "fellback": true,
     "attempts": [
-      "gpt-4o-mini:error",
-      "gemini-2.0-flash:ok"
+      "gpt-6-luna:error",
+      "gemini-3.5-flash-lite:ok"
     ],
-    "cost_usd": 0.0000036,
+    "cost_usd": 0.0000186,
     "cost_saved_usd": 0,
     "latency_ms": "<ms>",
     "redactions": 0,
@@ -769,7 +769,7 @@ curl -sNi http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-demo-lucas" \
   -H "x-gateway-fallback: off" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gemini-2.0-flash","stream":true,"messages":[{"role":"user","content":"o que e um disjuntor?"}]}'
+  -d '{"model":"gemini-3.5-flash-lite","stream":true,"messages":[{"role":"user","content":"o que e um disjuntor?"}]}'
 ```
 
 ```http
@@ -780,13 +780,13 @@ x-gateway-cache: miss
 x-ratelimit-limit-requests: 600
 x-ratelimit-remaining-requests: 599
 
-data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-2.0-flash","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-3.5-flash-lite","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
 
-data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-2.0-flash","choices":[{"index":0,"delta":{"content":"Um disjuntor interro"},"finish_reason":null}]}
+data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-3.5-flash-lite","choices":[{"index":0,"delta":{"content":"Um disjuntor interro"},"finish_reason":null}]}
 
-data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-2.0-flash","choices":[{"index":0,"delta":{"content":"mpe as chamadas a um serviço que está fal"},"finish_reason":null}]}
+data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-3.5-flash-lite","choices":[{"index":0,"delta":{"content":"mpe as chamadas a um serviço que está fal"},"finish_reason":null}]}
 
-data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-2.0-flash","choices":[{"index":0,"delta":{"content":"hando, para ele não ser sobrecarregado enquanto "},"finish_reason":null}]}
+data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch>","model":"gemini-3.5-flash-lite","choices":[{"index":0,"delta":{"content":"hando, para ele não ser sobrecarregado enquanto "},"finish_reason":null}]}
 
 data: {"error":{"message":"Falha de rede no provedor gemini.","type":"api_error","code":"upstream_stream_error"}}
 ```

@@ -77,6 +77,6 @@ describe("compatibilidade com o SDK oficial da OpenAI", () => {
 
   it("lista os modelos", async () => {
     const models = await client.models.list();
-    expect(models.data.map((model) => model.id)).toEqual(expect.arrayContaining(["mock", "auto", "gpt-4o-mini"]));
+    expect(models.data.map((model) => model.id)).toEqual(expect.arrayContaining(["mock", "auto", "gpt-6-luna"]));
   });
 });

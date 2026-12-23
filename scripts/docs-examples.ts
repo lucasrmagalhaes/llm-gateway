@@ -349,7 +349,7 @@ async function simulatedProviders(): Promise<Section[]> {
       blocks: [
         await run(app, {
           path: "/v1/chat/completions",
-          body: { model: "gpt-4o-mini", messages: [{ role: "user", content: "o que e um disjuntor?" }] },
+          body: { model: "gpt-6-luna", messages: [{ role: "user", content: "o que e um disjuntor?" }] },
         }),
       ],
     },
@@ -369,7 +369,7 @@ async function simulatedProviders(): Promise<Section[]> {
         path: "/v1/chat/completions",
         headers: { "x-gateway-fallback": "off" },
         body: {
-          model: "gemini-2.0-flash",
+          model: "gemini-3.5-flash-lite",
           stream: true,
           messages: [{ role: "user", content: "o que e um disjuntor?" }],
         },
