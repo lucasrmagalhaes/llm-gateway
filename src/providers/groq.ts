@@ -11,6 +11,7 @@ export function createGroqProvider(options: { apiKey: string; baseUrl: string; f
         url: `${options.baseUrl.replace(/\/$/, "")}/chat/completions`,
         headers: { authorization: `Bearer ${options.apiKey}` },
         body: {
+          ...call.upstreamParams,
           model: call.model,
           messages: call.messages,
           temperature: call.temperature,
@@ -28,6 +29,7 @@ export function createGroqProvider(options: { apiKey: string; baseUrl: string; f
         apiKey: options.apiKey,
         provider: "groq",
         fetchImpl: options.fetchImpl,
+        maxTokensField: "max_tokens",
         call,
       }),
   };

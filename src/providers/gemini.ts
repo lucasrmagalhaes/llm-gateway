@@ -2,7 +2,12 @@ import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall,
 import { asRecord, type FetchImpl, postJson } from "./http.js";
 import { postSse, StreamTally, streamError } from "./sse.js";
 
-export function toGeminiBody(messages: ChatMessage[], temperature: number, maxTokens: number): Record<string, unknown> {
+export function toGeminiBody(
+  messages: ChatMessage[],
+  temperature: number | undefined,
+  maxTokens: number,
+  upstreamParams?: Record<string, unknown>,
+): Record<string, unknown> {
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
@@ -19,7 +24,7 @@ export function toGeminiBody(messages: ChatMessage[], temperature: number, maxTo
   return {
     systemInstruction: system ? { parts: [{ text: system }] } : undefined,
     contents,
-    generationConfig: { temperature, maxOutputTokens: maxTokens },
+    generationConfig: { ...upstreamParams, temperature, maxOutputTokens: maxTokens },
   };
 }
 
@@ -29,7 +34,7 @@ function geminiRequest(apiKey: string, call: ProviderCall, method: "generateCont
     url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
     // A chave vai no cabeçalho, não na query string, para não aparecer em log de proxy.
     headers: { "x-goog-api-key": apiKey },
-    body: toGeminiBody(call.messages, call.temperature, call.maxTokens),
+    body: toGeminiBody(call.messages, call.temperature, call.maxTokens, call.upstreamParams),
     timeoutMs: call.timeoutMs,
     provider: "gemini",
   };

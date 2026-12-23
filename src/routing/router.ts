@@ -142,9 +142,10 @@ async function runChain<T>(
         {
           model: model.upstreamModel,
           messages: options.messages,
-          temperature: options.temperature,
+          temperature: model.acceptsTemperature === false ? undefined : options.temperature,
           maxTokens: options.maxTokens,
           timeoutMs: options.timeoutMs,
+          upstreamParams: model.upstreamParams,
         },
         model,
       );

@@ -11,10 +11,12 @@ export function createOpenAIProvider(options: { apiKey: string; baseUrl: string;
         url: `${options.baseUrl.replace(/\/$/, "")}/chat/completions`,
         headers: { authorization: `Bearer ${options.apiKey}` },
         body: {
+          ...call.upstreamParams,
           model: call.model,
           messages: call.messages,
           temperature: call.temperature,
-          max_tokens: call.maxTokens,
+          // Os modelos de raciocínio da OpenAI recusam max_tokens, que está obsoleto.
+          max_completion_tokens: call.maxTokens,
         },
         timeoutMs: call.timeoutMs,
         provider: "openai",
@@ -28,6 +30,7 @@ export function createOpenAIProvider(options: { apiKey: string; baseUrl: string;
         apiKey: options.apiKey,
         provider: "openai",
         fetchImpl: options.fetchImpl,
+        maxTokensField: "max_completion_tokens",
         call,
       }),
   };
@@ -42,6 +45,7 @@ export async function* streamOpenAICompatible(options: {
   apiKey: string;
   provider: string;
   fetchImpl: FetchImpl;
+  maxTokensField: "max_tokens" | "max_completion_tokens";
   call: StreamCall;
 }): AsyncGenerator<StreamEvent> {
   const { call, provider } = options;
@@ -50,10 +54,11 @@ export async function* streamOpenAICompatible(options: {
     url: options.url,
     headers: { authorization: `Bearer ${options.apiKey}` },
     body: {
+      ...call.upstreamParams,
       model: call.model,
       messages: call.messages,
       temperature: call.temperature,
-      max_tokens: call.maxTokens,
+      [options.maxTokensField]: call.maxTokens,
       stream: true,
       stream_options: { include_usage: true },
     },

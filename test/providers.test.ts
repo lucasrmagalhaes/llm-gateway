@@ -27,7 +27,7 @@ describe("provedores", () => {
         body: JSON.parse(String(init?.body)) as { model?: string; messages?: unknown },
       };
       return jsonResponse({
-        model: "gpt-4o-mini",
+        model: "gpt-6-luna",
         choices: [{ message: { content: "oi" }, finish_reason: "stop" }],
         usage: { prompt_tokens: 6, completion_tokens: 1, total_tokens: 7 },
       });
@@ -38,7 +38,7 @@ describe("provedores", () => {
       fetchImpl,
     });
     const result = await provider.complete({
-      model: "gpt-4o-mini",
+      model: "gpt-6-luna",
       messages,
       temperature: 0,
       maxTokens: 16,
@@ -46,7 +46,7 @@ describe("provedores", () => {
     });
     expect(captured.url).toBe("https://api.openai.com/v1/chat/completions");
     expect(captured.authorization).toBe("Bearer sk-openai");
-    expect(captured.body?.model).toBe("gpt-4o-mini");
+    expect(captured.body?.model).toBe("gpt-6-luna");
     expect(result).toMatchObject({ content: "oi", promptTokens: 6, completionTokens: 1, provider: "openai" });
   });
 
@@ -55,14 +55,14 @@ describe("provedores", () => {
     const fetchImpl: FetchImpl = async (input) => {
       url = String(input);
       return jsonResponse({
-        model: "llama-3.3-70b-versatile",
+        model: "openai/gpt-oss-120b",
         choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
         usage: { prompt_tokens: 3, completion_tokens: 2 },
       });
     };
     const provider = createGroqProvider({ apiKey: "gsk", baseUrl: "https://api.groq.com/openai/v1", fetchImpl });
     const result = await provider.complete({
-      model: "llama-3.3-70b-versatile",
+      model: "openai/gpt-oss-120b",
       messages,
       temperature: 0.2,
       maxTokens: 8,
@@ -80,7 +80,7 @@ describe("provedores", () => {
       headers = new Headers(init?.headers);
       body = JSON.parse(String(init?.body)) as { system?: string; messages?: Array<{ role: string }> };
       return jsonResponse({
-        model: "claude-3-5-haiku-latest",
+        model: "claude-haiku-5-5",
         content: [{ type: "text", text: "resposta" }],
         stop_reason: "end_turn",
         usage: { input_tokens: 9, output_tokens: 4 },
@@ -88,7 +88,7 @@ describe("provedores", () => {
     };
     const provider = createAnthropicProvider({ apiKey: "sk-ant", fetchImpl });
     const result = await provider.complete({
-      model: "claude-3-5-haiku-latest",
+      model: "claude-haiku-5-5",
       messages,
       temperature: 0,
       maxTokens: 20,
@@ -114,13 +114,13 @@ describe("provedores", () => {
     };
     const provider = createGeminiProvider({ apiKey: "gem-key", fetchImpl });
     const result = await provider.complete({
-      model: "gemini-2.0-flash",
+      model: "gemini-3.5-flash-lite",
       messages,
       temperature: 0,
       maxTokens: 12,
       timeoutMs: 1000,
     });
-    expect(url).toContain("/models/gemini-2.0-flash:generateContent");
+    expect(url).toContain("/models/gemini-3.5-flash-lite:generateContent");
     expect(url).not.toContain("gem-key");
     expect(headers.get("x-goog-api-key")).toBe("gem-key");
     expect(result).toMatchObject({ content: "gemini ok", promptTokens: 5, completionTokens: 2, provider: "gemini" });
@@ -130,7 +130,7 @@ describe("provedores", () => {
     const fetchImpl: FetchImpl = async () => jsonResponse({ error: { message: "indisponivel" } }, 503);
     const provider = createOpenAIProvider({ apiKey: "sk", baseUrl: "https://api.openai.com/v1", fetchImpl });
     await expect(
-      provider.complete({ model: "gpt-4o-mini", messages, temperature: 0, maxTokens: 8, timeoutMs: 1000 }),
+      provider.complete({ model: "gpt-6-luna", messages, temperature: 0, maxTokens: 8, timeoutMs: 1000 }),
     ).rejects.toMatchObject({ retryable: true, tripCircuit: true, statusCode: 503 });
   });
 });

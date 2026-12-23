@@ -162,7 +162,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Alternativa descartada.** Buscar preços numa API na subida. Acrescenta uma dependência de rede ao momento em que menos se quer uma.
 
-**Custo.** A tabela padrão envelhece, e hoje ela tem dois modelos já aposentados pelos provedores. Sem chave real para conferir, preferi declarar isso a publicar identificadores e preços que não testei.
+**Custo.** A tabela padrão envelhece. Em 23/12/2026 ela foi refeita pela documentação dos provedores, porque três dos quatro modelos já tinham saído do ar. Modelos novos também mudam o que aceitam no pedido, então cada entrada pode dizer se aceita `temperature` (`acceptsTemperature`) e levar campos fixos (`upstreamParams`).
 
 ## 16. Dependências injetadas em vez de mocks de módulo
 

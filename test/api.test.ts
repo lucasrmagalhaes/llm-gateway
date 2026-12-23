@@ -105,11 +105,11 @@ describe("API compativel com chat completions", () => {
   it("cai para o mock quando o modelo pago nao tem chave e nao cacheia esse fallback", async () => {
     const app = await createApp();
     apps.push(app);
-    const payload = { model: "gpt-4o-mini", messages: [{ role: "user", content: "resuma o gateway" }] };
+    const payload = { model: "gpt-6-luna", messages: [{ role: "user", content: "resuma o gateway" }] };
     const first = await postChat(app, payload);
     const second = await postChat(app, payload);
     expect(first.json().gateway).toMatchObject({ provider: "mock", fellback: true, served_model: "mock" });
-    expect(first.json().gateway.attempts).toContain("gpt-4o-mini:skipped_unconfigured");
+    expect(first.json().gateway.attempts).toContain("gpt-6-luna:skipped_unconfigured");
     expect(second.json().gateway.cache).toBe("miss");
   });
 
@@ -197,7 +197,14 @@ describe("API compativel com chat completions", () => {
     });
     const ids = models.json().data.map((item: { id: string }) => item.id);
     expect(ids).toEqual(
-      expect.arrayContaining(["mock", "gpt-4o-mini", "claude-3-5-haiku", "gemini-2.0-flash", "llama-3.3-70b", "auto"]),
+      expect.arrayContaining([
+        "mock",
+        "gpt-6-luna",
+        "claude-haiku-5-5",
+        "gemini-3.5-flash-lite",
+        "gpt-oss-120b",
+        "auto",
+      ]),
     );
 
     const stats = await app.inject({ method: "GET", url: "/v1/gateway/stats" });

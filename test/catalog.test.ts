@@ -41,12 +41,12 @@ describe("catalogo de modelos", () => {
     const catalog = loadCatalog(
       catalogFile([
         custom,
-        { id: "gpt-4o-mini", provider: "openai", upstreamModel: "outro-id", inputPerMillion: 1, outputPerMillion: 2 },
+        { id: "gpt-6-luna", provider: "openai", upstreamModel: "outro-id", inputPerMillion: 1, outputPerMillion: 2 },
       ]),
     );
     expect(catalog.list()).toHaveLength(DEFAULT_CATALOG.length + 1);
     expect(catalog.get("modelo-novo")).toMatchObject({ upstreamModel: "id-no-provedor", fallbacks: ["mock"] });
-    expect(catalog.get("gpt-4o-mini")).toMatchObject({ upstreamModel: "outro-id", inputPerMillion: 1, fallbacks: [] });
+    expect(catalog.get("gpt-6-luna")).toMatchObject({ upstreamModel: "outro-id", inputPerMillion: 1, fallbacks: [] });
     expect(catalog.get("mock")).toBeDefined();
   });
 
@@ -66,7 +66,7 @@ describe("catalogo de modelos", () => {
   it("o exemplo publicado no repositorio e valido", () => {
     const catalog = loadCatalog("catalog.example.json");
     expect(catalog.get("meu-modelo-de-reserva")?.provider).toBe("groq");
-    expect(catalog.get("gpt-4o-mini")?.fallbacks).toEqual(["meu-modelo-de-reserva", "mock"]);
+    expect(catalog.get("gpt-6-luna")?.fallbacks).toEqual(["meu-modelo-de-reserva", "mock"]);
   });
 
   it("o gateway roteia, cobra e lista pelo catalogo do arquivo", async () => {

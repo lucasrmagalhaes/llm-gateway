@@ -51,7 +51,7 @@ describe("cache de respostas", () => {
     const base = lookup([user("oi")]);
     expect(exactCacheKey(base)).toBe(exactCacheKey(lookup([user("oi")])));
     expect(exactCacheKey(base)).not.toBe(exactCacheKey(lookup([user("oi")], { tenantId: "cliente-b" })));
-    expect(exactCacheKey(base)).not.toBe(exactCacheKey(lookup([user("oi")], { modelId: "gpt-4o-mini" })));
+    expect(exactCacheKey(base)).not.toBe(exactCacheKey(lookup([user("oi")], { modelId: "gpt-6-luna" })));
     expect(exactCacheKey(base)).not.toBe(exactCacheKey(lookup([user("oi")], { temperature: 0.7 })));
     expect(exactCacheKey(base)).not.toBe(exactCacheKey(lookup([user("oi")], { maxTokens: 65 })));
   });
