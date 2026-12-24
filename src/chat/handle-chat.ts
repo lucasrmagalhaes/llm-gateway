@@ -116,12 +116,20 @@ function cacheFlags(header: string | undefined, config: AppConfig): { allowExact
 
 /**
  * Reserva pelo modelo mais caro da cadeia, porque ainda não se sabe qual vai atender.
- * Usa o limite que de fato vai ao provedor, com o piso de minOutputTokens.
+ * Só conta os modelos cujo provedor está configurado, que são os que o router vai tentar.
+ * Se nenhum estiver, usa a cadeia inteira. Usa o limite que de fato vai ao provedor, com o piso
+ * de minOutputTokens.
  */
-function estimateUsd(chain: CatalogModel[], messages: ChatMessage[], maxTokens: number): number {
+function estimateUsd(
+  chain: CatalogModel[],
+  providers: Map<string, Provider>,
+  messages: ChatMessage[],
+  maxTokens: number,
+): number {
   const promptTokens = estimatePromptTokens(messages);
+  const configured = chain.filter((model) => providers.get(model.provider)?.isConfigured());
   return Math.max(
-    ...chain.map(
+    ...(configured.length > 0 ? configured : chain).map(
       (model) =>
         (promptTokens * model.inputPerMillion + effectiveMaxTokens(model, maxTokens) * model.outputPerMillion) /
         1_000_000,
@@ -279,7 +287,7 @@ export async function handleChat(
       const { route } = prepared;
       const reservation = await deps.budget.reserve(
         apiKey,
-        estimateUsd(route.chain, prepared.messages, route.maxTokens),
+        estimateUsd(route.chain, deps.providers, prepared.messages, route.maxTokens),
       );
       try {
         const routed = await completeWithFallback(route);
@@ -386,7 +394,10 @@ export async function handleChatStream(
     }
 
     const { route } = prepared;
-    const reservation = await deps.budget.reserve(apiKey, estimateUsd(route.chain, prepared.messages, route.maxTokens));
+    const reservation = await deps.budget.reserve(
+      apiKey,
+      estimateUsd(route.chain, deps.providers, prepared.messages, route.maxTokens),
+    );
     let routed: StreamRoute;
     try {
       routed = await streamWithFallback({ ...route, signal: disconnect });

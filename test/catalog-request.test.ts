@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog.js";
-import { createAnthropicProvider } from "../src/providers/anthropic.js";
+import { createAnthropicProvider, hasAlwaysOnThinking } from "../src/providers/anthropic.js";
 import { createDeepSeekProvider } from "../src/providers/deepseek.js";
 import { createGeminiProvider } from "../src/providers/gemini.js";
 import { createGroqProvider } from "../src/providers/groq.js";
@@ -76,10 +76,13 @@ describe("corpo enviado aos modelos do catalogo padrao", () => {
     expect(JSON.stringify(body)).not.toMatch(/disabled|between_tools|budget_tokens/);
   });
 
-  it("nenhum modelo Anthropic do catalogo padrao desliga o thinking", () => {
+  it("nenhum modelo Anthropic 5.6 do catalogo padrao desliga o thinking", () => {
     const anthropic = new Catalog().list().filter((model) => model.provider === "anthropic");
-    expect(anthropic.map((model) => model.id)).toEqual(["claude-sonnet-5-6"]);
-    for (const model of anthropic) expect(JSON.stringify(model.upstreamParams)).not.toMatch(/disabled|budget/);
+    // O claude-haiku-5-5 e entrada legada e aceita thinking desligado. Os 5.6 nao aceitam.
+    expect(anthropic.map((model) => model.id)).toEqual(["claude-sonnet-5-6", "claude-haiku-5-5"]);
+    const alwaysOn = anthropic.filter((model) => hasAlwaysOnThinking(model.upstreamModel));
+    expect(alwaysOn.map((model) => model.id)).toEqual(["claude-sonnet-5-6"]);
+    for (const model of alwaysOn) expect(JSON.stringify(model.upstreamParams)).not.toMatch(/disabled|budget/);
   });
 
   it("gemini-3.5-flash-lite recebe os limites em generationConfig", async () => {

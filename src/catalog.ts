@@ -16,8 +16,8 @@ import type { CatalogModel } from "./types.js";
  * a estimativa nunca fica abaixo da fatura e a cota diaria nao estoura por engano. O desconto de
  * acerto de cache da DeepSeek tambem nao entra.
  * claude-sonnet-5-6, conferido em 2026-12-24: 2.00 / 10.00. Ele substitui o claude-haiku-5-5
- * (0.10 / 0.50), que saiu do catalogo padrao e pode voltar por GATEWAY_CATALOG_FILE
- * (veja catalog.haiku.example.json).
+ * (0.10 / 0.50) nas cadeias de auto e gpt-6-luna. O haiku segue no catalogo como entrada legada,
+ * fora dessas cadeias; para voltar a usa-lo no auto, veja catalog.haiku.example.json.
  * Nos modelos que raciocinam, os tokens de raciocinio contam no limite de saida. Por isso o
  * catalogo desliga ou reduz o raciocinio, e o limite padrao de 256 sobra para a resposta.
  * No claude-sonnet-5-6 o thinking nao desliga (disabled, between_tools e budget_tokens dao 400):
@@ -68,6 +68,19 @@ export const DEFAULT_CATALOG: readonly CatalogModel[] = [
     upstreamParams: { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
     // O thinking conta em max_tokens. Com o padrao de 256 a resposta poderia sair vazia.
     minOutputTokens: 2048,
+  },
+  {
+    // Legado: saiu das cadeias de auto e gpt-6-luna, mas continua no catalogo para nao quebrar
+    // pedidos com esse id nem catalogos de GATEWAY_CATALOG_FILE que o citam como reserva.
+    id: "claude-haiku-5-5",
+    provider: "anthropic",
+    upstreamModel: "claude-haiku-5-5",
+    inputPerMillion: 0.1,
+    outputPerMillion: 0.5,
+    fallbacks: ["gpt-6-luna", "gemini-3.5-flash-lite", "deepseek-flash", "mock"],
+    description: "Legado. Anthropic Messages API, thinking desligado. Fora das cadeias de auto e gpt-6-luna.",
+    acceptsTemperature: false,
+    upstreamParams: { thinking: { type: "disabled" } },
   },
   {
     id: "gemini-3.5-flash-lite",

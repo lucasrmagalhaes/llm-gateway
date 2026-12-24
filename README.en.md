@@ -447,7 +447,7 @@ Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skippe
 | Item | Value |
 | --- | --- |
 | Variable | `ANTHROPIC_API_KEY` turns the provider on |
-| Model | `claude-sonnet-5-6` in the gateway and at the provider. It replaces `claude-haiku-5-5`, which left the default catalog |
+| Model | `claude-sonnet-5-6` in the gateway and at the provider. It replaces `claude-haiku-5-5` in the `auto` and `gpt-6-luna` chains. Haiku stays in the default catalog as a legacy entry |
 | Reference price | US$ 2 input and US$ 10 output per million tokens |
 | Thinking | Always on: the gateway sends `{"thinking": {"type": "adaptive"}}` and `{"output_config": {"effort": "low"}}`, the cheapest level. `disabled`, `between_tools` and `budget_tokens` return 400 on this model, and the Anthropic adapter replaces any of them with `adaptive`, wherever it came from |
 | `temperature`, `top_p`, `top_k` | Never sent to the model. The client may send them, and the gateway drops them |
@@ -457,7 +457,7 @@ Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skippe
 
 Side effect of the floor: on `claude-sonnet-5-6`, the client's `max_tokens` is no longer an exact cap on the text. Answers tend to be short at `low` effort, but can exceed the requested limit.
 
-**Going back to Haiku.** `claude-haiku-5-5` (US$ 0.10 / US$ 0.50, thinking off) is still available as an alternative through `GATEWAY_CATALOG_FILE=catalog.haiku.example.json`. The file registers haiku and puts it in `auto` ahead of Sonnet. To use haiku in another model's fallback chain, copy that model's entry into the file and swap the id.
+**Going back to Haiku.** `claude-haiku-5-5` (US$ 0.10 / US$ 0.50, thinking off) stays in the default catalog as a legacy entry: it accepts requests with that id and can be a fallback in `GATEWAY_CATALOG_FILE`, but it is not in the `auto` or `gpt-6-luna` chains. To put it in `auto` ahead of Sonnet, use `GATEWAY_CATALOG_FILE=catalog.haiku.example.json`. To use haiku in another model's fallback chain, copy that model's entry into the file and swap the id.
 
 ## Tests and CI
 

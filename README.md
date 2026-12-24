@@ -445,7 +445,7 @@ Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pula
 | Item | Valor |
 | --- | --- |
 | Variável | `ANTHROPIC_API_KEY` liga o provedor |
-| Modelo | `claude-sonnet-5-6` no gateway e no provedor. Substitui o `claude-haiku-5-5`, que saiu do catálogo padrão |
+| Modelo | `claude-sonnet-5-6` no gateway e no provedor. Substitui o `claude-haiku-5-5` nas cadeias do `auto` e do `gpt-6-luna`. O haiku segue no catálogo padrão como entrada legada |
 | Preço de referência | US$ 2 de entrada e US$ 10 de saída por milhão de tokens |
 | Thinking | Sempre ligado: o gateway manda `{"thinking": {"type": "adaptive"}}` e `{"output_config": {"effort": "low"}}`, o nível mais barato. `disabled`, `between_tools` e `budget_tokens` dão 400 nesse modelo, e o adaptador Anthropic troca qualquer um deles por `adaptive`, venha de onde vier |
 | `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. O cliente pode mandar, e o gateway descarta |
@@ -455,7 +455,7 @@ Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pula
 
 Efeito colateral do piso: no `claude-sonnet-5-6`, o `max_tokens` do cliente deixa de ser um teto exato do texto. A resposta tende a ser curta com effort `low`, mas pode passar do limite pedido.
 
-**Voltar ao Haiku.** O `claude-haiku-5-5` (US$ 0,10 / US$ 0,50, thinking desligado) continua disponível como alternativa por `GATEWAY_CATALOG_FILE=catalog.haiku.example.json`. O arquivo cadastra o haiku e põe ele no `auto` antes do Sonnet. Para usar o haiku na cadeia de reserva de outro modelo, copie a entrada desse modelo para o arquivo e troque o id.
+**Voltar ao Haiku.** O `claude-haiku-5-5` (US$ 0,10 / US$ 0,50, thinking desligado) continua no catálogo padrão como entrada legada: aceita pedidos com esse id e pode ser reserva em `GATEWAY_CATALOG_FILE`, mas fica fora das cadeias do `auto` e do `gpt-6-luna`. Para pô-lo no `auto` antes do Sonnet, use `GATEWAY_CATALOG_FILE=catalog.haiku.example.json`. Para usar o haiku na cadeia de reserva de outro modelo, copie a entrada desse modelo para o arquivo e troque o id.
 
 ## Testes e CI
 
