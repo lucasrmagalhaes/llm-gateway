@@ -169,3 +169,21 @@ Trocar só o ID não bastava, porque os modelos novos recusam campos que o gatew
 O catálogo ganhou dois campos opcionais, `acceptsTemperature` e `upstreamParams`, que também valem em `GATEWAY_CATALOG_FILE`. Os IDs antigos agora voltam 400 `unknown_model`.
 
 **Não verificado:** nenhuma chamada com chave real foi feita. Os testes conferem o corpo enviado a cada provedor contra a documentação.
+
+## Revisão de 24/12/2026: Claude 5.6
+
+O modelo Anthropic padrão passou de `claude-haiku-5-5` para `claude-sonnet-5-6` (US$ 2 / US$ 10 por milhão de tokens), conferido na documentação da Anthropic, sem chamada real. A linha do haiku na tabela acima fica como registro da revisão anterior.
+
+| Antes | Agora | O que mudou no pedido ao provedor |
+|---|---|---|
+| `claude-haiku-5-5`, `thinking: disabled` | `claude-sonnet-5-6`, `thinking: adaptive` e `output_config.effort: low` | O thinking não desliga nos modelos 5.6: `disabled`, `between_tools` e `budget_tokens` dão 400. `temperature`, `top_p` e `top_k` continuam fora. `max_tokens` tem piso de 2048 (`minOutputTokens`), porque o thinking conta no limite e o padrão de 256 poderia não sobrar para o texto |
+
+Além do catálogo:
+
+- O adaptador Anthropic lê o texto pelo tipo do bloco (`type === "text"`). A resposta pode abrir com blocos `thinking`. No streaming ele guarda o tipo de cada bloco pelo `index` de `content_block_start` e só emite os deltas de blocos `text`.
+- Para os modelos `claude-opus-5-6` e `claude-sonnet-5-6`, o adaptador limpa o corpo antes de enviar: tira `temperature`, `top_p` e `top_k` e troca qualquer `thinking` que não seja `adaptive` por `{"type": "adaptive"}`. Vale também para entradas de `GATEWAY_CATALOG_FILE`. O cliente não tinha caminho para mandar `thinking` (campos desconhecidos do corpo não são repassados), mas mandava `temperature`, que agora é descartada nesses modelos mesmo se a entrada do catálogo esquecer `acceptsTemperature: false`.
+- O `claude-haiku-5-5` segue como alternativa em `catalog.haiku.example.json`.
+
+**Não verificado:** nenhuma chamada com chave real. Os testes usam respostas simuladas.
+
+**Avaliações e benchmark:** nenhum resultado versionado em `eval/` ou `benchmark/` depende do modelo Anthropic. Eles rodam com o mock, sem chave, e não foram regravados.

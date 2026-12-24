@@ -418,7 +418,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | `GATEWAY_KEYS` | Chaves dos clientes, no formato `segredo:usuario:orcamentoDiarioUsd:pedidosPorMinuto`. Obrigatória em produção |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` | Ligam cada provedor. Sem a chave, ele é pulado |
 | `DEEPSEEK_BASE_URL` | Base da API da DeepSeek. Padrão: `https://api.deepseek.com` |
-| `GATEWAY_CATALOG_FILE` | JSON com modelos que substituem ou completam o catálogo padrão. Exemplo em `catalog.example.json` |
+| `GATEWAY_CATALOG_FILE` | JSON com modelos que substituem ou completam o catálogo padrão. Exemplo em `catalog.example.json`. `catalog.haiku.example.json` reativa o `claude-haiku-5-5` |
 | `REDIS_URL` | Compartilha cota e cache exato entre instâncias. Sem ela, vale a memória do processo |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Ligam e ajustam o cache semântico. Padrão: desligado, 0,82 |
 | `GUARDRAIL_MODE` | `off`, `redact` ou `block` |
@@ -439,6 +439,22 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | Posição no `auto` | Primeira opção, para o roteamento tentar o barato primeiro. Também é reserva dos outros modelos, logo antes do mock |
 
 Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pulada sem chamada de rede, como os outros provedores sem chave, e pular provedor sem chave no `auto` não conta como fallback.
+
+### Anthropic, Claude Sonnet 5.6
+
+| Item | Valor |
+| --- | --- |
+| Variável | `ANTHROPIC_API_KEY` liga o provedor |
+| Modelo | `claude-sonnet-5-6` no gateway e no provedor. Substitui o `claude-haiku-5-5`, que saiu do catálogo padrão |
+| Preço de referência | US$ 2 de entrada e US$ 10 de saída por milhão de tokens |
+| Thinking | Sempre ligado: o gateway manda `{"thinking": {"type": "adaptive"}}` e `{"output_config": {"effort": "low"}}`, o nível mais barato. `disabled`, `between_tools` e `budget_tokens` dão 400 nesse modelo, e o adaptador Anthropic troca qualquer um deles por `adaptive`, venha de onde vier |
+| `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. O cliente pode mandar, e o gateway descarta |
+| Limite de saída | O thinking conta em `max_tokens`. Com o padrão de 256, o raciocínio poderia gastar o limite antes do texto. Por isso a entrada tem `minOutputTokens: 2048`: um pedido com limite menor sai para a Anthropic com 2048, um pedido com limite maior fica como está. A reserva de cota usa o limite que de fato vai ao provedor, e o custo cobrado é o uso que a Anthropic devolve, raciocínio incluído |
+| Resposta | Pode começar com blocos `thinking`. O texto é lido só dos blocos do tipo `text`, no caminho comum e no streaming |
+
+Efeito colateral do piso: no `claude-sonnet-5-6`, o `max_tokens` do cliente deixa de ser um teto exato do texto. A resposta tende a ser curta com effort `low`, mas pode passar do limite pedido.
+
+**Voltar ao Haiku.** O `claude-haiku-5-5` (US$ 0,10 / US$ 0,50, thinking desligado) continua disponível como alternativa por `GATEWAY_CATALOG_FILE=catalog.haiku.example.json`. O arquivo cadastra o haiku e põe ele no `auto` antes do Sonnet. Para usar o haiku na cadeia de reserva de outro modelo, copie a entrada desse modelo para o arquivo e troque o id.
 
 ## Testes e CI
 
@@ -469,7 +485,7 @@ O CI (`.github/workflows/ci.yml`) não usa nenhum segredo e tem dois jobs:
 ## Limitações conhecidas
 
 - **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido, resposta e eventos de streaming dos cinco provedores é testado com respostas simuladas, escritas a partir da documentação. O formato de saída é validado com o SDK oficial da OpenAI, mas o de entrada de cada provedor só será confirmado com uma chave real.
-- **Catálogo conferido só na documentação.** Os IDs, os preços e os parâmetros de cada modelo em `src/catalog.ts` foram conferidos na documentação dos provedores em 23/12/2026 (a DeepSeek em 24/12/2026), sem chamada com chave real. OpenAI e Anthropic cobram mais em prompts longos, e a estimativa de custo não separa essa faixa. Quando um modelo sair do ar, corrija a entrada com `GATEWAY_CATALOG_FILE`.
+- **Catálogo conferido só na documentação.** Os IDs, os preços e os parâmetros de cada modelo em `src/catalog.ts` foram conferidos na documentação dos provedores em 23/12/2026 (a DeepSeek e o Claude Sonnet 5.6 em 24/12/2026), sem chamada com chave real. OpenAI e Anthropic cobram mais em prompts longos, e a estimativa de custo não separa essa faixa. Quando um modelo sair do ar, corrija a entrada com `GATEWAY_CATALOG_FILE`.
 - **Sem tools nem `n` maior que 1.** Respondem 400.
 - **Parâmetros de amostragem ignorados.** Só `temperature` e o limite de tokens chegam ao provedor. `top_p`, `stop`, `response_format`, `seed` e os demais campos são aceitos e descartados em silêncio, e partes de conteúdo que não são texto (imagens) também.
 - **Streaming com redação atrasa o fim da resposta** em até 48 caracteres, e uma resposta curta sai em um pedaço só. Um email com mais de 48 caracteres antes do fim do domínio pode ter o começo liberado.

@@ -125,7 +125,7 @@ Pontos que o diagrama não mostra:
 
 ## Roteamento e classificação de erros
 
-O roteador recebe uma cadeia de modelos. Para o modelo `gpt-6-luna` do catálogo padrão ela é `gpt-6-luna`, `gemini-3.5-flash-lite`, `gpt-oss-120b`, `claude-haiku-5-5`, `deepseek-flash` e, fora de produção, `mock`. No modelo `auto` a `deepseek-flash` vem primeiro. O cabeçalho `x-gateway-fallback: off` reduz a cadeia ao modelo pedido, e uma lista de ids no mesmo cabeçalho acrescenta modelos ao fim.
+O roteador recebe uma cadeia de modelos. Para o modelo `gpt-6-luna` do catálogo padrão ela é `gpt-6-luna`, `gemini-3.5-flash-lite`, `gpt-oss-120b`, `claude-sonnet-5-6`, `deepseek-flash` e, fora de produção, `mock`. No modelo `auto` a `deepseek-flash` vem primeiro. O cabeçalho `x-gateway-fallback: off` reduz a cadeia ao modelo pedido, e uma lista de ids no mesmo cabeçalho acrescenta modelos ao fim.
 
 ```mermaid
 flowchart TD

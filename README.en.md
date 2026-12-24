@@ -420,7 +420,7 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | `GATEWAY_KEYS` | Client keys, in the format `secret:user:dailyBudgetUsd:requestsPerMinute`. Required in production |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` | Turn each provider on. Without the key, it is skipped |
 | `DEEPSEEK_BASE_URL` | DeepSeek API base. Default: `https://api.deepseek.com` |
-| `GATEWAY_CATALOG_FILE` | JSON with models that override or extend the default catalog. Example in `catalog.example.json` |
+| `GATEWAY_CATALOG_FILE` | JSON with models that override or extend the default catalog. Example in `catalog.example.json`. `catalog.haiku.example.json` brings back `claude-haiku-5-5` |
 | `REDIS_URL` | Shares quotas and the exact cache across instances. Without it, process memory is used |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Turn on and tune the semantic cache. Default: off, 0.82 |
 | `GUARDRAIL_MODE` | `off`, `redact` or `block` |
@@ -441,6 +441,22 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | Position in `auto` | First option, so routing tries the cheap one first. It is also a fallback of the other models, right before the mock |
 
 Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skipped with no network call, like any other provider without a key, and skipping an unconfigured provider in `auto` does not count as a fallback.
+
+### Anthropic, Claude Sonnet 5.6
+
+| Item | Value |
+| --- | --- |
+| Variable | `ANTHROPIC_API_KEY` turns the provider on |
+| Model | `claude-sonnet-5-6` in the gateway and at the provider. It replaces `claude-haiku-5-5`, which left the default catalog |
+| Reference price | US$ 2 input and US$ 10 output per million tokens |
+| Thinking | Always on: the gateway sends `{"thinking": {"type": "adaptive"}}` and `{"output_config": {"effort": "low"}}`, the cheapest level. `disabled`, `between_tools` and `budget_tokens` return 400 on this model, and the Anthropic adapter replaces any of them with `adaptive`, wherever it came from |
+| `temperature`, `top_p`, `top_k` | Never sent to the model. The client may send them, and the gateway drops them |
+| Output limit | Thinking counts toward `max_tokens`. With the default of 256, reasoning could use up the limit before the text. So the entry has `minOutputTokens: 2048`: a request with a lower limit goes to Anthropic with 2048, a request with a higher limit stays as is. The quota reservation uses the limit actually sent to the provider, and the charged cost is the usage Anthropic returns, reasoning included |
+| Response | It may start with `thinking` blocks. The text is read only from blocks of type `text`, in the plain path and in streaming |
+
+Side effect of the floor: on `claude-sonnet-5-6`, the client's `max_tokens` is no longer an exact cap on the text. Answers tend to be short at `low` effort, but can exceed the requested limit.
+
+**Going back to Haiku.** `claude-haiku-5-5` (US$ 0.10 / US$ 0.50, thinking off) is still available as an alternative through `GATEWAY_CATALOG_FILE=catalog.haiku.example.json`. The file registers haiku and puts it in `auto` ahead of Sonnet. To use haiku in another model's fallback chain, copy that model's entry into the file and swap the id.
 
 ## Tests and CI
 
@@ -471,7 +487,7 @@ CI (`.github/workflows/ci.yml`) uses no secrets and has two jobs:
 ## Known limitations
 
 - **Adapters not validated against the real APIs.** The request, response and streaming event mapping of the five providers is tested with simulated responses written from the documentation. The output format is validated with the official OpenAI SDK, but each provider's input format will only be confirmed with a real key.
-- **Catalog checked only against the documentation.** The IDs, prices and parameters of each model in `src/catalog.ts` were checked against the providers' documentation on 12/23/2026 (DeepSeek on 12/24/2026), without a call using a real key. OpenAI and Anthropic charge more for long prompts, and the cost estimate does not separate that tier. When a model is retired, fix the entry with `GATEWAY_CATALOG_FILE`.
+- **Catalog checked only against the documentation.** The IDs, prices and parameters of each model in `src/catalog.ts` were checked against the providers' documentation on 12/23/2026 (DeepSeek and Claude Sonnet 5.6 on 12/24/2026), without a call using a real key. OpenAI and Anthropic charge more for long prompts, and the cost estimate does not separate that tier. When a model is retired, fix the entry with `GATEWAY_CATALOG_FILE`.
 - **No tools and no `n` greater than 1.** They return 400.
 - **Sampling parameters ignored.** Only `temperature` and the token limit reach the provider. `top_p`, `stop`, `response_format`, `seed` and the other fields are accepted and silently dropped, and so are non-text content parts (images).
 - **Streaming with redaction delays the end of the response** by up to 48 characters, and a short response comes out in a single piece. An email with more than 48 characters before the end of its domain may have its beginning released.

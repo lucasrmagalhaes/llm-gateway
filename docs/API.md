@@ -36,7 +36,7 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | `messages[].role` | texto | `system`, `developer`, `user` ou `assistant`. `developer` é tratado como `system` |
 | `messages[].content` | texto ou lista de partes | Numa lista de partes, só o campo `text` de cada parte é usado. Mensagem sem texto é recusada |
 | `temperature` | número | Opcional, de 0 a 2. Padrão 0 |
-| `max_tokens` | inteiro | Opcional, de 1 a 8192. Padrão `DEFAULT_MAX_TOKENS` (256) |
+| `max_tokens` | inteiro | Opcional, de 1 a 8192. Padrão `DEFAULT_MAX_TOKENS` (256). Um modelo com `minOutputTokens` no catálogo recebe pelo menos esse valor: no `claude-sonnet-5-6`, 2048, porque o thinking conta no limite |
 | `max_completion_tokens` | inteiro | Nome atual do mesmo limite. Se vierem os dois, vale este |
 | `stream` | booleano | Opcional. `true` devolve Server-Sent Events |
 | `n` | inteiro | Só 1 é aceito |
