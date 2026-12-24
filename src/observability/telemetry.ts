@@ -386,18 +386,19 @@ class RecordingTrace implements RequestTrace {
   private recordCacheHit(hit: CacheHit, messages: ChatMessage[], started: number): void {
     const { stored } = hit;
     // Nas tentativas, gen_ai.request.model é o modelo pedido ao provedor. O acerto de cache não chama
-    // nenhum, então a métrica fica sem ele, e o span leva o id pedido ao gateway.
+    // nenhum, então a métrica fica sem ele, e o span leva o id pedido ao gateway. A convenção GenAI
+    // v0.1.0 não tem atributo para resposta vinda de cache: o tipo de acerto vai em gateway.cache, que
+    // separa nas métricas da convenção a resposta do cache das chamadas a provedores.
     const metricAttributes: Attributes = {
       "gen_ai.operation.name": CHAT_OPERATION,
       "gen_ai.provider.name": genAiProviderName(stored.provider),
       "gen_ai.response.model": stored.upstreamModel,
-      "gen_ai.response.cached": true,
+      "gateway.cache": hit.kind,
     };
     const attributes: Attributes = {
       ...metricAttributes,
       "gen_ai.request.model": this.model,
       "gen_ai.response.finish_reasons": [stored.finishReason],
-      "gateway.cache": hit.kind,
       "gateway.model.id": stored.modelId,
     };
     if (hit.score !== undefined) attributes["gateway.semantic_score"] = hit.score;
@@ -407,8 +408,7 @@ class RecordingTrace implements RequestTrace {
       attributes["gen_ai.input.messages"] = inputMessagesJson(messages);
       attributes["gen_ai.output.messages"] = outputMessagesJson(stored.content);
     }
-    // Resposta inteira do cache: nenhum token gasto, então nenhum gen_ai.usage.*. gen_ai.response.cached é
-    // do gateway: a convenção GenAI v0.1.0 não tem atributo para resposta vinda de cache.
+    // Resposta inteira do cache: nenhum token gasto, então nenhum gen_ai.usage.*.
     this.core.tracer
       .startSpan(
         `${CHAT_OPERATION} ${this.model}`,
@@ -474,7 +474,6 @@ class RecordingTrace implements RequestTrace {
       "gen_ai.usage.output_tokens": outcome.result.completionTokens,
     };
     if (outcome.attempts.length > 0) attributes["gateway.attempts"] = attemptLabels(outcome.attempts);
-    if (outcome.cache !== "miss") attributes["gen_ai.response.cached"] = true;
     if (outcome.score !== undefined) attributes["gateway.semantic_score"] = outcome.score;
     if (outcome.ttftMs !== undefined) {
       attributes["gateway.stream.ttft_ms"] = outcome.ttftMs;

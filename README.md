@@ -474,7 +474,7 @@ Os nomes seguem as convenções semânticas GenAI do OpenTelemetry, versão v0.1
 
 ```text
 POST /v1/chat/completions        SERVER  http.*, gen_ai.operation.name, gen_ai.request.model, gen_ai.provider.name,
-│                                        gen_ai.response.finish_reasons, gen_ai.response.cached, user.id,
+│                                        gen_ai.response.finish_reasons, user.id,
 │                                        gateway.cache, gateway.fallback, gateway.attempts, gateway.cost_usd, error.type
 ├── chat gpt-6-luna              CLIENT  gen_ai.provider.name=openai, server.address, error.type=503
 └── chat gemini-3.5-flash-lite   CLIENT  gen_ai.provider.name=gcp.gemini, gen_ai.response.model,

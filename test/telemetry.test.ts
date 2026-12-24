@@ -357,7 +357,7 @@ describe("telemetria", () => {
     ).toBe(1);
   });
 
-  it("marca a resposta do cache com gen_ai.response.cached e sem tokens de uso", async () => {
+  it("marca a resposta do cache com gateway.cache e sem tokens de uso", async () => {
     const { app, h } = await setup();
     await postChat(app, ask("mock", "pergunta repetida"));
     const second = await postChat(app, ask("mock", "pergunta repetida"));
@@ -366,14 +366,16 @@ describe("telemetria", () => {
     const servers = h.spans().filter(isServer);
     expect(servers).toHaveLength(2);
     const hitServer = servers[1] as ReadableSpan;
-    expect(hitServer.attributes).toMatchObject({ "gateway.cache": "exact", "gen_ai.response.cached": true });
+    expect(hitServer.attributes).toMatchObject({ "gateway.cache": "exact" });
+    // A convenção GenAI v0.1.0 não tem atributo para resposta do cache: nada inventado em gen_ai.*.
+    expect(hitServer.attributes["gen_ai.response.cached"]).toBeUndefined();
     const children = h.spans().filter((span) => span.parentSpanContext?.spanId === hitServer.spanContext().spanId);
     expect(children).toHaveLength(1);
     const cached = children[0] as ReadableSpan;
     expect(cached.name).toBe("chat mock");
     expect(cached.kind).toBe(SpanKind.INTERNAL);
+    expect(cached.attributes["gen_ai.response.cached"]).toBeUndefined();
     expect(cached.attributes).toMatchObject({
-      "gen_ai.response.cached": true,
       "gen_ai.provider.name": "mock",
       "gen_ai.request.model": "mock",
       "gen_ai.response.model": "mock-1",
@@ -391,12 +393,17 @@ describe("telemetria", () => {
       ["miss", 1],
     ]);
     const cachedDuration = points(exported, "gen_ai.client.inference.duration").find(
-      (point) => point.attributes["gen_ai.response.cached"] === true,
+      (point) => point.attributes["gateway.cache"] === "exact",
     );
     expect((cachedDuration?.value as Histogram | undefined)?.count).toBe(1);
     // Nas tentativas, gen_ai.request.model é o modelo do provedor. O acerto de cache não chamou nenhum.
     expect(cachedDuration?.attributes["gen_ai.request.model"]).toBeUndefined();
     expect(cachedDuration?.attributes["gen_ai.response.model"]).toBe("mock-1");
+    // gateway.cache separa a resposta do cache da chamada ao provedor, que fica sem ele.
+    const durations = points(exported, "gen_ai.client.inference.duration");
+    expect(durations).toHaveLength(2);
+    expect(durations.filter((point) => point.attributes["gateway.cache"] === undefined)).toHaveLength(1);
+    for (const point of durations) expect(point.attributes["gen_ai.response.cached"]).toBeUndefined();
     expect(counted(exported, "llm_gateway.cache.saved_cost")).toBeGreaterThan(0);
   });
 
@@ -852,7 +859,7 @@ describe("telemetria", () => {
     expect(JSON.parse(input)).toEqual([{ role: "user", parts: [{ type: "text", content: "meu email e [email]" }] }]);
     expect(JSON.parse(output)[0]).toMatchObject({ role: "assistant" });
     expect(output).toContain("[email]");
-    const cached = only(h.spans(), (span) => span.attributes["gen_ai.response.cached"] === true && !isServer(span));
+    const cached = only(h.spans(), (span) => span.attributes["gateway.cache"] === "exact" && !isServer(span));
     expect(String(cached.attributes["gen_ai.output.messages"])).toContain("[email]");
     for (const span of h.spans()) expect(JSON.stringify(span.attributes)).not.toContain("ana@example.com");
   });
