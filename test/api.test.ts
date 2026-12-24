@@ -200,7 +200,7 @@ describe("API compativel com chat completions", () => {
       expect.arrayContaining([
         "mock",
         "gpt-6-luna",
-        "claude-haiku-5-5",
+        "claude-sonnet-5-6",
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
         "deepseek-flash",

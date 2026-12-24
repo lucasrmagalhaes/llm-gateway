@@ -13,6 +13,7 @@ import type { BudgetService, Reservation } from "../quota/budget.js";
 import type { BreakerRegistry, Clock } from "../routing/circuit-breaker.js";
 import {
   completeWithFallback,
+  effectiveMaxTokens,
   type RouteOptions,
   resolveChain,
   type StreamRoute,
@@ -113,11 +114,18 @@ function cacheFlags(header: string | undefined, config: AppConfig): { allowExact
   };
 }
 
-/** Reserva pelo modelo mais caro da cadeia, porque ainda não se sabe qual vai atender. */
+/**
+ * Reserva pelo modelo mais caro da cadeia, porque ainda não se sabe qual vai atender.
+ * Usa o limite que de fato vai ao provedor, com o piso de minOutputTokens.
+ */
 function estimateUsd(chain: CatalogModel[], messages: ChatMessage[], maxTokens: number): number {
   const promptTokens = estimatePromptTokens(messages);
   return Math.max(
-    ...chain.map((model) => (promptTokens * model.inputPerMillion + maxTokens * model.outputPerMillion) / 1_000_000),
+    ...chain.map(
+      (model) =>
+        (promptTokens * model.inputPerMillion + effectiveMaxTokens(model, maxTokens) * model.outputPerMillion) /
+        1_000_000,
+    ),
   );
 }
 

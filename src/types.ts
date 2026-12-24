@@ -28,6 +28,11 @@ export interface CatalogModel {
    * No Gemini eles entram em generationConfig. Modelo, mensagens e limites do pedido têm prioridade.
    */
   upstreamParams?: Record<string, unknown>;
+  /**
+   * Piso do limite de saída enviado ao provedor. Serve aos modelos cujo raciocínio não desliga e
+   * conta no limite: abaixo do piso, o pedido sobe para ele. Acima, vale o limite do pedido.
+   */
+  minOutputTokens?: number;
 }
 
 export interface CompletionResult {
