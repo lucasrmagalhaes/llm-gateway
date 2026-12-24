@@ -427,9 +427,11 @@ describe("telemetria", () => {
       "gateway.attempt.outcome": "ok",
     });
     expect(attempt.attributes["gen_ai.response.time_to_first_chunk"]).toBeGreaterThanOrEqual(0);
-    // A tentativa termina com o stream, antes do span do servidor.
-    const end = (span: ReadableSpan) => span.endTime[0] * 1e9 + span.endTime[1];
-    expect(end(attempt)).toBeLessThanOrEqual(end(server));
+    // A tentativa termina com o stream, antes do span do servidor. A ordem vem da exportação, que o
+    // SimpleSpanProcessor faz dentro do end(), e não do horário de fim: o SDK grava o início com
+    // Date.now(), em milissegundos inteiros, e a tentativa que termina menos de 1 ms antes do pedido
+    // pode ficar com o horário de fim depois do dele.
+    expect(spans.indexOf(attempt)).toBeLessThan(spans.indexOf(server));
 
     expect(attempt.attributes["gateway.usage.output_tokens_estimated"]).toBeUndefined();
 
