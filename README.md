@@ -20,7 +20,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 299, sem rede externa, com 96,4% de statements e 87,2% de branches cobertos |
+| Testes | 319, sem rede externa, com 96,5% de statements e 88,1% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga, avaliações com pisos de qualidade, `npm audit` e smoke test da demo com Docker Compose |
 | Avaliação | cache semântico em 120 pares rotulados e guardrails em 93 casos de injeção e 77 textos com e sem dado sensível, com intervalo de confiança e pisos que o CI cobra: [resultados](#resultados-das-avaliações) |
@@ -227,7 +227,7 @@ npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 | Guardrails | Modos `off`, `redact` (padrão) e `block`. Redação de email, CPF e cartão validados pelo dígito verificador, e chaves com prefixo conhecido |
 | Métricas | `GET /metrics` no formato do Prometheus, `GET /v1/gateway/stats` em JSON e painel HTML em `/` |
 | Catálogo | Modelos, preços e cadeias de reserva numa tabela padrão, que um arquivo JSON pode corrigir ou completar (`GATEWAY_CATALOG_FILE`) |
-| Traces | Span do pedido e um span `gen_ai` por tentativa de provedor, com as convenções semânticas GenAI do OpenTelemetry, e métricas OTLP. Tudo desligado sem `OTEL_EXPORTER_OTLP_ENDPOINT`. O Langfuse é opcional e não recebe o texto do pedido por padrão: [detalhes](#observabilidade) |
+| Traces | Span do pedido e um span `gen_ai` por tentativa de provedor, com as convenções semânticas GenAI do OpenTelemetry, e métricas OTLP. Tudo desligado sem um destino: `OTEL_EXPORTER_OTLP_ENDPOINT`, uma das variantes de traces ou de métricas, ou o Langfuse por OTLP. O Langfuse é opcional e não recebe o texto do pedido por padrão: [detalhes](#observabilidade) |
 
 Tools e `n` diferente de 1 respondem 400. Campos, cabeçalhos, códigos de erro e métricas estão descritos um a um em [docs/API.md](docs/API.md).
 
@@ -497,7 +497,7 @@ Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana 
 ## Testes e CI
 
 ```bash
-npm test               # 299 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
+npm test               # 319 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -512,7 +512,7 @@ O que está coberto:
 - **Streaming:** tradução dos eventos de cada provedor, eventos partidos entre pedaços de rede, fallback antes do primeiro pedaço, falha e tempo esgotado no meio, redação de dado partido entre pedaços e desconexão do cliente antes e depois do primeiro pedaço.
 - **Compatibilidade:** o SDK oficial `openai` (7.69.0) faz chat, streaming, listagem de modelos e recebe os erros nas classes dele, contra o gateway local com o mock.
 - **Unidade:** cache, cota, store, disjuntor, guardrails, configuração, catálogo, métricas no formato do Prometheus, adaptadores dos quatro provedores e Langfuse.
-- **Observabilidade:** spans e métricas lidos de exportadores em memória do OpenTelemetry: hierarquia, `traceparent`, fallback, disjuntor aberto, cache, streaming, erros e conteúdo redigido. Um collector falso em 127.0.0.1 confere o envio OTLP ao collector e ao Langfuse, cada um com os seus cabeçalhos e o seu conteúdo. E sem configuração, nenhum span nem métrica chega aos provedores globais.
+- **Observabilidade:** spans e métricas lidos de exportadores em memória do OpenTelemetry: hierarquia, `traceparent`, fallback, disjuntor aberto, cache, streaming, erros e conteúdo redigido. Um collector falso em 127.0.0.1 confere o envio OTLP ao collector e ao Langfuse, cada um com os seus cabeçalhos e o seu conteúdo, inclusive com outro SDK já registrado no processo, que não recebe nada. Também ficam cobertos o cliente que desiste em cada momento do pedido, um SDK com defeito, que não muda a resposta nem o roteamento, e as novas tentativas do envio ao Langfuse. E sem configuração, nenhum span nem métrica chega aos provedores globais.
 - **Reprodutibilidade:** os números publicados das avaliações, os pisos de `eval/floors.json`, os badges dos dois READMEs e todas as respostas de `docs/EXEMPLOS.md` são recalculados e comparados a cada execução.
 - **Documentação:** os links entre o README e os arquivos de `docs/` são conferidos, arquivo e título.
 

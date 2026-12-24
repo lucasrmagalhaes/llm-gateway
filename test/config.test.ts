@@ -195,6 +195,17 @@ describe("configuracao da observabilidade", () => {
     expect(configWarnings(config, env)).toEqual([expect.stringContaining("EVENT_ONLY nao tem efeito")]);
   });
 
+  it("avisa que OTEL_LOG_LEVEL de depuracao imprime os spans no stderr, so com a telemetria ligada", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
+    const collector = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" };
+    for (const level of ["debug", "VERBOSE", "all"]) {
+      expect(warn({ ...collector, OTEL_LOG_LEVEL: level })).toEqual([expect.stringContaining("spans inteiros")]);
+    }
+    expect(warn({ ...collector, OTEL_LOG_LEVEL: "info" })).toEqual([]);
+    // Sem destino, o SDK nem liga.
+    expect(warn({ OTEL_LOG_LEVEL: "debug" })).toEqual([]);
+  });
+
   it("aceita LANGFUSE_EXPORT auto, ingestion ou otlp e recusa o resto", () => {
     expect(loadConfig({ LANGFUSE_EXPORT: "OTLP" }).langfuseExport).toBe("otlp");
     expect(loadConfig({ LANGFUSE_EXPORT: "ingestion" }).langfuseExport).toBe("ingestion");

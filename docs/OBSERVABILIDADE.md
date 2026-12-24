@@ -56,7 +56,7 @@ Para ver tudo funcionando sem configurar nada, use o [exemplo local com Docker](
 | `OTEL_SDK_DISABLED` | `false` | `true` desliga tudo que passa pelo SDK, inclusive o Langfuse por OTLP |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Amostragem. Veja [propagação](#propagação-e-amostragem) |
 | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` | `NO_CONTENT` | `SPAN_ONLY` ou `SPAN_AND_EVENT` gravam prompt e resposta, já redigidos, nos spans do collector |
-| `OTEL_LOG_LEVEL` | `warn` | Log interno do SDK no stderr, como falhas de exportação. `none` silencia |
+| `OTEL_LOG_LEVEL` | `warn` | Log interno do SDK no stderr, como falhas de exportação. `none` silencia. Cuidado: em `debug`, `verbose` ou `all`, o SDK imprime os spans inteiros, com `user.id` e, com a captura ligada, prompt e resposta. Só para depuração local, e o gateway avisa na subida |
 | `LANGFUSE_SECRET_KEY` | vazio | Chave secreta (`sk-lf-...`). Sem ela, nada vai ao Langfuse |
 | `LANGFUSE_PROJECT_ID` | vazio | Id do projeto. Com ele, o OTLP usa Bearer com a chave secreta e `langfuse-project-id`, o caminho recomendado, e o `auto` escolhe `otlp` |
 | `LANGFUSE_PUBLIC_KEY` | vazio | Chave pública (`pk-lf-...`). Só a API de ingestão e o OTLP sem id do projeto (Basic) precisam dela |
@@ -122,6 +122,8 @@ Status: 4xx deixa o status sem erro, como pede a convenção HTTP para o lado do
 
 O 499 é o código do nginx para o cliente que fecha a conexão antes da resposta, e não chega ao cliente. Sem streaming, o gateway não cancela a chamada ao provedor quando o cliente sai depois de mandar o corpo: os spans fecham quando o provedor responde, com o resultado dele.
 
+**Quando o span termina.** Quando a resposta fica pronta, não quando o último byte sai. Sem streaming, o span e `http.server.request.duration` fecham antes da serialização e do envio do corpo. No streaming, fecham com o fim do stream do provedor, antes dos dois últimos quadros ao cliente (o pedaço com o uso e o `[DONE]`). A diferença costuma ser de milissegundos, mas a duração do gateway pode sair um pouco menor que a de um proxy na frente dele. Fechar no hook de resposta do Fastify mediria o envio também, mas esse hook não roda quando o cliente fecha a conexão no meio do stream, e o span ficaria sem fim, o mesmo problema do cliente que desiste no envio do corpo.
+
 ### Spans das tentativas
 
 Nome `chat {modelo enviado ao provedor}`, tipo CLIENT para uma API remota. Um por chamada a provedor, inclusive as que falharam antes do fallback.
@@ -175,7 +177,7 @@ Exportadas por OTLP/HTTP a cada `OTEL_METRIC_EXPORT_INTERVAL`. Os nomes da conve
 | `gen_ai.client.inference.usage.output_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de saída informados pelo provedor, sem a estimativa |
 | `gen_ai.client.inference.time_to_first_chunk` | histograma | s | os mesmos, sem `error.type`, como na convenção | Streaming: tempo até o primeiro pedaço de cada tentativa |
 | `gen_ai.client.inference.time_per_output_chunk` | histograma | s | os mesmos, sem `error.type` | Streaming: intervalo entre pedaços depois do primeiro |
-| `http.server.request.duration` | histograma | s | método, rota, status, `url.scheme`, `error.type` | Pedidos de chat, do começo do pedido ao fim do processamento (no streaming, ao fim do stream) |
+| `http.server.request.duration` | histograma | s | método, rota, status, `url.scheme`, `error.type` | Pedidos de chat, do começo do pedido até a resposta pronta, como o span do pedido (veja [quando ele termina](#span-do-pedido)) |
 | `llm_gateway.request.cost` | contador | {USD} | provedor, `gateway.model.id` | Custo estimado, inclusive o parcial de streams interrompidos |
 | `llm_gateway.cache.saved_cost` | contador | {USD} | `gateway.cache`, `gateway.model.id` | Custo evitado pelo cache |
 | `llm_gateway.cache.lookups` | contador | {lookup} | `gateway.cache` (`exact`, `semantic`, `miss`) | Consultas ao cache |
@@ -268,7 +270,7 @@ LANGFUSE_BASE_URL=http://host.docker.internal:3000 \
 docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
 ```
 
-Os arquivos do exemplo foram validados com `docker compose config` e um parser YAML, e as imagens têm versão fixa. O exemplo não sobe no CI.
+Os arquivos do exemplo foram validados com `docker compose -f docker-compose.yml -f docker-compose.observability.yml config --quiet` e um parser YAML, e as imagens têm versão fixa. O exemplo não sobe no CI. Use o `--quiet` ao validar: sem ele, o comando imprime o compose com as variáveis do ambiente já expandidas, inclusive as chaves de provedor que o `docker-compose.yml` repassa ao gateway.
 
 ## Limitações
 

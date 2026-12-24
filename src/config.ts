@@ -272,6 +272,15 @@ export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = proce
   if (logLevel && logLevel.toLowerCase() !== config.otelLogLevel) {
     warnings.add(`OTEL_LOG_LEVEL=${logLevel} nao e um nivel conhecido. Usando warn.`);
   }
+  const telemetryOn =
+    config.otelTracesEndpoint ||
+    config.otelMetricsEndpoint ||
+    (config.langfuseExport === "otlp" && langfuseReady(config));
+  if (telemetryOn && ["debug", "verbose", "all"].includes(config.otelLogLevel)) {
+    warnings.add(
+      `OTEL_LOG_LEVEL=${config.otelLogLevel} faz o SDK imprimir no stderr os spans inteiros, com user.id e, com a captura ligada, prompt e resposta. Use so para depuracao local.`,
+    );
+  }
   const interval = read(env, "OTEL_METRIC_EXPORT_INTERVAL", "");
   if (interval && Number(interval) !== config.otelMetricExportIntervalMs) {
     warnings.add(`OTEL_METRIC_EXPORT_INTERVAL=${interval} precisa ser um inteiro a partir de 100. Usando 60000.`);

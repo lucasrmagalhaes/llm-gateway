@@ -22,7 +22,7 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 299, with no external network, covering 96.4% of statements and 87.2% of branches |
+| Tests | 319, with no external network, covering 96.5% of statements and 88.1% of branches |
 | Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
@@ -229,7 +229,7 @@ npm run docs:examples  # rewrites docs/EXEMPLOS.md with the current responses
 | Guardrails | `off`, `redact` (default) and `block` modes. Redaction of emails, CPFs and card numbers validated by their check digits, and keys with known prefixes |
 | Metrics | `GET /metrics` in Prometheus format, `GET /v1/gateway/stats` as JSON and an HTML dashboard at `/` |
 | Catalog | Models, prices and fallback chains in a default table that a JSON file can override or extend (`GATEWAY_CATALOG_FILE`) |
-| Traces | A span for the request and a `gen_ai` span per provider attempt, following the OpenTelemetry GenAI semantic conventions, plus OTLP metrics. All off without `OTEL_EXPORTER_OTLP_ENDPOINT`. Langfuse is optional and does not receive the request text by default: [details](#observability) |
+| Traces | A span for the request and a `gen_ai` span per provider attempt, following the OpenTelemetry GenAI semantic conventions, plus OTLP metrics. All off without a destination: `OTEL_EXPORTER_OTLP_ENDPOINT`, one of its traces or metrics variants, or Langfuse over OTLP. Langfuse is optional and does not receive the request text by default: [details](#observability) |
 
 Tools and `n` other than 1 return 400. Fields, headers, error codes and metrics are described one by one in [docs/API.md](docs/API.md).
 
@@ -499,7 +499,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9095 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 299 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 319 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode
@@ -514,7 +514,7 @@ What is covered:
 - **Streaming:** translation of each provider's events, events split across network chunks, fallback before the first piece, failure and timeout mid-stream, redaction of data split across pieces and client disconnects before and after the first piece.
 - **Compatibility:** the official `openai` SDK (7.69.0) does chat, streaming, model listing and receives errors in its own classes, against the local gateway with the mock.
 - **Units:** cache, quotas, store, circuit breaker, guardrails, configuration, catalog, Prometheus-format metrics, the four provider adapters and Langfuse.
-- **Observability:** spans and metrics read from OpenTelemetry in-memory exporters: hierarchy, `traceparent`, fallback, open circuit breaker, cache, streaming, errors and redacted content. A fake collector on 127.0.0.1 checks the OTLP export to the collector and to Langfuse, each with its own headers and content. And with no configuration, no span or metric reaches the global providers.
+- **Observability:** spans and metrics read from OpenTelemetry in-memory exporters: hierarchy, `traceparent`, fallback, open circuit breaker, cache, streaming, errors and redacted content. A fake collector on 127.0.0.1 checks the OTLP export to the collector and to Langfuse, each with its own headers and content, including with another SDK already registered in the process, which receives nothing. The tests also cover the client giving up at each point of the request, a broken SDK, which changes neither the response nor the routing, and the retries of the Langfuse export. And with no configuration, no span or metric reaches the global providers.
 - **Reproducibility:** the published evaluation numbers, the floors in `eval/floors.json`, the badges in both READMEs and every response in `docs/EXEMPLOS.md` are recomputed and compared on every run.
 - **Documentation:** links between the README and the files in `docs/` are checked, file and heading.
 
