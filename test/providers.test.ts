@@ -80,7 +80,7 @@ describe("provedores", () => {
       headers = new Headers(init?.headers);
       body = JSON.parse(String(init?.body)) as { system?: string; messages?: Array<{ role: string }> };
       return jsonResponse({
-        model: "claude-haiku-5-5",
+        model: "claude-sonnet-5-6",
         content: [{ type: "text", text: "resposta" }],
         stop_reason: "end_turn",
         usage: { input_tokens: 9, output_tokens: 4 },
@@ -88,7 +88,7 @@ describe("provedores", () => {
     };
     const provider = createAnthropicProvider({ apiKey: "sk-ant", fetchImpl });
     const result = await provider.complete({
-      model: "claude-haiku-5-5",
+      model: "claude-sonnet-5-6",
       messages,
       temperature: 0,
       maxTokens: 20,

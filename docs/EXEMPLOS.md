@@ -284,7 +284,7 @@ x-ratelimit-remaining-requests: 594
       "gemini-3.5-flash-lite:skipped_unconfigured",
       "gpt-oss-120b:skipped_unconfigured",
       "gpt-6-luna:skipped_unconfigured",
-      "claude-haiku-5-5:skipped_unconfigured",
+      "claude-sonnet-5-6:skipped_unconfigured",
       "mock:ok"
     ],
     "cost_usd": 0.0000065,
@@ -476,7 +476,7 @@ content-type: application/json; charset=utf-8
       "fallbacks": [
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
-        "claude-haiku-5-5",
+        "claude-sonnet-5-6",
         "deepseek-flash",
         "mock"
       ]
@@ -491,7 +491,7 @@ content-type: application/json; charset=utf-8
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
         "gpt-6-luna",
-        "claude-haiku-5-5",
+        "claude-sonnet-5-6",
         "mock"
       ]
     }

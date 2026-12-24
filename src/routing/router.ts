@@ -100,6 +100,11 @@ export interface RouteOptions {
   timeoutMs: number;
 }
 
+/** Limite de saída que vai ao provedor: o do pedido, ou o piso do modelo se for maior. */
+export function effectiveMaxTokens(model: CatalogModel, requested: number): number {
+  return Math.max(requested, model.minOutputTokens ?? 0);
+}
+
 function asProviderError(error: unknown, provider: string): ProviderError {
   if (error instanceof ProviderError) return error;
   return new ProviderError(error instanceof Error ? error.message : "Falha de provedor.", {
@@ -143,7 +148,7 @@ async function runChain<T>(
           model: model.upstreamModel,
           messages: options.messages,
           temperature: model.acceptsTemperature === false ? undefined : options.temperature,
-          maxTokens: options.maxTokens,
+          maxTokens: effectiveMaxTokens(model, options.maxTokens),
           timeoutMs: options.timeoutMs,
           upstreamParams: model.upstreamParams,
         },

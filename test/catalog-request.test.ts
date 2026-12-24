@@ -62,10 +62,24 @@ describe("corpo enviado aos modelos do catalogo padrao", () => {
     expect(body).not.toHaveProperty("max_tokens");
   });
 
-  it("claude-haiku-5-5 nao recebe temperature e vai com thinking desligado", async () => {
-    const body = await bodyFor("claude-haiku-5-5");
-    expect(body).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 256, thinking: { type: "disabled" } });
+  it("claude-sonnet-5-6 vai com thinking adaptativo, effort low, piso de saida e sem temperature", async () => {
+    const body = await bodyFor("claude-sonnet-5-6");
+    expect(body).toMatchObject({
+      model: "claude-sonnet-5-6",
+      max_tokens: 2048,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "low" },
+    });
     expect(body).not.toHaveProperty("temperature");
+    expect(body).not.toHaveProperty("top_p");
+    expect(body).not.toHaveProperty("top_k");
+    expect(JSON.stringify(body)).not.toMatch(/disabled|between_tools|budget_tokens/);
+  });
+
+  it("nenhum modelo Anthropic do catalogo padrao desliga o thinking", () => {
+    const anthropic = new Catalog().list().filter((model) => model.provider === "anthropic");
+    expect(anthropic.map((model) => model.id)).toEqual(["claude-sonnet-5-6"]);
+    for (const model of anthropic) expect(JSON.stringify(model.upstreamParams)).not.toMatch(/disabled|budget/);
   });
 
   it("gemini-3.5-flash-lite recebe os limites em generationConfig", async () => {

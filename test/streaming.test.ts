@@ -156,7 +156,7 @@ describe("streaming", () => {
         ]),
     });
     const app = track(await createApp({ ANTHROPIC_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
-    const stream = parseStream((await postChat(app, ask("claude-haiku-5-5", "oi"))).body);
+    const stream = parseStream((await postChat(app, ask("claude-sonnet-5-6", "oi"))).body);
     expect(stream.content).toBe("resposta da anthropic");
     expect(stream.last).toMatchObject({
       choices: [{ finish_reason: "length" }],
@@ -164,6 +164,33 @@ describe("streaming", () => {
       gateway: { provider: "anthropic", upstream_model: "claude-x" },
     });
     expect(upstreams.calls[0]?.body.stream).toBe(true);
+  });
+
+  it("na Anthropic, ignora os blocos thinking e so emite o texto dos blocos text", async () => {
+    const upstreams = fakeUpstreams({
+      anthropic: () =>
+        sseResponse([
+          `event: message_start\n${sseData({ type: "message_start", message: { model: "claude-sonnet-5-6", usage: { input_tokens: 5 } } })}`,
+          `event: content_block_start\n${sseData({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } })}`,
+          `event: content_block_delta\n${sseData({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "pensando" } })}`,
+          // Delta de texto fora de um bloco text: nao pode virar resposta.
+          `event: content_block_delta\n${sseData({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "vazou" } })}`,
+          `event: content_block_delta\n${sseData({ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig" } })}`,
+          `event: content_block_stop\n${sseData({ type: "content_block_stop", index: 0 })}`,
+          `event: content_block_start\n${sseData({ type: "content_block_start", index: 1, content_block: { type: "text", text: "" } })}`,
+          `event: content_block_delta\n${sseData({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "so o texto" } })}`,
+          `event: content_block_stop\n${sseData({ type: "content_block_stop", index: 1 })}`,
+          `event: message_delta\n${sseData({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 40 } })}`,
+          `event: message_stop\n${sseData({ type: "message_stop" })}`,
+        ]),
+    });
+    const app = track(await createApp({ ANTHROPIC_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
+    const stream = parseStream((await postChat(app, ask("claude-sonnet-5-6", "oi", { temperature: 1 }))).body);
+    expect(stream.content).toBe("so o texto");
+    expect(stream.last).toMatchObject({ choices: [{ finish_reason: "stop" }], usage: { completion_tokens: 40 } });
+    const body = upstreams.calls[0]?.body ?? {};
+    expect(body).toMatchObject({ stream: true, max_tokens: 2048, thinking: { type: "adaptive" } });
+    expect(body).not.toHaveProperty("temperature");
   });
 
   it("traduz os eventos do Gemini", async () => {
