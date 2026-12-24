@@ -492,7 +492,7 @@ POST /v1/chat/completions        SERVER  http.*, gen_ai.operation.name, gen_ai.r
 docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build   # ou make obs-up
 ```
 
-Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9090 e Grafana em http://127.0.0.1:3000. Como ligar um Langfuse local está em [exemplo local com Docker](docs/OBSERVABILIDADE.md#exemplo-local-com-docker).
+Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana em http://127.0.0.1:3001 (fora das portas de costume, que o compose oficial do Langfuse usa). Como ligar um Langfuse local está em [exemplo local com Docker](docs/OBSERVABILIDADE.md#exemplo-local-com-docker).
 
 ## Testes e CI
 

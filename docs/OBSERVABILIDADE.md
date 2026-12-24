@@ -218,8 +218,10 @@ make obs-up
 | --- | --- |
 | http://127.0.0.1:8080 | o gateway, com o painel |
 | http://127.0.0.1:16686 | Jaeger: procure o serviço `llm-gateway` |
-| http://127.0.0.1:9090 | Prometheus, com as métricas do collector e o `/metrics` nativo |
-| http://127.0.0.1:3000 | Grafana, sem login, com Prometheus e Jaeger configurados |
+| http://127.0.0.1:9095 | Prometheus, com as métricas do collector e o `/metrics` nativo |
+| http://127.0.0.1:3001 | Grafana, sem login, com Prometheus e Jaeger configurados |
+
+O Prometheus e o Grafana ficam fora das portas de costume (9090 e 3000) porque o compose oficial do Langfuse usa as duas. Assim o exemplo e um Langfuse local rodam juntos.
 
 Para ver um fallback no trace, chame um modelo real sem chave e com reserva, ou o `mock-fail`:
 

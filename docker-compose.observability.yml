@@ -3,7 +3,9 @@
 #
 #   docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
 #
-# Jaeger: http://127.0.0.1:16686 · Prometheus: http://127.0.0.1:9090 · Grafana: http://127.0.0.1:3000
+# Jaeger: http://127.0.0.1:16686 · Prometheus: http://127.0.0.1:9095 · Grafana: http://127.0.0.1:3001
+# Prometheus e Grafana ficam fora das portas de costume (9090 e 3000), que o compose oficial do
+# Langfuse usa: assim os dois podem rodar juntos.
 # O gateway fora do Docker (npm run dev) também pode usar o collector:
 #   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 npm run dev
 services:
@@ -45,7 +47,7 @@ services:
     depends_on:
       - otel-collector
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:9095:9090"
 
   grafana:
     image: grafana/grafana:13.4.1
@@ -60,4 +62,4 @@ services:
       - prometheus
       - jaeger
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3001:3000"
