@@ -80,7 +80,8 @@ export async function startTelemetry(
       "Outro SDK do OpenTelemetry ja esta registrado neste processo. O gateway manda os spans e as metricas dele so aos destinos configurados aqui, e o SDK externo nao os recebe.",
     );
   }
-  // Falhas de exportação aparecem no stderr. OTEL_LOG_LEVEL=none silencia.
+  // Falhas de exportação aparecem no stderr. OTEL_LOG_LEVEL=none silencia. O logger de diagnóstico é
+  // global, o único global do gateway: ele toma o lugar do de outro SDK no processo, e a API avisa da troca.
   diag.setLogger(new DiagConsoleLogger(), DIAG_LEVELS[config.otelLogLevel] ?? DiagLogLevel.WARN);
   const stops: Array<() => Promise<void>> = [];
   const stopAll = async () => {

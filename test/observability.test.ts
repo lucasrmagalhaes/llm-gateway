@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { metrics, SpanKind, trace } from "@opentelemetry/api";
+import { type DiagLogger, DiagLogLevel, diag, metrics, SpanKind, trace } from "@opentelemetry/api";
 import { type ExportResult, ExportResultCode } from "@opentelemetry/core";
 import {
   AggregationTemporality,
@@ -340,6 +340,40 @@ describe("sdk do OpenTelemetry", () => {
       await sink.close();
     }
     expect(sink.received).toEqual([]);
+  });
+
+  it("o logger de diagnostico do gateway toma o lugar do de outro SDK, que fica avisado", async () => {
+    // O diag do OpenTelemetry é um só no processo, o único global que o gateway muda.
+    const received: string[] = [];
+    const record = (message: string) => {
+      received.push(message);
+    };
+    const external: DiagLogger = { error: record, warn: record, info: record, debug: record, verbose: record };
+    diag.setLogger(external, DiagLogLevel.ALL);
+    received.length = 0;
+    const sink = await otlpSink();
+    // Só traces, e nenhum pedido: nada é exportado.
+    const env = {
+      NODE_ENV: "test",
+      OTEL_LOG_LEVEL: "none",
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `${sink.base}/v1/traces`,
+    };
+    const handle = await startTelemetry(loadConfig(env));
+    try {
+      expect(handle.enabled).toBe(true);
+      expect(received).toEqual([expect.stringMatching(/^Current logger will be overwritten/)]);
+      // Daqui em diante, o diag escreve no logger do gateway, em OTEL_LOG_LEVEL=none, e não no externo.
+      diag.warn("depois da troca");
+      expect(received).toHaveLength(1);
+    } finally {
+      await handle.shutdown();
+      await sink.close();
+    }
+    // O desligamento da telemetria desliga o logger, e o do outro SDK não volta.
+    diag.warn("depois do desligamento");
+    expect(received).toHaveLength(1);
+    expect(sink.received).toEqual([]);
+    diag.disable();
   });
 });
 
