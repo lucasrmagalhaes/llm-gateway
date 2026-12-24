@@ -22,7 +22,7 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 229, with no external network, covering 95.8% of statements and 85.8% of branches |
+| Tests | 299, with no external network, covering 96.4% of statements and 87.2% of branches |
 | Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
@@ -499,7 +499,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9090 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 229 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 299 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode
