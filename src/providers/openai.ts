@@ -1,10 +1,11 @@
 import type { CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
-import { asRecord, extractMessage, type FetchImpl, postJson } from "./http.js";
+import { asRecord, extractMessage, type FetchImpl, postJson, serverOf } from "./http.js";
 import { postSse, StreamTally, streamError } from "./sse.js";
 
 export function createOpenAIProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "openai",
+    server: serverOf(options.baseUrl),
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({

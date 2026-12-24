@@ -1,5 +1,5 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
-import { asRecord, type FetchImpl, postJson } from "./http.js";
+import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
 import { postSse, StreamTally, streamError } from "./sse.js";
 
 export function splitAnthropicMessages(messages: ChatMessage[]): {
@@ -127,6 +127,7 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
 export function createAnthropicProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "anthropic",
+    server: serverOf(ANTHROPIC_URL),
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({

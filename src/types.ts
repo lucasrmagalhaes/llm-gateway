@@ -71,8 +71,16 @@ export interface StreamCall extends ProviderCall {
   signal?: AbortSignal;
 }
 
+/** Host e porta de uma API de provedor, como aparecem em `server.address` e `server.port` nos traces. */
+export interface ServerAddress {
+  address: string;
+  port: number;
+}
+
 export interface Provider {
   name: string;
+  /** Ausente quando o modelo roda no próprio processo, como o mock. */
+  server?: ServerAddress;
   isConfigured(): boolean;
   complete(call: ProviderCall): Promise<CompletionResult>;
   /** Emite zero ou mais deltas e termina com exatamente um evento done. */

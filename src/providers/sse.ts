@@ -68,6 +68,7 @@ export async function* postSse(options: {
         tripCircuit: true,
         statusCode: 502,
         provider: options.provider,
+        errorType: "empty_response",
       });
     }
 
@@ -132,5 +133,6 @@ export function streamError(provider: string, message: string): ProviderError {
     tripCircuit: true,
     statusCode: 502,
     provider,
+    errorType: "stream_error",
   });
 }

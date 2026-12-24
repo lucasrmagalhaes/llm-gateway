@@ -1,5 +1,5 @@
 import type { CompletionResult, Provider, ProviderCall } from "../types.js";
-import { type FetchImpl, postJson } from "./http.js";
+import { type FetchImpl, postJson, serverOf } from "./http.js";
 import { readOpenAICompletion, streamOpenAICompatible } from "./openai.js";
 
 /**
@@ -14,6 +14,7 @@ export function createDeepSeekProvider(options: { apiKey: string; baseUrl: strin
   const url = deepseekChatUrl(options.baseUrl);
   return {
     name: "deepseek",
+    server: serverOf(url),
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({

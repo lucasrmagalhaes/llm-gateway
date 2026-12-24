@@ -1,5 +1,5 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
-import { asRecord, type FetchImpl, postJson } from "./http.js";
+import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
 import { postSse, StreamTally, streamError } from "./sse.js";
 
 export function toGeminiBody(
@@ -28,10 +28,12 @@ export function toGeminiBody(
   };
 }
 
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
+
 function geminiRequest(apiKey: string, call: ProviderCall, method: "generateContent" | "streamGenerateContent") {
   const query = method === "streamGenerateContent" ? "?alt=sse" : "";
   return {
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
+    url: `${GEMINI_BASE_URL}/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
     // A chave vai no cabeçalho, não na query string, para não aparecer em log de proxy.
     headers: { "x-goog-api-key": apiKey },
     body: toGeminiBody(call.messages, call.temperature, call.maxTokens, call.upstreamParams),
@@ -69,6 +71,7 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
 export function createGeminiProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "gemini",
+    server: serverOf(GEMINI_BASE_URL),
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
