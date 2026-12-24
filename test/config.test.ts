@@ -108,8 +108,6 @@ describe("configuracao da observabilidade", () => {
   it.each([
     ["http://collector:4318", "http://collector:4318/v1/traces", "http://collector:4318/v1/metrics"],
     ["http://collector:4318/", "http://collector:4318/v1/traces", "http://collector:4318/v1/metrics"],
-    // Valor antigo: a URL completa dos traces, que o gateway usava como estava.
-    ["http://collector:4318/v1/traces", "http://collector:4318/v1/traces", "http://collector:4318/v1/metrics"],
     [
       "https://otlp.exemplo/api/otlp",
       "https://otlp.exemplo/api/otlp/v1/traces",
@@ -120,6 +118,21 @@ describe("configuracao da observabilidade", () => {
     expect(config.otelEndpoint).toBe(endpoint);
     expect(config.otelTracesEndpoint).toBe(traces);
     expect(config.otelMetricsEndpoint).toBe(metrics);
+  });
+
+  it("com a URL antiga, terminada em /v1/traces, liga so os traces, como antes, e avisa", () => {
+    const legacy = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318/v1/traces/" };
+    const config = loadConfig(legacy);
+    expect(config.otelTracesEndpoint).toBe("http://collector:4318/v1/traces");
+    expect(config.otelMetricsEndpoint).toBe("");
+    expect(configWarnings(config, legacy)).toEqual([expect.stringContaining("liga so os traces, como antes")]);
+    // As métricas ligam com a variável do sinal, sem aviso.
+    const both = { ...legacy, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://collector:4318/v1/metrics" };
+    expect(loadConfig(both).otelMetricsEndpoint).toBe("http://collector:4318/v1/metrics");
+    expect(configWarnings(loadConfig(both), both)).toEqual([]);
+    // Nem com as métricas desligadas de propósito.
+    const off = { ...legacy, OTEL_METRICS_EXPORTER: "none" };
+    expect(configWarnings(loadConfig(off), off)).toEqual([]);
   });
 
   it("usa a variavel do sinal como esta e respeita os desligamentos padrao", () => {

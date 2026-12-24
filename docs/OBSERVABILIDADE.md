@@ -66,7 +66,7 @@ Para ver tudo funcionando sem configurar nada, use o [exemplo local com Docker](
 
 As variáveis padrão do OpenTelemetry costumam valer para o ambiente inteiro (um operador do Kubernetes, por exemplo), então valor que o gateway não entende não impede a subida: o recurso fica desligado ou volta ao padrão, e um aviso sai no log. É o caso de URL inválida, `OTEL_TRACES_EXPORTER=zipkin`, `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` (o gateway só fala OTLP/HTTP, na porta 4318) e `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=true` (a convenção só aceita os quatro valores acima; qualquer outro vale `NO_CONTENT`). `LANGFUSE_EXPORT` é do gateway e, com valor inválido, impede a subida, como as outras variáveis dele.
 
-**Compatibilidade.** Até esta versão, `OTEL_EXPORTER_OTLP_ENDPOINT` era passado como estava ao exportador de traces, então só funcionava com a URL completa (`http://collector:4318/v1/traces`). Agora ele é a base, como na especificação do OpenTelemetry. Uma URL que termina em `/v1/traces` continua valendo: o gateway tira o caminho e monta as URLs dos dois sinais.
+**Compatibilidade.** Até esta versão, `OTEL_EXPORTER_OTLP_ENDPOINT` era passado como estava ao exportador de traces, então só funcionava com a URL completa (`http://collector:4318/v1/traces`). Agora ele é a base, como na especificação do OpenTelemetry. Uma URL que termina em `/v1/traces` continua como antes: só os traces saem, para essa URL, e um aviso na subida explica como ligar as métricas (a base, sem `/v1/traces`, ou `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`).
 
 ## Traces
 

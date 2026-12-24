@@ -428,7 +428,7 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | `MOCK_FALLBACK_ENABLED` | Mock as the last fallback. Default: on outside production, off in production |
 | `GATEWAY_PUBLIC_STATS` | Exposes `/metrics` and `/v1/gateway/stats` without a key. Default: only outside production |
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Failures before the breaker opens and time until the probe |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base of the collector: turns on traces (`/v1/traces`) and metrics (`/v1/metrics`). The old value, a full URL ending in `/v1/traces`, still works |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base of the collector: turns on traces (`/v1/traces`) and metrics (`/v1/metrics`). The old value, a full URL ending in `/v1/traces`, still turns on traces only |
 | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` | `NO_CONTENT` (default), `SPAN_ONLY` or `SPAN_AND_EVENT`. The last two record the prompt and the response, already redacted, on the collector's spans |
 | `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID`, `LANGFUSE_SEND_CONTENT` | Send traces to Langfuse over OTLP, with Bearer, the recommended path. The text is only sent with `LANGFUSE_SEND_CONTENT=true` |
 | `LANGFUSE_EXPORT`, `LANGFUSE_PUBLIC_KEY` | `auto` (default) goes over OTLP on Langfuse Cloud or with the project id, and through the ingestion API, with both keys, on self-hosted without it. The other variables are in [docs/OBSERVABILIDADE.md](docs/OBSERVABILIDADE.md#variáveis) |
@@ -484,7 +484,7 @@ POST /v1/chat/completions        SERVER  http.*, gen_ai.operation.name, gen_ai.r
                                          gen_ai.response.time_to_first_chunk, gateway.cost_usd
 ```
 
-**Compatibility.** The `chat.completion` span became the server span and keeps the attributes it had, including `gen_ai.system` (the current name, `gen_ai.provider.name`, is sent too). `OTEL_EXPORTER_OTLP_ENDPOINT` is now the OTLP base, as in the specification, and the full URL ending in `/v1/traces`, the old way, still works. What changed is listed in [compatibility with the old span](docs/OBSERVABILIDADE.md#compatibilidade-com-o-span-antigo).
+**Compatibility.** The `chat.completion` span became the server span and keeps the attributes it had, including `gen_ai.system` (the current name, `gen_ai.provider.name`, is sent too). `OTEL_EXPORTER_OTLP_ENDPOINT` is now the OTLP base, as in the specification, and the full URL ending in `/v1/traces`, the old way, still works and turns on traces only, as before. What changed is listed in [compatibility with the old span](docs/OBSERVABILIDADE.md#compatibilidade-com-o-span-antigo).
 
 **Privacy.** No prompt or response text goes out by default. The collector only gets text with `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` and Langfuse only with `LANGFUSE_SEND_CONTENT=true`; one option does not turn on the other, and the text goes through the guardrails first, like the response to the client. The collector credential in `OTEL_EXPORTER_OTLP_HEADERS` is not sent to Langfuse. The API key and the client IP never go out.
 

@@ -162,8 +162,14 @@ function exporterList(env: NodeJS.ProcessEnv, name: string): string[] {
 
 const LEGACY_TRACES_PATH = "/v1/traces";
 
-/** URL de um sinal e, se uma variável foi ignorada, o aviso. */
-function signalEndpoint(env: NodeJS.ProcessEnv, signal: "traces" | "metrics"): { url: string; problem?: string } {
+/**
+ * URL de um sinal e, se uma variável foi ignorada, o problema. `notice` é um aviso que vai ao log
+ * como está.
+ */
+function signalEndpoint(
+  env: NodeJS.ProcessEnv,
+  signal: "traces" | "metrics",
+): { url: string; problem?: string; notice?: string } {
   if (otelFlag(env, "OTEL_SDK_DISABLED")) return { url: "" };
   if (!exporterList(env, signal === "traces" ? "OTEL_TRACES_EXPORTER" : "OTEL_METRICS_EXPORTER").includes("otlp")) {
     return { url: "" };
@@ -180,8 +186,16 @@ function signalEndpoint(env: NodeJS.ProcessEnv, signal: "traces" | "metrics"): {
   if (!base) return { url: "" };
   if (!isHttpUrl(base)) return { url: "", problem: "OTEL_EXPORTER_OTLP_ENDPOINT nao e uma URL http ou https." };
   const trimmed = base.replace(/\/+$/, "");
-  const root = trimmed.endsWith(LEGACY_TRACES_PATH) ? trimmed.slice(0, -LEGACY_TRACES_PATH.length) : trimmed;
-  return { url: `${root}/v1/${signal}` };
+  if (trimmed.endsWith(LEGACY_TRACES_PATH)) {
+    // A forma antiga só ligava os traces. Ligar as métricas também mandaria um sinal novo sem pedido.
+    if (signal === "traces") return { url: trimmed };
+    return {
+      url: "",
+      notice:
+        "OTEL_EXPORTER_OTLP_ENDPOINT termina em /v1/traces, a forma antiga, e liga so os traces, como antes. Para exportar tambem as metricas, use a base, sem /v1/traces, ou OTEL_EXPORTER_OTLP_METRICS_ENDPOINT.",
+    };
+  }
+  return { url: `${trimmed}/v1/${signal}` };
 }
 
 /**
@@ -189,7 +203,7 @@ function signalEndpoint(env: NodeJS.ProcessEnv, signal: "traces" | "metrics"): {
  * OTEL_EXPORTER_OTLP_METRICS_ENDPOINT) vale como está. A geral, OTEL_EXPORTER_OTLP_ENDPOINT, é a base
  * e ganha /v1/traces ou /v1/metrics, como na especificação. Até esta versão o gateway mandava os
  * traces direto para o valor da geral, então quem configurou a URL completa terminada em /v1/traces
- * continua funcionando: o caminho é tirado antes de montar a URL de cada sinal.
+ * continua como estava: só os traces saem, para essa URL, e um aviso explica como ligar as métricas.
  * Vazio quando o sinal está desligado: sem endpoint, com OTEL_SDK_DISABLED=true, sem otlp em
  * OTEL_TRACES_EXPORTER/OTEL_METRICS_EXPORTER ou com uma URL inválida.
  */
@@ -231,8 +245,9 @@ export function isLangfuseCloud(baseUrl: string): boolean {
 export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = process.env): string[] {
   const warnings = new Set<string>();
   for (const signal of ["traces", "metrics"] as const) {
-    const { problem } = signalEndpoint(env, signal);
+    const { problem, notice } = signalEndpoint(env, signal);
     if (problem) warnings.add(`${problem} A exportacao OTLP desse sinal fica desligada.`);
+    if (notice) warnings.add(notice);
   }
   for (const name of ["OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER"]) {
     const unsupported = exporterList(env, name).filter((item) => item !== "otlp" && item !== "none");
