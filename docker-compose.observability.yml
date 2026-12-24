@@ -1,0 +1,63 @@
+# Observabilidade local, por cima do docker-compose.yml: OpenTelemetry Collector, Jaeger (traces),
+# Prometheus (métricas) e Grafana. Tudo em memória e preso a 127.0.0.1.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
+#
+# Jaeger: http://127.0.0.1:16686 · Prometheus: http://127.0.0.1:9090 · Grafana: http://127.0.0.1:3000
+# O gateway fora do Docker (npm run dev) também pode usar o collector:
+#   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 npm run dev
+services:
+  gateway:
+    depends_on:
+      otel-collector:
+        condition: service_started
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_METRIC_EXPORT_INTERVAL: "15000"
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=local
+      # NO_CONTENT por padrão. SPAN_ONLY grava prompt e resposta, já redigidos, nos spans do collector.
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT:-NO_CONTENT}
+    # Para um Langfuse local rodando no host (compose oficial do Langfuse, porta 3000):
+    # LANGFUSE_BASE_URL=http://host.docker.internal:3000 LANGFUSE_EXPORT=otlp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - jaeger
+    ports:
+      - "127.0.0.1:4318:4318"
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - otel-collector
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      # Só para uso local: entra sem login, com permissão para o Explore.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./observability/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+    depends_on:
+      - prometheus
+      - jaeger
+    ports:
+      - "127.0.0.1:3000:3000"

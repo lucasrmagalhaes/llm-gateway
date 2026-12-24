@@ -1,0 +1,251 @@
+# Observabilidade
+
+O gateway tem três saídas de observabilidade, todas desligadas por padrão:
+
+- **Traces OpenTelemetry**, com as convenções semânticas GenAI: um span para o pedido e um span filho por tentativa de provedor.
+- **Métricas OpenTelemetry**, as da convenção GenAI mais as do gateway (custo, cache, fallback, disjuntor), exportadas por OTLP/HTTP.
+- **Langfuse**, pela API de ingestão (como antes) ou por OTLP.
+
+O `GET /metrics` no formato do Prometheus e o `GET /v1/gateway/stats` continuam iguais e não dependem de nada disto.
+
+Sem nenhum destino configurado, o gateway funciona como antes da observabilidade: o SDK do OpenTelemetry não é importado, nenhum hook é registrado na rota, nenhum span ou medida é criado e nenhuma conexão é aberta. Um teste confere isso com provedores globais em memória.
+
+**Índice:** [Como ligar](#como-ligar) · [Variáveis](#variáveis) · [Traces](#traces) · [Métricas](#métricas) · [Langfuse](#langfuse) · [Privacidade](#privacidade) · [Exemplo local com Docker](#exemplo-local-com-docker) · [Limitações](#limitações)
+
+## Como ligar
+
+Para um OpenTelemetry Collector (ou qualquer destino OTLP/HTTP, como Jaeger, Grafana Alloy ou um SaaS):
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 npm run dev
+```
+
+Traces vão para `http://localhost:4318/v1/traces` e métricas para `http://localhost:4318/v1/metrics`, em OTLP/HTTP com JSON. Credenciais do destino vão em `OTEL_EXPORTER_OTLP_HEADERS`, como em qualquer SDK do OpenTelemetry.
+
+Para o Langfuse por OTLP:
+
+```bash
+LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_EXPORT=otlp npm run dev
+```
+
+Os dois podem ficar ligados juntos. Cada destino tem o próprio processador em lote e a própria regra de conteúdo.
+
+Para ver tudo funcionando sem configurar nada, use o [exemplo local com Docker](#exemplo-local-com-docker).
+
+## Variáveis
+
+| Variável | Padrão | Para quê |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | vazio | Base OTLP/HTTP. O gateway acrescenta `/v1/traces` e `/v1/metrics` |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | vazio | URL completa dos traces. Tem prioridade sobre a base |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | vazio | URL completa das métricas. Tem prioridade sobre a base |
+| `OTEL_EXPORTER_OTLP_HEADERS` | vazio | Cabeçalhos do collector, como `authorization=Bearer ...`. Também valem as variantes `_TRACES_` e `_METRICS_`. Não vão para o Langfuse |
+| `OTEL_SERVICE_NAME` | `llm-gateway` | `service.name` do resource |
+| `OTEL_RESOURCE_ATTRIBUTES` | vazio | Atributos extras do resource, como `deployment.environment.name=staging`. Têm a palavra final |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Intervalo de exportação das métricas, em milissegundos |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | `cumulative` | `delta` para destinos que preferem delta |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp` | `none` desliga o sinal |
+| `OTEL_SDK_DISABLED` | `false` | `true` desliga tudo que passa pelo SDK, inclusive o Langfuse por OTLP |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Amostragem. Veja [propagação](#propagação-e-amostragem) |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` | `NO_CONTENT` | `SPAN_ONLY` ou `SPAN_AND_EVENT` gravam prompt e resposta, já redigidos, nos spans do collector |
+| `OTEL_LOG_LEVEL` | `warn` | Log interno do SDK no stderr, como falhas de exportação. `none` silencia |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | vazio | Ligam o Langfuse. Sem as duas, nada é enviado |
+| `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` | Região do Langfuse Cloud ou endereço do self-hosted |
+| `LANGFUSE_EXPORT` | `ingestion` | `ingestion` usa a API de ingestão, `otlp` usa o endpoint OpenTelemetry |
+| `LANGFUSE_PROJECT_ID` | vazio | Com `otlp`, troca a autenticação Basic pela Bearer com o id do projeto |
+| `LANGFUSE_SEND_CONTENT` | `false` | `true` manda prompt e resposta, já redigidos, ao Langfuse |
+
+As variáveis padrão do OpenTelemetry costumam valer para o ambiente inteiro (um operador do Kubernetes, por exemplo), então valor que o gateway não entende não impede a subida: o recurso fica desligado ou volta ao padrão, e um aviso sai no log. É o caso de URL inválida, `OTEL_TRACES_EXPORTER=zipkin`, `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` (o gateway só fala OTLP/HTTP, na porta 4318) e `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=true` (a convenção só aceita os quatro valores acima; qualquer outro vale `NO_CONTENT`). `LANGFUSE_EXPORT` é do gateway e, com valor inválido, impede a subida, como as outras variáveis dele.
+
+**Compatibilidade.** Até esta versão, `OTEL_EXPORTER_OTLP_ENDPOINT` era passado como estava ao exportador de traces, então só funcionava com a URL completa (`http://collector:4318/v1/traces`). Agora ele é a base, como na especificação do OpenTelemetry. Uma URL que termina em `/v1/traces` continua valendo: o gateway tira o caminho e monta as URLs dos dois sinais.
+
+## Traces
+
+Cada `POST /v1/chat/completions` vira um trace como este:
+
+```text
+POST /v1/chat/completions            SERVER    o pedido inteiro, até o fim do stream
+├── chat gpt-6-luna                  CLIENT    tentativa que falhou: error.type=503
+└── chat gemini-3.5-flash-lite       CLIENT    tentativa que atendeu: tokens, custo, modelo da resposta
+```
+
+Os outros formatos:
+
+- **Acerto de cache.** Um filho `chat {modelo pedido}` do tipo INTERNAL, com `gen_ai.response.cached=true` e sem `gen_ai.usage.*`, como pede a convenção para resposta inteira vinda de cache. A duração é a da consulta ao cache.
+- **Disjuntor aberto.** Um filho de duração zero, INTERNAL, com `error.type=circuit_open` e `gateway.attempt.outcome=skipped_circuit_open`. O provedor não foi chamado.
+- **Provedor sem chave.** Não vira span, porque é configuração e não acontecimento do pedido. Aparece em `gateway.attempts` e na métrica de tentativas.
+- **Mock.** O provedor mock roda no processo, então a tentativa é INTERNAL e não tem `server.address`.
+- **Streaming.** A tentativa vencedora e o pedido terminam com o fim do stream, não no primeiro pedaço. `gen_ai.response.time_to_first_chunk` mede o tempo até o primeiro pedaço do provedor.
+
+### Span do pedido
+
+Nome `POST /v1/chat/completions`, tipo SERVER, como na convenção HTTP. Nasce antes da leitura do corpo, então também cobre pedidos recusados na autenticação ou na validação.
+
+| Atributo | Exemplo | Quando |
+| --- | --- | --- |
+| `http.request.method`, `http.route`, `url.path`, `url.scheme` | `POST`, `/v1/chat/completions` | sempre |
+| `http.response.status_code` | `200` | sempre |
+| `server.address`, `server.port` | `localhost`, `8080` | sempre |
+| `network.protocol.version`, `user_agent.original` | `1.1`, `openai/7.69.0` | quando existem |
+| `gateway.request.id` | `x-request-id` ou um UUID | sempre. O mesmo id dos logs do Fastify |
+| `gen_ai.operation.name`, `gen_ai.request.model` | `chat`, `auto` | pedido autenticado e válido. O modelo é o id do catálogo pedido |
+| `user.id` | `lucas` | pedido autenticado. É o usuário da chave em `GATEWAY_KEYS` |
+| `gateway.stream`, `gen_ai.request.stream` | `true` | pedido com `stream: true` |
+| `gen_ai.provider.name` | `gcp.gemini` | atendido. Valor da convenção |
+| `gen_ai.response.finish_reasons` | `["stop"]` | atendido |
+| `gen_ai.response.cached` | `true` | atendido pelo cache |
+| `gen_ai.response.time_to_first_chunk`, `gateway.stream.ttft_ms` | `0.42`, `420` | streaming, com as tentativas de fallback incluídas |
+| `gateway.cache`, `gateway.fallback`, `gateway.attempts` | `miss`, `true`, `["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"]` | atendido |
+| `gateway.cost_usd`, `gateway.cost_saved_usd`, `gateway.semantic_score`, `gateway.redactions` | | atendido |
+| `gen_ai.system`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `gemini`, `gemini-3.5-flash-lite` | atendido. Vêm do span antigo, veja [compatibilidade](#compatibilidade-com-o-span-antigo) |
+| `gateway.error.code` | `budget_exceeded` | erro com código do gateway |
+| `error.type` | `503`, `upstream_stream_error`, `client_closed` | erro do servidor ou stream interrompido |
+
+Status: 4xx deixa o status sem erro, como pede a convenção HTTP para o lado do servidor, e o motivo fica em `gateway.error.code`. 5xx e stream interrompido depois do primeiro pedaço marcam erro, com `error.type` e a exceção registrada. Sucesso fica sem status (UNSET).
+
+### Spans das tentativas
+
+Nome `chat {modelo enviado ao provedor}`, tipo CLIENT para uma API remota. Um por chamada a provedor, inclusive as que falharam antes do fallback.
+
+| Atributo | Exemplo | Quando |
+| --- | --- | --- |
+| `gen_ai.operation.name` | `chat` | sempre |
+| `gen_ai.provider.name` | `openai`, `anthropic`, `gcp.gemini`, `groq`, `deepseek`, `mock` | sempre |
+| `gen_ai.request.model` | `openai/gpt-oss-120b` | sempre. O modelo como vai ao provedor |
+| `gen_ai.request.max_tokens`, `gen_ai.request.temperature` | `256`, `0` | o limite enviado, com o piso do modelo. A temperatura só quando o modelo aceita |
+| `gen_ai.request.stream` | `true` | streaming |
+| `server.address`, `server.port` | `api.openai.com`, `443` | provedor remoto |
+| `gen_ai.response.model`, `gen_ai.response.finish_reasons` | o modelo que o provedor devolveu, `["stop"]` | o provedor respondeu |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `10`, `5` | uso informado pelo provedor, ou a estimativa do gateway quando ele não informa |
+| `gen_ai.response.time_to_first_chunk` | `0.31` | streaming |
+| `gateway.model.id`, `gateway.cost_usd`, `user.id` | `gpt-oss-120b` | id do catálogo, custo pela tabela de preços, usuário da chave |
+| `gateway.attempt.outcome` | `ok`, `error`, `cancelled`, `skipped_circuit_open` | sempre |
+| `error.type` | `503`, `429`, `timeout`, `network_error`, `stream_error`, `client_closed`, `circuit_open` | a tentativa não terminou bem |
+
+`error.type` traz o status HTTP do provedor quando houve resposta, e um nome curto quando não houve (`timeout`, `network_error`, `empty_response`, `stream_error`). Cliente que fecha a conexão no meio do stream deixa a tentativa como `cancelled`, com `error.type=client_closed`.
+
+### Compatibilidade com o span antigo
+
+O span único `chat.completion` virou o span do servidor `POST /v1/chat/completions`, com as tentativas como filhos. Para consultas e painéis que já existiam:
+
+- **Atributos mantidos.** `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.system`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gateway.stream`, `gateway.stream.ttft_ms`, `gateway.cache`, `gateway.fallback`, `gateway.cost_usd` e `gateway.cost_saved_usd` continuam no span do pedido, com os mesmos valores. `gen_ai.system` tem o nome interno do provedor (`gemini`), e o nome atual da convenção está em `gen_ai.provider.name` (`gcp.gemini`). `gen_ai.response.model` tem o id do catálogo que atendeu, e o modelo devolvido pelo provedor está no span da tentativa.
+- **Nome do span.** Consultas pelo nome `chat.completion` precisam passar a usar `POST /v1/chat/completions`. No Langfuse, o nome do trace continua `chat.completion`.
+- **Status.** O sucesso deixou de ser OK e ficou UNSET, e os 4xx deixaram de ser erro, como pede a convenção HTTP.
+- **Tokens contados duas vezes.** O span do pedido e o da tentativa vencedora têm `gen_ai.usage.*`. Para somar tokens, filtre os spans de tentativa (`gateway.attempt.outcome` presente) ou use as métricas, que contam uma vez.
+
+### Propagação e amostragem
+
+O span do pedido continua o trace de quem chamou pelo cabeçalho W3C `traceparent` (e `tracestate`). O gateway não repassa `traceparent` aos provedores: os ids do seu trace não vão para terceiros.
+
+Com a amostragem padrão (`parentbased_always_on`), a decisão de amostragem de quem chama vale: um cliente que manda `traceparent` com a flag `00` deixa o pedido fora do trace. Para gravar tudo, mesmo quando o cliente não for de confiança, use `OTEL_TRACES_SAMPLER=always_on`. O trace continua o mesmo, só a decisão do cliente é ignorada.
+
+## Métricas
+
+Exportadas por OTLP/HTTP a cada `OTEL_METRIC_EXPORT_INTERVAL`. Os nomes da convenção GenAI são os da versão v0.1.0 do repositório `semantic-conventions-genai`, que trocou `gen_ai.client.operation.duration` e `gen_ai.client.token.usage` pelas métricas `gen_ai.client.inference.*`.
+
+| Métrica | Tipo | Unidade | Atributos | O que mede |
+| --- | --- | --- | --- | --- |
+| `gen_ai.client.inference.duration` | histograma | s | operação, provedor, modelo pedido e da resposta, `server.*`, `error.type`, `gen_ai.response.cached` | Cada tentativa e cada resposta do cache |
+| `gen_ai.client.inference.operation.input_tokens` | histograma | {token} | os mesmos | Tokens de entrada por operação. Zero em falha e em acerto de cache |
+| `gen_ai.client.inference.operation.output_tokens` | histograma | {token} | os mesmos | Tokens de saída por operação |
+| `gen_ai.client.inference.usage.input_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de entrada informados, só quando há |
+| `gen_ai.client.inference.usage.output_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de saída informados |
+| `gen_ai.client.inference.time_to_first_chunk` | histograma | s | os mesmos | Streaming: tempo até o primeiro pedaço de cada tentativa |
+| `gen_ai.client.inference.time_per_output_chunk` | histograma | s | os mesmos | Streaming: intervalo entre pedaços depois do primeiro |
+| `http.server.request.duration` | histograma | s | método, rota, status, `url.scheme`, `error.type` | Pedidos de chat, do começo do pedido ao fim do processamento (no streaming, ao fim do stream) |
+| `llm_gateway.request.cost` | contador | {USD} | provedor, `gateway.model.id` | Custo estimado, inclusive o parcial de streams interrompidos |
+| `llm_gateway.cache.saved_cost` | contador | {USD} | `gateway.cache`, `gateway.model.id` | Custo evitado pelo cache |
+| `llm_gateway.cache.lookups` | contador | {lookup} | `gateway.cache` (`exact`, `semantic`, `miss`) | Consultas ao cache |
+| `llm_gateway.request.fallbacks` | contador | {request} | modelo pedido, `gateway.model.id` que atendeu | Pedidos atendidos por outro modelo |
+| `llm_gateway.provider.attempts` | contador | {attempt} | provedor, `gateway.model.id`, `gateway.attempt.outcome`, `error.type` | Tentativas por resultado, inclusive as puladas |
+| `llm_gateway.provider.circuit_state` | gauge | {state} | provedor | 0 fechado, 1 meio aberto, 2 aberto |
+
+Os limites dos histogramas são os sugeridos pelas convenções (GenAI de 0,01 s a 60 s e de 1 a 67.108.864 tokens, HTTP de 5 ms a 10 s). Os nomes do gateway foram escolhidos para não repetir os do `GET /metrics` depois da conversão para o Prometheus: o collector transforma `llm_gateway.request.cost` em `llm_gateway_request_cost_total` e `gen_ai.client.inference.duration` em `gen_ai_client_inference_duration_seconds`, e as duas fontes podem conviver no mesmo Prometheus sem se misturar.
+
+Exemplos de consulta no Prometheus do exemplo local:
+
+```promql
+# p95 da duração das chamadas, por provedor
+histogram_quantile(0.95, sum by (le, gen_ai_provider_name) (rate(gen_ai_client_inference_duration_seconds_bucket[5m])))
+
+# Tokens de saída por minuto, por modelo da resposta
+sum by (gen_ai_response_model) (rate(gen_ai_client_inference_usage_output_tokens_total[1m])) * 60
+
+# Tentativas que falharam, por tipo de erro
+sum by (gen_ai_provider_name, error_type) (increase(llm_gateway_provider_attempts_total{gateway_attempt_outcome="error"}[15m]))
+```
+
+As consultas são pontos de partida, conferidas só contra a convenção de nomes do collector.
+
+## Langfuse
+
+Há dois caminhos, escolhidos por `LANGFUSE_EXPORT`:
+
+| | `ingestion` (padrão) | `otlp` |
+| --- | --- | --- |
+| Endpoint | `POST /api/public/ingestion` | `POST /api/public/otel/v1/traces` |
+| Autenticação | Basic com as duas chaves | Basic com as duas chaves, ou Bearer com a chave secreta e `langfuse-project-id` quando `LANGFUSE_PROJECT_ID` existe |
+| O que chega | Um trace `chat.completion` e uma generation por pedido atendido | O trace inteiro: o pedido como span raiz e uma generation por tentativa, inclusive as que falharam, com uso, custo e modelo |
+| Depende do SDK do OpenTelemetry | não | sim, carregado só nesse caso |
+
+O padrão continua `ingestion` para não mudar o comportamento de quem já usa, inclusive em Langfuse self-hosted anterior à v3.22, que não tem o endpoint OTLP. Mas o Langfuse Cloud deixou de aceitar traces pela API de ingestão em 16/11/2026, então, com o host do Cloud e `ingestion`, o gateway avisa na subida para usar `LANGFUSE_EXPORT=otlp`.
+
+**Sem trace duplicado.** Com `otlp`, o envio pela ingestão é desligado. Cada pedido chega por um caminho só.
+
+**O que o Langfuse recebe por OTLP.** O span do pedido vai como observação do tipo span, com o nome de trace `chat.completion`, a tag `llm-gateway` e `user.id`, que o Langfuse usa como usuário do trace. Cada tentativa vai como generation, com `gen_ai.*` (modelo, uso) e o custo calculado pelo gateway em `langfuse.observation.cost_details`. O uso sai do span raiz antes do envio, porque o Langfuse soma o das generations. O ambiente vem de `deployment.environment.name` (o `NODE_ENV`, salvo `OTEL_RESOURCE_ATTRIBUTES`). O cabeçalho `x-langfuse-ingestion-version: 4` faz os dados aparecerem sem a espera de até 10 minutos.
+
+**Por que um exportador próprio.** O exportador OTLP padrão do OpenTelemetry soma aos cabeçalhos os de `OTEL_EXPORTER_OTLP_HEADERS`, que costumam ter a credencial do collector. Com ele, essa credencial iria ao Langfuse. O gateway usa um exportador pequeno, por `fetch`, que manda só os cabeçalhos do Langfuse. Um teste confere com um collector falso que a credencial de um destino não chega ao outro.
+
+## Privacidade
+
+- **Nenhum texto de prompt ou resposta sai por padrão**, em nenhum destino.
+- **Conteúdo só com opção explícita, por destino.** O collector recebe `gen_ai.input.messages` e `gen_ai.output.messages` só com `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` ou `SPAN_AND_EVENT`. O Langfuse, só com `LANGFUSE_SEND_CONTENT=true`. Uma opção não liga a outra: os spans guardam o texto quando algum destino pode recebê-lo, e o exportador de cada destino tira o texto antes de serializar quando ele não pode.
+- **O texto gravado passa pelos guardrails.** A entrada é a mesma, já redigida, que vai ao provedor. A saída passa pela mesma inspeção que a resposta ao cliente: no modo `redact` sai redigida, no modo `block` sai a mensagem de bloqueio. Com `GUARDRAIL_MODE=off` não há redação, e o texto vai como foi escrito.
+- **Sempre enviados quando a telemetria está ligada:** o usuário da chave (`user.id`, o nome definido em `GATEWAY_KEYS`), o modelo, o provedor, tokens, custo, o user agent, o id do pedido e as mensagens de erro dos provedores no status dos spans. Nunca enviados: a chave de API, os outros cabeçalhos, a query string e o IP do cliente.
+- **Formato do conteúdo.** A convenção v0.1.0 pede `gen_ai.input.messages` estruturado, mas a API JavaScript 1.9 do OpenTelemetry só aceita atributos primitivos. O valor vai como string JSON no formato da convenção (`[{"role":"user","parts":[{"type":"text","content":"..."}]}]`), que é o que o Langfuse lê.
+
+## Exemplo local com Docker
+
+`docker-compose.observability.yml` acrescenta ao `docker-compose.yml` um OpenTelemetry Collector, o Jaeger para traces, o Prometheus para métricas e o Grafana com os dois como fontes. Tudo em memória, com as portas presas a 127.0.0.1. As configurações ficam em [observability/](../observability/otel-collector.yaml).
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
+# ou
+make obs-up
+```
+
+| Onde | O quê |
+| --- | --- |
+| http://127.0.0.1:8080 | o gateway, com o painel |
+| http://127.0.0.1:16686 | Jaeger: procure o serviço `llm-gateway` |
+| http://127.0.0.1:9090 | Prometheus, com as métricas do collector e o `/metrics` nativo |
+| http://127.0.0.1:3000 | Grafana, sem login, com Prometheus e Jaeger configurados |
+
+Para ver um fallback no trace, chame um modelo real sem chave e com reserva, ou o `mock-fail`:
+
+```bash
+curl -s http://127.0.0.1:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-demo-lucas" -H "Content-Type: application/json" \
+  -d '{"model":"mock-fail","messages":[{"role":"user","content":"oi"}]}'
+```
+
+Para gravar o texto nos spans do exemplo, suba com `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY`. Para o gateway fora do Docker, aponte `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` para o collector do exemplo.
+
+**Langfuse local.** O Langfuse self-hosted precisa de Postgres, ClickHouse, Redis e armazenamento de objetos, então o exemplo não o inclui. Suba o [docker compose oficial do Langfuse](https://langfuse.com/self-hosting/deployment/docker-compose) (porta 3000), crie um projeto e as chaves, e suba o gateway com:
+
+```bash
+LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_EXPORT=otlp \
+LANGFUSE_BASE_URL=http://host.docker.internal:3000 \
+docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
+```
+
+Os arquivos do exemplo foram validados com `docker compose config` e um parser YAML, e as imagens têm versão fixa. O exemplo não sobe no CI.
+
+## Limitações
+
+- **Só a rota de chat é instrumentada.** `/health`, `/metrics`, `/v1/models` e as outras rotas não geram span.
+- **Sem span da chamada HTTP de baixo nível.** O span da tentativa cobre a chamada ao provedor. Não há instrumentação automática do `fetch`.
+- **Conteúdo só em atributos de span.** Eventos de conteúdo (`EVENT_ONLY`) não existem: o valor gera um aviso e não grava nada.
+- **Só OTLP/HTTP.** gRPC e outros exportadores não são suportados.
+- **Métricas por instância.** Cada processo exporta as suas, e a soma é feita no destino.
+- **Corpo JSON malformado.** O span do pedido existe (o hook de resposta o fecha), mas sem os atributos `gen_ai.*`. Esse pedido hoje responde 500 `internal_error`, um comportamento anterior a esta instrumentação.

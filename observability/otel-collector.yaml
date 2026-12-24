@@ -1,0 +1,32 @@
+# Collector do exemplo local (otel/opentelemetry-collector-contrib 0.167.0).
+# Recebe OTLP/HTTP do gateway, manda os traces ao Jaeger e expõe as métricas para o Prometheus.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+    spike_limit_mib: 64
+
+exporters:
+  otlp_http/jaeger:
+    endpoint: http://jaeger:4318
+  # As métricas OTLP viram séries do Prometheus: gen_ai.client.inference.duration vira
+  # gen_ai_client_inference_duration_seconds, e llm_gateway.request.cost vira llm_gateway_request_cost_total.
+  prometheus:
+    endpoint: 0.0.0.0:8889
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [prometheus]

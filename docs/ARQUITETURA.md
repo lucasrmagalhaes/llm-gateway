@@ -121,7 +121,7 @@ Pontos que o diagrama não mostra:
 
 - **A ordem importa.** O limite por minuto vem antes dos guardrails para um cliente abusivo não gastar CPU com regex. Os guardrails vêm antes do cache para o texto redigido ser o que entra na chave e o que é guardado. O cache vem antes da reserva porque um acerto não custa nada.
 - **Se o roteador falhar, a reserva é devolvida inteira** e o erro sobe para `app.ts`, que o traduz para JSON.
-- **Métricas, span e Langfuse** são registrados nos dois desfechos. O envio ao Langfuse não bloqueia a resposta, e um erro nele não chega ao cliente.
+- **Métricas, spans e Langfuse** são registrados nos dois desfechos. O span do pedido nasce antes da leitura do corpo, e o roteador avisa a telemetria de cada tentativa, que vira um span filho. O envio ao Langfuse e aos collectors não bloqueia a resposta, e um erro nele não chega ao cliente. Detalhes em [OBSERVABILIDADE.md](OBSERVABILIDADE.md).
 
 ## Roteamento e classificação de erros
 
