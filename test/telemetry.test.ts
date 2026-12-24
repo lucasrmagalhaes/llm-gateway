@@ -618,6 +618,44 @@ describe("telemetria", () => {
     expect(attempt.attributes["gen_ai.response.finish_reasons"]).toEqual(["error"]);
   });
 
+  it("cliente que sai quando o primeiro pedaco chega fecha os spans antes de o stream ser lido", async () => {
+    // O provedor responde logo depois de o cliente sair: o stream nasce com o cliente já fora, e
+    // ninguém chega a lê-lo. O acerto de contas e os spans não podem depender da leitura.
+    let upstreamCalled: () => void = () => undefined;
+    const called = new Promise<void>((resolve) => {
+      upstreamCalled = resolve;
+    });
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      upstreamCalled();
+      await new Promise((resolve) => init?.signal?.addEventListener("abort", resolve, { once: true }));
+      return sseResponse(openAiSse(["Ola"]));
+    };
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl });
+    const client = rawChat(await listen(app));
+    client.end(JSON.stringify(ask("gpt-6-luna", "oi", { stream: true })));
+    await called;
+    client.destroy();
+
+    await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(2);
+    const server = only(h.spans(), isServer);
+    expect(server.status.code).toBe(SpanStatusCode.UNSET);
+    expect(server.attributes).toMatchObject({
+      "error.type": "client_closed",
+      "gateway.error.code": "client_closed",
+      "gen_ai.response.finish_reasons": ["error"],
+    });
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.status.code).toBe(SpanStatusCode.UNSET);
+    expect(attempt.attributes).toMatchObject({ "error.type": "client_closed", "gateway.attempt.outcome": "cancelled" });
+    const exported = await h.metrics();
+    const requests = points(exported, "http.server.request.duration");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.attributes["error.type"]).toBe("client_closed");
+    // Os dois spans fecham uma vez só, mesmo que o stream seja lido depois.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.spans()).toHaveLength(2);
+  });
+
   it("cliente que desiste no meio do envio do corpo fecha o span do pedido", async () => {
     const { app, h } = await setup();
     const port = await listen(app);
