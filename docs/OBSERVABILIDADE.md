@@ -189,8 +189,8 @@ Os limites dos histogramas são os sugeridos pelas convenções (GenAI de 0,01 s
 Exemplos de consulta no Prometheus do exemplo local:
 
 ```promql
-# p95 da duração das chamadas, por provedor
-histogram_quantile(0.95, sum by (le, gen_ai_provider_name) (rate(gen_ai_client_inference_duration_seconds_bucket[5m])))
+# p95 da duração das chamadas, por provedor, sem as respostas do cache
+histogram_quantile(0.95, sum by (le, gen_ai_provider_name) (rate(gen_ai_client_inference_duration_seconds_bucket{gateway_cache=""}[5m])))
 
 # Tokens de saída por minuto, por modelo da resposta
 sum by (gen_ai_response_model) (rate(gen_ai_client_inference_usage_output_tokens_total[1m])) * 60
