@@ -22,7 +22,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 | [16](#16-dependências-injetadas-em-vez-de-mocks-de-módulo) | Dependências injetadas em vez de mocks de módulo | `buildApp` tem mais parâmetros |
 | [17](#17-números-publicados-são-recalculados-pelos-testes) | Números e exemplos publicados são recalculados pelos testes | Mudar comportamento obriga a regenerar arquivos |
 | [18](#18-um-span-por-tentativa-filho-do-span-do-pedido) | Um span por tentativa, filho do span do pedido | Os tokens aparecem em dois spans do mesmo trace |
-| [19](#19-telemetria-só-com-destino-configurado) | Telemetria só com destino configurado | Um SDK registrado de fora não recebe os spans sem endpoint |
+| [19](#19-telemetria-só-com-destino-configurado) | Telemetria só com destino configurado | Um SDK registrado de fora não recebe os spans do gateway |
 | [20](#20-langfuse-por-otlp-como-opção-com-exportador-próprio) | Langfuse por OTLP como opção, com exportador próprio | O padrão antigo não funciona mais no Langfuse Cloud |
 
 ## 1. Cache isolado por chave de API
@@ -199,11 +199,11 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Contexto.** O span antigo era criado em todo pedido pela API global do OpenTelemetry, que sem SDK registrado não faz nada, mas cobra a criação dos objetos. A instrumentação nova tem mais spans e métricas por pedido.
 
-**Decisão.** Sem destino configurado (collector de traces, de métricas ou Langfuse por OTLP), a telemetria é um objeto nulo: a rota não ganha hooks, nenhum span ou medida é criado e o SDK não é importado. Com destino, `startTelemetry` importa o SDK sob demanda e registra os provedores globais antes de o app subir. Os testes injetam uma telemetria com exportadores em memória.
+**Decisão.** Sem destino configurado (collector de traces, de métricas ou Langfuse por OTLP), a telemetria é um objeto nulo: a rota não ganha hooks, nenhum span ou medida é criado e o SDK não é importado. Com destino, `startTelemetry` importa o SDK sob demanda e monta provedores só do gateway, que o `buildApp` recebe. Nada vira global: o gateway passa o contexto de cada span e lê o `traceparent` com o próprio propagador. Se o SDK falhar ao ligar, a telemetria fica desligada com um aviso, e o gateway sobe. Os testes injetam uma telemetria com exportadores em memória.
 
-**Alternativa descartada.** Criar sempre os spans e deixar o SDK decidir. Funciona com qualquer SDK registrado de fora do gateway, mas cobra de todo pedido o custo de quem não usa.
+**Alternativas descartadas.** Criar sempre os spans e deixar o SDK decidir. Funciona com qualquer SDK registrado de fora do gateway, mas cobra de todo pedido o custo de quem não usa. Registrar os provedores do gateway como globais, como na primeira versão. Com outro SDK já registrado, o registro falha em silêncio: os destinos do gateway param e o texto do prompt vai ao SDK externo, sem as regras de conteúdo de cada destino.
 
-**Custo.** Um SDK registrado por fora (um `--import` de instrumentação automática, por exemplo) só recebe os spans do gateway se uma variável `OTEL_EXPORTER_OTLP_*_ENDPOINT` estiver definida.
+**Custo.** Um SDK registrado por fora (um `--import` de instrumentação automática, por exemplo) não recebe os spans nem as métricas do gateway, e os spans dele não viram pais dos spans do gateway. O gateway avisa disso na subida. Para juntar os dois, basta apontá-los para o mesmo collector.
 
 ## 20. Langfuse por OTLP como opção, com exportador próprio
 

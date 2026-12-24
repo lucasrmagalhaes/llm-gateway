@@ -16,19 +16,20 @@ try {
   exitWithConfigError(error);
 }
 
-// Antes do app: os provedores globais do OpenTelemetry precisam existir quando a telemetria é montada.
-const telemetry = await startTelemetry(config);
+// Sem destino configurado, volta desligada sem importar o SDK. Uma falha ao ligar vira aviso.
+const observability = await startTelemetry(config);
 
 let app: FastifyInstance;
 try {
-  app = await buildApp({ env: process.env });
+  app = await buildApp({ env: process.env, telemetry: observability.telemetry });
 } catch (error) {
   exitWithConfigError(error);
 }
+for (const warning of observability.warnings) app.log.warn(warning);
 
 const shutdown = async () => {
   await app.close();
-  await telemetry.shutdown();
+  await observability.shutdown();
   process.exit(0);
 };
 

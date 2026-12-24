@@ -32,6 +32,10 @@ LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_EXPORT=otlp
 
 Os dois podem ficar ligados juntos. Cada destino tem o próprio processador em lote e a própria regra de conteúdo.
 
+**Outro SDK no mesmo processo.** Os provedores do OpenTelemetry que o gateway monta são só dele e não viram os globais do processo. Com outro SDK já registrado, como a instrumentação automática carregada por `--import` ou injetada pelo OpenTelemetry Operator, o gateway avisa na subida e manda os spans e as métricas dele só aos destinos acima, cada um com a sua regra de conteúdo. O SDK externo não recebe nada do gateway, e os spans dele (de HTTP, por exemplo) não viram pais dos spans do gateway. Para ver os dois juntos, aponte os dois para o mesmo collector.
+
+**Falha ao ligar.** Se o SDK falhar ao ligar, a telemetria fica desligada com um aviso no log e o gateway sobe normalmente. Os testes conferem os dois casos.
+
 Para ver tudo funcionando sem configurar nada, use o [exemplo local com Docker](#exemplo-local-com-docker).
 
 ## Variáveis

@@ -47,7 +47,10 @@ export interface BuildOptions {
   store?: Store;
   fetchImpl?: FetchImpl;
   clock?: Clock;
-  /** Telemetria pronta, como nos testes. Sem ela, vale a configuração: desligada sem destino. */
+  /**
+   * Telemetria ligada por `startTelemetry`, com os provedores do próprio gateway, ou montada pelos
+   * testes. Sem ela, fica desligada.
+   */
   telemetry?: Telemetry;
 }
 
@@ -119,7 +122,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   const budget = new BudgetService(store, clock);
   const guardrails = new Guardrails(config.guardrailMode, 32_000);
   const catalog = loadCatalog(config.catalogFile);
-  const telemetry = options.telemetry ?? Telemetry.fromConfig(config);
+  const telemetry = options.telemetry ?? Telemetry.disabled();
 
   const app = Fastify({
     logger: config.logLevel === "silent" ? false : { level: config.logLevel },

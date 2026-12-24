@@ -28,6 +28,7 @@ import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { CONTENT_ATTRIBUTES } from "../src/observability/semconv.js";
+import { exportTargets } from "../src/observability/targets.js";
 import { Telemetry } from "../src/observability/telemetry.js";
 import {
   createApp,
@@ -696,21 +697,15 @@ describe("telemetria desligada", () => {
   });
 
   it("so liga com algum destino configurado", () => {
-    expect(Telemetry.fromConfig(loadConfig({})).enabled).toBe(false);
+    const enabled = (env: Record<string, string>) => exportTargets(loadConfig(env)).enabled;
+    expect(enabled({})).toBe(false);
     // Só as chaves do Langfuse mantêm o envio antigo, pela API de ingestão, sem o SDK.
     const keys = { LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" };
-    expect(Telemetry.fromConfig(loadConfig(keys)).enabled).toBe(false);
-    expect(Telemetry.fromConfig(loadConfig({ ...keys, LANGFUSE_EXPORT: "otlp" })).enabled).toBe(true);
-    expect(
-      Telemetry.fromConfig(loadConfig({ ...keys, LANGFUSE_EXPORT: "otlp", OTEL_SDK_DISABLED: "true" })).enabled,
-    ).toBe(false);
-    expect(Telemetry.fromConfig(loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" })).enabled).toBe(
-      true,
-    );
-    expect(
-      Telemetry.fromConfig(loadConfig({ OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://collector:4318/v1/metrics" }))
-        .enabled,
-    ).toBe(true);
+    expect(enabled(keys)).toBe(false);
+    expect(enabled({ ...keys, LANGFUSE_EXPORT: "otlp" })).toBe(true);
+    expect(enabled({ ...keys, LANGFUSE_EXPORT: "otlp", OTEL_SDK_DISABLED: "true" })).toBe(false);
+    expect(enabled({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" })).toBe(true);
+    expect(enabled({ OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://collector:4318/v1/metrics" })).toBe(true);
   });
 
   it("sem configuracao, nenhum span nem metrica chega aos provedores globais", async () => {

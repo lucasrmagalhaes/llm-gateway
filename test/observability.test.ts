@@ -1,7 +1,13 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { SpanKind, trace } from "@opentelemetry/api";
+import { metrics, SpanKind, trace } from "@opentelemetry/api";
 import { type ExportResult, ExportResultCode } from "@opentelemetry/core";
+import {
+  AggregationTemporality,
+  InMemoryMetricExporter,
+  MeterProvider,
+  PeriodicExportingMetricReader,
+} from "@opentelemetry/sdk-metrics";
 import {
   BasicTracerProvider,
   InMemorySpanExporter,
@@ -126,14 +132,23 @@ describe("langfuse", () => {
   });
 });
 
+/** Corpos recebidos pelo collector falso em um caminho. */
+function bodiesAt(sink: Awaited<ReturnType<typeof otlpSink>>, path: string): string[] {
+  return sink.received.filter((request) => request.path === path).map((request) => request.body);
+}
+
 describe("sdk do OpenTelemetry", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    trace.disable();
+    metrics.disable();
   });
 
   it("sem destino nao liga o SDK nem registra provedor global", async () => {
     const handle = await startTelemetry(loadConfig({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" }));
     expect(handle.enabled).toBe(false);
+    expect(handle.telemetry.enabled).toBe(false);
+    expect(handle.warnings).toEqual([]);
     expect(trace.getTracer("teste").startSpan("nada").isRecording()).toBe(false);
     await expect(handle.shutdown()).resolves.toBeUndefined();
   });
@@ -155,9 +170,12 @@ describe("sdk do OpenTelemetry", () => {
     };
     const handle = await startTelemetry(loadConfig(env));
     expect(handle.enabled).toBe(true);
+    expect(handle.warnings).toEqual([]);
+    // Os provedores são só do gateway: o global continua sem SDK.
+    expect(trace.getTracer("teste").startSpan("nada").isRecording()).toBe(false);
     // Qualquer chamada à API de ingestão do Langfuse cairia aqui.
     const upstreams = fakeUpstreams({});
-    const app = await createApp(env, { fetchImpl: upstreams.fetchImpl });
+    const app = await createApp(env, { fetchImpl: upstreams.fetchImpl, telemetry: handle.telemetry });
     try {
       const response = await postChat(app, {
         model: "mock",
@@ -200,15 +218,117 @@ describe("sdk do OpenTelemetry", () => {
 
   it("so com metricas, nao liga o SDK de traces", async () => {
     const sink = await otlpSink();
-    const env = { NODE_ENV: "test", OTEL_LOG_LEVEL: "none", OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: `${sink.base}/m` };
+    const env = {
+      NODE_ENV: "test",
+      LOG_LEVEL: "silent",
+      OTEL_LOG_LEVEL: "none",
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: `${sink.base}/m`,
+    };
     const handle = await startTelemetry(loadConfig(env));
+    const app = await createApp(env, { telemetry: handle.telemetry });
     try {
       expect(handle.enabled).toBe(true);
-      expect(trace.getTracer("teste").startSpan("nada").isRecording()).toBe(false);
+      expect((await postChat(app, { model: "mock", messages: [{ role: "user", content: "oi" }] })).statusCode).toBe(
+        200,
+      );
     } finally {
+      await app.close();
       await handle.shutdown();
       await sink.close();
     }
+    expect(sink.received.map((request) => request.path)).toEqual(expect.arrayContaining(["/m"]));
+    expect(sink.received.every((request) => request.path === "/m")).toBe(true);
+    expect(bodiesAt(sink, "/m").join("\n")).toContain("gen_ai.client.inference.duration");
+  });
+
+  it("com outro SDK registrado antes, os destinos do gateway recebem tudo e o SDK externo, nada", async () => {
+    // Como a instrumentação automática carregada por --import: provedores globais antes do gateway.
+    const externalSpans = new InMemorySpanExporter();
+    const externalTracer = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(externalSpans)] });
+    trace.setGlobalTracerProvider(externalTracer);
+    const externalMetrics = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const externalReader = new PeriodicExportingMetricReader({
+      exporter: externalMetrics,
+      exportIntervalMillis: 3_600_000,
+    });
+    const externalMeter = new MeterProvider({ readers: [externalReader] });
+    metrics.setGlobalMeterProvider(externalMeter);
+
+    const sink = await otlpSink();
+    // O contrário do teste anterior: o collector pode receber o texto, o Langfuse não.
+    const env = {
+      NODE_ENV: "test",
+      LOG_LEVEL: "silent",
+      OTEL_LOG_LEVEL: "none",
+      OTEL_EXPORTER_OTLP_ENDPOINT: sink.base,
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "SPAN_ONLY",
+      LANGFUSE_PUBLIC_KEY: "pk-lf",
+      LANGFUSE_SECRET_KEY: "sk-lf",
+      LANGFUSE_BASE_URL: `${sink.base}/langfuse`,
+      LANGFUSE_EXPORT: "otlp",
+    };
+    const handle = await startTelemetry(loadConfig(env));
+    expect(handle.enabled).toBe(true);
+    expect(handle.warnings).toHaveLength(1);
+    expect(handle.warnings[0]).toContain("Outro SDK do OpenTelemetry");
+    const app = await createApp(env, { telemetry: handle.telemetry });
+    try {
+      const response = await postChat(app, {
+        model: "mock",
+        messages: [{ role: "user", content: "meu email e ana@example.com" }],
+      });
+      expect(response.statusCode).toBe(200);
+    } finally {
+      await app.close();
+      await handle.shutdown();
+      await sink.close();
+    }
+
+    await externalReader.forceFlush();
+    expect(externalSpans.getFinishedSpans()).toHaveLength(0);
+    const externalPoints = externalMetrics.getMetrics().flatMap((resource) => resource.scopeMetrics);
+    expect(externalPoints.flatMap((scope) => scope.metrics)).toHaveLength(0);
+    await externalMeter.shutdown();
+    await externalTracer.shutdown();
+
+    const collectorBody = bodiesAt(sink, "/v1/traces").join("\n");
+    const langfuseBody = bodiesAt(sink, "/langfuse/api/public/otel/v1/traces").join("\n");
+    expect(collectorBody).toContain("POST /v1/chat/completions");
+    expect(collectorBody).toContain("gen_ai.input.messages");
+    expect(collectorBody).toContain("[email]");
+    expect(langfuseBody).toContain("langfuse.observation.type");
+    expect(langfuseBody).not.toContain("gen_ai.input.messages");
+    expect(langfuseBody).not.toContain("[email]");
+    expect(`${collectorBody}${langfuseBody}`).not.toContain("ana@example.com");
+    expect(bodiesAt(sink, "/v1/metrics").join("\n")).toContain("gen_ai.client.inference.duration");
+  });
+
+  it("uma falha ao montar o SDK deixa a telemetria desligada, com aviso, e o gateway sobe", async () => {
+    const sink = await otlpSink();
+    const env = {
+      NODE_ENV: "test",
+      LOG_LEVEL: "silent",
+      OTEL_LOG_LEVEL: "none",
+      OTEL_EXPORTER_OTLP_ENDPOINT: sink.base,
+    };
+    // O leitor de métricas recusa um intervalo que não é positivo, depois de o provedor de traces nascer.
+    const handle = await startTelemetry({ ...loadConfig(env), otelMetricExportIntervalMs: -1 });
+    expect(handle.enabled).toBe(false);
+    expect(handle.telemetry.enabled).toBe(false);
+    expect(handle.warnings).toEqual([
+      "A observabilidade ficou desligada: o SDK do OpenTelemetry falhou ao ligar (Error: exportIntervalMillis must be greater than 0).",
+    ]);
+    const app = await createApp(env, { telemetry: handle.telemetry });
+    try {
+      expect((await postChat(app, { model: "mock", messages: [{ role: "user", content: "oi" }] })).statusCode).toBe(
+        200,
+      );
+    } finally {
+      await app.close();
+      await handle.shutdown();
+      await sink.close();
+    }
+    expect(sink.received).toEqual([]);
   });
 });
 

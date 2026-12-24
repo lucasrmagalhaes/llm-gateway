@@ -6,8 +6,6 @@ import {
   type Histogram,
   type Meter,
   type MeterProvider,
-  metrics,
-  propagation,
   ROOT_CONTEXT,
   type Span,
   SpanKind,
@@ -18,7 +16,6 @@ import {
   trace,
 } from "@opentelemetry/api";
 import type { CacheHit } from "../cache/cache.js";
-import type { AppConfig } from "../config.js";
 import { GatewayError } from "../errors.js";
 import type { CircuitState } from "../routing/circuit-breaker.js";
 import type { AttemptObserver, AttemptTracker } from "../routing/router.js";
@@ -50,9 +47,8 @@ import {
   outputMessagesJson,
   SERVICE_VERSION,
 } from "./semconv.js";
-import { exportTargets } from "./targets.js";
 
-/** Lê o contexto de trace dos cabeçalhos: o propagador global ou, nos testes, um W3CTraceContextPropagator. */
+/** Lê o contexto de trace dos cabeçalhos, como o W3CTraceContextPropagator que `startTelemetry` monta. */
 export interface ContextExtractor {
   extract(context: Context, carrier: unknown, getter: TextMapGetter): Context;
 }
@@ -292,23 +288,9 @@ export class Telemetry {
     };
   }
 
+  /** Telemetria desligada: não custa nada por pedido. É o padrão do `buildApp`. */
   static disabled(): Telemetry {
     return new Telemetry();
-  }
-
-  /**
-   * Telemetria pelos provedores globais do OpenTelemetry, que `startTelemetry` registra. Sem nenhum
-   * destino configurado, fica desligada e não custa nada por pedido.
-   */
-  static fromConfig(config: AppConfig): Telemetry {
-    const targets = exportTargets(config);
-    if (!targets.enabled) return Telemetry.disabled();
-    return new Telemetry({
-      tracerProvider: trace.getTracerProvider(),
-      meterProvider: metrics.getMeterProvider(),
-      propagator: propagation,
-      captureContent: targets.captureContent,
-    });
   }
 
   get enabled(): boolean {
