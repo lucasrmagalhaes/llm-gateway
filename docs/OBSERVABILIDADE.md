@@ -80,7 +80,7 @@ POST /v1/chat/completions            SERVER    o pedido inteiro, até o fim do s
 
 Os outros formatos:
 
-- **Acerto de cache.** Um filho `chat {modelo pedido}` do tipo INTERNAL, com `gen_ai.response.cached=true` e sem `gen_ai.usage.*`, como pede a convenção para resposta inteira vinda de cache. A duração é a da consulta ao cache.
+- **Acerto de cache.** Um filho `chat {modelo pedido}` do tipo INTERNAL, com `gen_ai.response.cached=true` e sem `gen_ai.usage.*`, porque nenhum token foi gasto. A duração é a da consulta ao cache. `gen_ai.response.cached` é do gateway: a convenção GenAI v0.1.0 não tem atributo para resposta vinda de cache.
 - **Disjuntor aberto.** Um filho de duração zero, INTERNAL, com `error.type=circuit_open` e `gateway.attempt.outcome=skipped_circuit_open`. O provedor não foi chamado.
 - **Provedor sem chave.** Não vira span, porque é configuração e não acontecimento do pedido. Aparece em `gateway.attempts` e na métrica de tentativas.
 - **Mock.** O provedor mock roda no processo, então a tentativa é INTERNAL e não tem `server.address`.
@@ -101,8 +101,8 @@ Nome `POST /v1/chat/completions`, tipo SERVER, como na convenção HTTP. Nasce a
 | `user.id` | `lucas` | pedido autenticado. É o usuário da chave em `GATEWAY_KEYS` |
 | `gateway.stream`, `gen_ai.request.stream` | `true` | pedido com `stream: true` |
 | `gen_ai.provider.name` | `gcp.gemini` | atendido. Valor da convenção |
-| `gen_ai.response.finish_reasons` | `["stop"]` | atendido |
-| `gen_ai.response.cached` | `true` | atendido pelo cache |
+| `gen_ai.response.finish_reasons` | `["stop"]`, `["error"]` | atendido, ou `["error"]` no stream interrompido, como nas [tentativas](#spans-das-tentativas) |
+| `gen_ai.response.cached` | `true` | atendido pelo cache. Atributo do gateway, fora da convenção |
 | `gen_ai.response.time_to_first_chunk`, `gateway.stream.ttft_ms` | `0.42`, `420` | streaming, com as tentativas de fallback incluídas |
 | `gateway.cache`, `gateway.fallback`, `gateway.attempts` | `miss`, `true`, `["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"]` | atendido |
 | `gateway.cost_usd`, `gateway.cost_saved_usd`, `gateway.semantic_score`, `gateway.redactions` | | atendido |
@@ -134,7 +134,8 @@ Nome `chat {modelo enviado ao provedor}`, tipo CLIENT para uma API remota. Um po
 | `gen_ai.request.max_tokens`, `gen_ai.request.temperature` | `256`, `0` | o limite enviado, com o piso do modelo. A temperatura só quando o modelo aceita |
 | `gen_ai.request.stream` | `true` | streaming |
 | `server.address`, `server.port` | `api.openai.com`, `443` | provedor remoto |
-| `gen_ai.response.model`, `gen_ai.response.finish_reasons` | o modelo que o provedor devolveu, `["stop"]` | o provedor respondeu |
+| `gen_ai.response.model` | o modelo que o provedor devolveu | o provedor respondeu |
+| `gen_ai.response.finish_reasons` | `["stop"]`, `["length"]`, `["error"]` | o motivo do provedor, ou `["error"]` quando a tentativa falhou ou foi cancelada antes dele |
 | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `10`, `5` | uso informado pelo provedor, ou a estimativa do gateway quando ele não informa |
 | `gen_ai.response.time_to_first_chunk` | `0.31` | streaming |
 | `gateway.model.id`, `gateway.cost_usd`, `user.id` | `gpt-oss-120b` | id do catálogo, custo pela tabela de preços, usuário da chave |
@@ -142,6 +143,8 @@ Nome `chat {modelo enviado ao provedor}`, tipo CLIENT para uma API remota. Um po
 | `error.type` | `503`, `429`, `timeout`, `network_error`, `stream_error`, `client_closed`, `circuit_open` | a tentativa não terminou bem |
 
 `error.type` traz o status HTTP do provedor quando houve resposta, e um nome curto quando não houve (`timeout`, `network_error`, `empty_response`, `stream_error` para um erro no meio do stream ou um evento que não é JSON). Cliente que fecha a conexão no meio do stream deixa a tentativa como `cancelled`, com `error.type=client_closed` e sem status de erro, como o [pedido](#span-do-pedido).
+
+O `["error"]` em `gen_ai.response.finish_reasons` segue a convenção v0.1.0: quando o motivo de parada era esperado e não veio, porque a geração falhou, foi cancelada ou o stream acabou antes do evento final, o valor é `error`. A convenção também prevê `interrupted` para gerações interrompidas, sem dizer como isso difere do cancelamento, e o gateway não o usa. Quem precisa separar a falha do cliente que saiu tem `error.type` e `gateway.attempt.outcome`.
 
 ### Compatibilidade com o span antigo
 
@@ -164,13 +167,13 @@ Exportadas por OTLP/HTTP a cada `OTEL_METRIC_EXPORT_INTERVAL`. Os nomes da conve
 
 | Métrica | Tipo | Unidade | Atributos | O que mede |
 | --- | --- | --- | --- | --- |
-| `gen_ai.client.inference.duration` | histograma | s | operação, provedor, modelo pedido e da resposta, `server.*`, `error.type`, `gen_ai.response.cached` | Cada tentativa e cada resposta do cache |
+| `gen_ai.client.inference.duration` | histograma | s | operação, provedor, modelo pedido e da resposta, `server.*`, `error.type`, `gen_ai.response.cached` | Cada tentativa e cada resposta do cache. O modelo pedido é o enviado ao provedor, então a resposta do cache, que não chama nenhum, fica sem ele |
 | `gen_ai.client.inference.operation.input_tokens` | histograma | {token} | os mesmos | Tokens de entrada por operação. Zero em falha e em acerto de cache |
 | `gen_ai.client.inference.operation.output_tokens` | histograma | {token} | os mesmos | Tokens de saída por operação |
 | `gen_ai.client.inference.usage.input_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de entrada informados, só quando há |
 | `gen_ai.client.inference.usage.output_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de saída informados |
-| `gen_ai.client.inference.time_to_first_chunk` | histograma | s | os mesmos | Streaming: tempo até o primeiro pedaço de cada tentativa |
-| `gen_ai.client.inference.time_per_output_chunk` | histograma | s | os mesmos | Streaming: intervalo entre pedaços depois do primeiro |
+| `gen_ai.client.inference.time_to_first_chunk` | histograma | s | os mesmos, sem `error.type`, como na convenção | Streaming: tempo até o primeiro pedaço de cada tentativa |
+| `gen_ai.client.inference.time_per_output_chunk` | histograma | s | os mesmos, sem `error.type` | Streaming: intervalo entre pedaços depois do primeiro |
 | `http.server.request.duration` | histograma | s | método, rota, status, `url.scheme`, `error.type` | Pedidos de chat, do começo do pedido ao fim do processamento (no streaming, ao fim do stream) |
 | `llm_gateway.request.cost` | contador | {USD} | provedor, `gateway.model.id` | Custo estimado, inclusive o parcial de streams interrompidos |
 | `llm_gateway.cache.saved_cost` | contador | {USD} | `gateway.cache`, `gateway.model.id` | Custo evitado pelo cache |

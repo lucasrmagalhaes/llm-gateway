@@ -385,15 +385,17 @@ class RecordingTrace implements RequestTrace {
 
   private recordCacheHit(hit: CacheHit, messages: ChatMessage[], started: number): void {
     const { stored } = hit;
+    // Nas tentativas, gen_ai.request.model é o modelo pedido ao provedor. O acerto de cache não chama
+    // nenhum, então a métrica fica sem ele, e o span leva o id pedido ao gateway.
     const metricAttributes: Attributes = {
       "gen_ai.operation.name": CHAT_OPERATION,
       "gen_ai.provider.name": genAiProviderName(stored.provider),
-      "gen_ai.request.model": this.model,
       "gen_ai.response.model": stored.upstreamModel,
       "gen_ai.response.cached": true,
     };
     const attributes: Attributes = {
       ...metricAttributes,
+      "gen_ai.request.model": this.model,
       "gen_ai.response.finish_reasons": [stored.finishReason],
       "gateway.cache": hit.kind,
       "gateway.model.id": stored.modelId,
@@ -405,7 +407,8 @@ class RecordingTrace implements RequestTrace {
       attributes["gen_ai.input.messages"] = inputMessagesJson(messages);
       attributes["gen_ai.output.messages"] = outputMessagesJson(stored.content);
     }
-    // Resposta inteira do cache: a convenção pede gen_ai.response.cached e nenhum gen_ai.usage.*.
+    // Resposta inteira do cache: nenhum token gasto, então nenhum gen_ai.usage.*. gen_ai.response.cached é
+    // do gateway: a convenção GenAI v0.1.0 não tem atributo para resposta vinda de cache.
     this.core.tracer
       .startSpan(
         `${CHAT_OPERATION} ${this.model}`,
@@ -492,6 +495,8 @@ class RecordingTrace implements RequestTrace {
       "gen_ai.system": stream.provider,
       "gen_ai.provider.name": genAiProviderName(stream.provider),
       "gen_ai.response.model": stream.servedModel,
+      // O stream parou antes do evento final: a convenção pede `error` no lugar do motivo que não veio.
+      "gen_ai.response.finish_reasons": ["error"],
     };
     if (stream.attempts.length > 0) attributes["gateway.attempts"] = attemptLabels(stream.attempts);
     this.recordRequest(stream.provider, stream.servedModel, {
@@ -679,7 +684,10 @@ class AttemptSpan implements AttemptTracker {
   private finishSpan(outcome: string, error: unknown, errorType: string | undefined): void {
     const span = this.span;
     if (this.responseModel) span.setAttribute("gen_ai.response.model", this.responseModel);
-    if (this.finishReason) span.setAttribute("gen_ai.response.finish_reasons", [this.finishReason]);
+    // Sem o motivo do provedor, a tentativa que falhou ou foi cancelada leva `error`, como pede a
+    // convenção para a geração que falhou, foi cancelada ou terminou antes do evento final.
+    const finishReason = this.finishReason ?? (outcome === "ok" ? undefined : "error");
+    if (finishReason) span.setAttribute("gen_ai.response.finish_reasons", [finishReason]);
     if (this.inputTokens !== undefined && this.outputTokens !== undefined) {
       span.setAttributes({
         "gen_ai.usage.input_tokens": this.inputTokens,
@@ -703,8 +711,10 @@ class AttemptSpan implements AttemptTracker {
 
   private recordMetrics(outcome: string, errorType: string | undefined): void {
     const { instruments } = this.core;
-    const attributes: Attributes = { ...this.metricAttributes };
-    if (this.responseModel) attributes["gen_ai.response.model"] = this.responseModel;
+    // As duas métricas de pedaço da convenção não têm error.type. As outras têm, quando houve erro.
+    const chunkAttributes: Attributes = { ...this.metricAttributes };
+    if (this.responseModel) chunkAttributes["gen_ai.response.model"] = this.responseModel;
+    const attributes: Attributes = { ...chunkAttributes };
     if (errorType !== undefined) attributes["error.type"] = errorType;
     instruments.inferenceDuration.record((performance.now() - this.started) / 1000, attributes);
     instruments.inputTokens.record(this.inputTokens ?? 0, attributes);
@@ -716,8 +726,8 @@ class AttemptSpan implements AttemptTracker {
     if (this.outputTokens) {
       instruments.usageOutputTokens.add(this.outputTokens, { ...attributes, "gen_ai.token.modality": "text" });
     }
-    if (this.firstChunk !== undefined) instruments.timeToFirstChunk.record(this.firstChunk, attributes);
-    for (const gap of this.chunkGaps) instruments.timePerOutputChunk.record(gap, attributes);
+    if (this.firstChunk !== undefined) instruments.timeToFirstChunk.record(this.firstChunk, chunkAttributes);
+    for (const gap of this.chunkGaps) instruments.timePerOutputChunk.record(gap, chunkAttributes);
     const attemptAttributes: Attributes = {
       "gen_ai.provider.name": this.metricAttributes["gen_ai.provider.name"],
       "gateway.model.id": this.model.id,

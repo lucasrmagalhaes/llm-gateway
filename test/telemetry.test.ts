@@ -284,6 +284,7 @@ describe("telemetria", () => {
       "server.address": "api.openai.com",
       "server.port": 443,
       "error.type": "503",
+      "gen_ai.response.finish_reasons": ["error"],
       "gateway.attempt.outcome": "error",
     });
     expect(failed.attributes["gen_ai.usage.input_tokens"]).toBeUndefined();
@@ -392,6 +393,9 @@ describe("telemetria", () => {
       (point) => point.attributes["gen_ai.response.cached"] === true,
     );
     expect((cachedDuration?.value as Histogram | undefined)?.count).toBe(1);
+    // Nas tentativas, gen_ai.request.model é o modelo do provedor. O acerto de cache não chamou nenhum.
+    expect(cachedDuration?.attributes["gen_ai.request.model"]).toBeUndefined();
+    expect(cachedDuration?.attributes["gen_ai.response.model"]).toBe("mock-1");
     expect(counted(exported, "llm_gateway.cache.saved_cost")).toBeGreaterThan(0);
   });
 
@@ -455,11 +459,20 @@ describe("telemetria", () => {
     const attempt = only(h.spans(), named("chat gpt-6-luna"));
     expect(attempt.status.code).toBe(SpanStatusCode.ERROR);
     expect(attempt.attributes).toMatchObject({ "error.type": "stream_error", "gateway.attempt.outcome": "error" });
+    // O motivo de parada não veio: a convenção pede `error` no lugar, nos dois spans.
+    expect(attempt.attributes["gen_ai.response.finish_reasons"]).toEqual(["error"]);
+    expect(server.attributes["gen_ai.response.finish_reasons"]).toEqual(["error"]);
     // A mensagem do provedor vai ao cliente no quadro de erro, e não aos spans.
     expect(server.status.message).toBe("Falha no provedor openai: stream_error.");
     expect(spanText(h.spans())).not.toContain("sobrecarga");
     const exported = await h.metrics();
     expect(points(exported, "http.server.request.duration")[0]?.attributes["error.type"]).toBe("upstream_stream_error");
+    expect(points(exported, "gen_ai.client.inference.duration")[0]?.attributes["error.type"]).toBe("stream_error");
+    // As métricas de pedaço da convenção não têm error.type.
+    const firstChunk = points(exported, "gen_ai.client.inference.time_to_first_chunk");
+    expect(firstChunk).toHaveLength(1);
+    expect(firstChunk[0]?.attributes["error.type"]).toBeUndefined();
+    expect(firstChunk[0]?.attributes["gen_ai.provider.name"]).toBe("openai");
   });
 
   it("status e excecao dos spans levam so a descricao do gateway, sem a mensagem do provedor", async () => {
@@ -529,6 +542,7 @@ describe("telemetria", () => {
     const server = only(h.spans(), isServer);
     // A resposta já tinha começado: fica 200, e o cliente que saiu não é falha do gateway.
     expect(server.status.code).toBe(SpanStatusCode.UNSET);
+    expect(server.attributes["gen_ai.response.finish_reasons"]).toEqual(["error"]);
     expect(server.attributes).toMatchObject({
       "http.response.status_code": 200,
       "error.type": "client_closed",
@@ -538,6 +552,8 @@ describe("telemetria", () => {
     const attempt = only(h.spans(), named("chat gpt-6-luna"));
     expect(attempt.status.code).toBe(SpanStatusCode.UNSET);
     expect(attempt.attributes).toMatchObject({ "error.type": "client_closed", "gateway.attempt.outcome": "cancelled" });
+    // A geração cancelada não chegou ao motivo de parada: `error` no lugar dele, sem status de erro.
+    expect(attempt.attributes["gen_ai.response.finish_reasons"]).toEqual(["error"]);
   });
 
   it("cliente que desiste antes do primeiro pedaco fecha os spans com 499 e sem erro", async () => {
@@ -566,6 +582,8 @@ describe("telemetria", () => {
     const attempt = only(h.spans(), named("chat gpt-6-luna"));
     expect(attempt.status.code).toBe(SpanStatusCode.UNSET);
     expect(attempt.attributes).toMatchObject({ "error.type": "client_closed", "gateway.attempt.outcome": "cancelled" });
+    // A geração cancelada não chegou ao motivo de parada: `error` no lugar dele, sem status de erro.
+    expect(attempt.attributes["gen_ai.response.finish_reasons"]).toEqual(["error"]);
   });
 
   it("cliente que desiste no meio do envio do corpo fecha o span do pedido", async () => {
