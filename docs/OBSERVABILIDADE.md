@@ -136,7 +136,8 @@ Nome `chat {modelo enviado ao provedor}`, tipo CLIENT para uma API remota. Um po
 | `server.address`, `server.port` | `api.openai.com`, `443` | provedor remoto |
 | `gen_ai.response.model` | o modelo que o provedor devolveu | o provedor respondeu |
 | `gen_ai.response.finish_reasons` | `["stop"]`, `["length"]`, `["error"]` | o motivo do provedor, ou `["error"]` quando a tentativa falhou ou foi cancelada antes dele |
-| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `10`, `5` | uso informado pelo provedor, ou a estimativa do gateway quando ele não informa |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `10`, `5` | uso informado pelo provedor, ou a estimativa do gateway (4 caracteres por token) quando ele não informa os tokens de saída |
+| `gateway.usage.output_tokens_estimated` | `true` | os tokens de saída são a estimativa do gateway. O custo sai dela, mas as métricas de uso não a contam |
 | `gen_ai.response.time_to_first_chunk` | `0.31` | streaming |
 | `gateway.model.id`, `gateway.cost_usd`, `user.id` | `gpt-oss-120b` | id do catálogo, custo pela tabela de preços, usuário da chave |
 | `gateway.attempt.outcome` | `ok`, `error`, `cancelled`, `skipped_circuit_open` | sempre |
@@ -169,9 +170,9 @@ Exportadas por OTLP/HTTP a cada `OTEL_METRIC_EXPORT_INTERVAL`. Os nomes da conve
 | --- | --- | --- | --- | --- |
 | `gen_ai.client.inference.duration` | histograma | s | operação, provedor, modelo pedido e da resposta, `server.*`, `error.type`, `gen_ai.response.cached` | Cada tentativa e cada resposta do cache. O modelo pedido é o enviado ao provedor, então a resposta do cache, que não chama nenhum, fica sem ele |
 | `gen_ai.client.inference.operation.input_tokens` | histograma | {token} | os mesmos | Tokens de entrada por operação. Zero em falha e em acerto de cache |
-| `gen_ai.client.inference.operation.output_tokens` | histograma | {token} | os mesmos | Tokens de saída por operação |
+| `gen_ai.client.inference.operation.output_tokens` | histograma | {token} | os mesmos | Tokens de saída por operação, como o provedor informou. Zero quando ele não informa: a estimativa do gateway fica de fora, como pede a convenção |
 | `gen_ai.client.inference.usage.input_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de entrada informados, só quando há |
-| `gen_ai.client.inference.usage.output_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de saída informados |
+| `gen_ai.client.inference.usage.output_tokens` | contador | {token} | os mesmos e `gen_ai.token.modality=text` | Tokens de saída informados pelo provedor, sem a estimativa |
 | `gen_ai.client.inference.time_to_first_chunk` | histograma | s | os mesmos, sem `error.type`, como na convenção | Streaming: tempo até o primeiro pedaço de cada tentativa |
 | `gen_ai.client.inference.time_per_output_chunk` | histograma | s | os mesmos, sem `error.type` | Streaming: intervalo entre pedaços depois do primeiro |
 | `http.server.request.duration` | histograma | s | método, rota, status, `url.scheme`, `error.type` | Pedidos de chat, do começo do pedido ao fim do processamento (no streaming, ao fim do stream) |

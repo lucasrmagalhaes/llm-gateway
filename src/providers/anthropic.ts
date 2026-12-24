@@ -1,6 +1,6 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
 import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
-import { parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
+import { outputTokens, parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function splitAnthropicMessages(messages: ChatMessage[]): {
   system: string;
@@ -148,8 +148,7 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
         content: text,
         finishReason: body.stop_reason === "max_tokens" ? "length" : "stop",
         promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : 0,
-        completionTokens:
-          typeof usage.output_tokens === "number" ? usage.output_tokens : Math.max(1, Math.ceil(text.length / 4)),
+        ...outputTokens(usage.output_tokens, text.length),
         provider: "anthropic",
         upstreamModel: typeof body.model === "string" ? body.model : call.model,
       };

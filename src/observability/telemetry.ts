@@ -602,6 +602,8 @@ class AttemptSpan implements AttemptTracker {
   private finishReason?: string;
   private inputTokens?: number;
   private outputTokens?: number;
+  /** O provedor não informou os tokens de saída e `outputTokens` é a estimativa do gateway. */
+  private outputEstimated = false;
   private firstChunk?: number;
   private lastChunkAt = 0;
   private readonly chunkGaps: number[] = [];
@@ -646,6 +648,7 @@ class AttemptSpan implements AttemptTracker {
     this.finishReason = result.finishReason;
     this.inputTokens = result.promptTokens;
     this.outputTokens = result.completionTokens;
+    this.outputEstimated = result.completionTokensEstimated === true;
     if (this.core.captureContent) this.text = result.content;
   }
 
@@ -665,6 +668,7 @@ class AttemptSpan implements AttemptTracker {
     this.finishReason = event.finishReason;
     this.inputTokens = event.promptTokens;
     this.outputTokens = event.completionTokens;
+    this.outputEstimated = event.completionTokensEstimated === true;
   }
 
   end(error?: unknown): void {
@@ -696,6 +700,7 @@ class AttemptSpan implements AttemptTracker {
           costNano(this.model.inputPerMillion, this.model.outputPerMillion, this.inputTokens, this.outputTokens),
         ),
       });
+      if (this.outputEstimated) span.setAttribute("gateway.usage.output_tokens_estimated", true);
     }
     if (this.firstChunk !== undefined) span.setAttribute("gen_ai.response.time_to_first_chunk", this.firstChunk);
     // A resposta gravada passa pelos mesmos guardrails de saída que o cliente recebe.
@@ -716,15 +721,17 @@ class AttemptSpan implements AttemptTracker {
     if (this.responseModel) chunkAttributes["gen_ai.response.model"] = this.responseModel;
     const attributes: Attributes = { ...chunkAttributes };
     if (errorType !== undefined) attributes["error.type"] = errorType;
+    // As métricas de uso só levam o que o provedor informou: a estimativa do gateway vale 0 no
+    // histograma e fica fora do contador, como pede a convenção sem a contagem do provedor.
+    const outputTokens = this.outputEstimated ? undefined : this.outputTokens;
     instruments.inferenceDuration.record((performance.now() - this.started) / 1000, attributes);
     instruments.inputTokens.record(this.inputTokens ?? 0, attributes);
-    instruments.outputTokens.record(this.outputTokens ?? 0, attributes);
-    // Os contadores de uso só recebem o que o provedor informou, e por modalidade.
+    instruments.outputTokens.record(outputTokens ?? 0, attributes);
     if (this.inputTokens) {
       instruments.usageInputTokens.add(this.inputTokens, { ...attributes, "gen_ai.token.modality": "text" });
     }
-    if (this.outputTokens) {
-      instruments.usageOutputTokens.add(this.outputTokens, { ...attributes, "gen_ai.token.modality": "text" });
+    if (outputTokens) {
+      instruments.usageOutputTokens.add(outputTokens, { ...attributes, "gen_ai.token.modality": "text" });
     }
     if (this.firstChunk !== undefined) instruments.timeToFirstChunk.record(this.firstChunk, chunkAttributes);
     for (const gap of this.chunkGaps) instruments.timePerOutputChunk.record(gap, chunkAttributes);

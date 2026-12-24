@@ -1,6 +1,6 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
 import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
-import { parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
+import { outputTokens, parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function toGeminiBody(
   messages: ChatMessage[],
@@ -87,10 +87,7 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
         content: text,
         finishReason: finish,
         promptTokens: typeof usage.promptTokenCount === "number" ? usage.promptTokenCount : 0,
-        completionTokens:
-          typeof usage.candidatesTokenCount === "number"
-            ? usage.candidatesTokenCount
-            : Math.max(1, Math.ceil(text.length / 4)),
+        ...outputTokens(usage.candidatesTokenCount, text.length),
         provider: "gemini",
         upstreamModel: call.model,
       };

@@ -1,6 +1,6 @@
 import type { CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
 import { asRecord, extractMessage, type FetchImpl, postJson, serverOf } from "./http.js";
-import { parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
+import { outputTokens, parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function createOpenAIProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
@@ -94,12 +94,11 @@ export function readOpenAICompletion(payload: unknown, provider: string, fallbac
   const content = typeof message.content === "string" ? message.content : "";
   const finish = first.finish_reason === "length" ? "length" : "stop";
   const promptTokens = numberOr(usage.prompt_tokens, 0);
-  const completionTokens = numberOr(usage.completion_tokens, Math.max(1, Math.ceil(content.length / 4)));
   return {
     content,
     finishReason: finish,
     promptTokens,
-    completionTokens,
+    ...outputTokens(usage.completion_tokens, content.length),
     provider,
     upstreamModel: typeof body.model === "string" ? body.model : fallbackModel,
   };

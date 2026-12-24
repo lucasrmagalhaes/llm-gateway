@@ -431,10 +431,42 @@ describe("telemetria", () => {
     const end = (span: ReadableSpan) => span.endTime[0] * 1e9 + span.endTime[1];
     expect(end(attempt)).toBeLessThanOrEqual(end(server));
 
+    expect(attempt.attributes["gateway.usage.output_tokens_estimated"]).toBeUndefined();
+
     const exported = await h.metrics();
+    expect(counted(exported, "gen_ai.client.inference.usage.output_tokens")).toBe(5);
     expect(histogramCount(exported, "gen_ai.client.inference.time_to_first_chunk")).toBe(1);
     // Três deltas: o primeiro mede o tempo até o primeiro pedaço, os outros dois o intervalo entre pedaços.
     expect(histogramCount(exported, "gen_ai.client.inference.time_per_output_chunk")).toBe(2);
+  });
+
+  it("sem a contagem do provedor, a estimativa de tokens fica fora das metricas de uso", async () => {
+    // Um stream sem o pedaço final de uso: o gateway estima 4 caracteres por token.
+    const upstreams = fakeUpstreams({
+      openai: () =>
+        sseResponse([
+          sseData({ model: "upstream", choices: [{ delta: { content: "doze letras!" } }] }),
+          sseData({ model: "upstream", choices: [{ delta: {}, finish_reason: "stop" }] }),
+          "data: [DONE]\n\n",
+        ]),
+    });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl });
+    expect((await postChat(app, ask("gpt-6-luna", "oi", { stream: true }))).statusCode).toBe(200);
+
+    // O span guarda a estimativa, com a marca, porque o custo sai dela.
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.attributes).toMatchObject({
+      "gen_ai.usage.output_tokens": 3,
+      "gateway.usage.output_tokens_estimated": true,
+    });
+    // As métricas de uso não: 0 no histograma e nada no contador, como pede a convenção.
+    const exported = await h.metrics();
+    expect(points(exported, "gen_ai.client.inference.usage.output_tokens")).toHaveLength(0);
+    const histogram = points(exported, "gen_ai.client.inference.operation.output_tokens")[0]?.value as
+      | Histogram
+      | undefined;
+    expect(histogram?.count).toBe(1);
+    expect(histogram?.sum).toBe(0);
   });
 
   it("stream que falha no meio fecha os dois spans com erro", async () => {

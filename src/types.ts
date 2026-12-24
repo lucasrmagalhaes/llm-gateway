@@ -40,6 +40,8 @@ export interface CompletionResult {
   finishReason: "stop" | "length";
   promptTokens: number;
   completionTokens: number;
+  /** O provedor não informou os tokens de saída: `completionTokens` é a estimativa do gateway. */
+  completionTokensEstimated?: true;
   provider: string;
   upstreamModel: string;
 }
@@ -63,6 +65,8 @@ export type StreamEvent =
       finishReason: "stop" | "length";
       promptTokens: number;
       completionTokens: number;
+      /** O provedor não informou os tokens de saída: `completionTokens` é a estimativa do gateway. */
+      completionTokensEstimated?: true;
       upstreamModel: string;
     };
 

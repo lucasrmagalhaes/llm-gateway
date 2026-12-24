@@ -121,10 +121,22 @@ export class StreamTally {
       type: "done",
       finishReason: this.finishReason,
       promptTokens: this.promptTokens,
-      completionTokens: this.completionTokens ?? Math.max(1, Math.ceil(this.chars / 4)),
+      ...outputTokens(this.completionTokens, this.chars),
       upstreamModel: this.upstreamModel,
     };
   }
+}
+
+/**
+ * Tokens de saída informados pelo provedor ou, sem eles, a estimativa de 4 caracteres por token, com
+ * a marca que impede a telemetria de contá-la como uso do provedor.
+ */
+export function outputTokens(
+  reported: unknown,
+  chars: number,
+): { completionTokens: number; completionTokensEstimated?: true } {
+  if (typeof reported === "number" && Number.isFinite(reported)) return { completionTokens: reported };
+  return { completionTokens: Math.max(1, Math.ceil(chars / 4)), completionTokensEstimated: true };
 }
 
 export function streamError(provider: string, message: string): ProviderError {
