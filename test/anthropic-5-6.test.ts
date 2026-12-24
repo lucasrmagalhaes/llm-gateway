@@ -181,6 +181,92 @@ describe("Claude 5.6: thinking sempre ligado", () => {
     expect(upstreams.calls).toHaveLength(0);
   });
 
+  it.each([false, true])("sem ANTHROPIC_API_KEY o Sonnet nao entra na reserva do auto (stream: %s)", async (stream) => {
+    // Sem chave, o router pula o Sonnet e quem atende e o mock. Reservar pelo piso do Sonnet
+    // (~US$ 0,02) estouraria o orcamento de US$ 0,01 com um 429 falso.
+    const app = track(await createApp({ GATEWAY_KEYS: "sk-curta:ana:0.01:10" }));
+    const response = await postChat(
+      app,
+      { model: "auto", stream, messages: [{ role: "user", content: "oi" }] },
+      {},
+      "sk-curta",
+    );
+    expect(response.statusCode).toBe(200);
+    if (!stream) expect(response.json().gateway.provider).toBe("mock");
+  });
+
+  it("com ANTHROPIC_API_KEY o auto continua reservando pelo Sonnet", async () => {
+    const upstreams = fakeUpstreams({ anthropic: () => anthropicReply() });
+    const app = track(
+      await createApp(
+        { ANTHROPIC_API_KEY: "a", GATEWAY_KEYS: "sk-curta:ana:0.01:10" },
+        { fetchImpl: upstreams.fetchImpl },
+      ),
+    );
+    const response = await postChat(
+      app,
+      { model: "auto", messages: [{ role: "user", content: "oi" }] },
+      {},
+      "sk-curta",
+    );
+    expect(response.statusCode).toBe(429);
+    expect(response.json().error.code).toBe("budget_exceeded");
+    expect(upstreams.calls).toHaveLength(0);
+  });
+
+  it("sem nenhum provedor configurado na cadeia, a reserva usa a cadeia inteira", async () => {
+    // Sem fallback e sem chave, a cadeia so tem o Sonnet, que nao esta configurado.
+    const app = track(await createApp({ GATEWAY_KEYS: "sk-curta:ana:0.01:10" }));
+    const response = await postChat(
+      app,
+      { model: "claude-sonnet-5-6", messages: [{ role: "user", content: "oi" }] },
+      { "x-gateway-fallback": "off" },
+      "sk-curta",
+    );
+    expect(response.statusCode).toBe(429);
+    expect(response.json().error.code).toBe("budget_exceeded");
+  });
+
+  it("claude-haiku-5-5 segue no catalogo padrao como legado, fora do auto e do gpt-6-luna", async () => {
+    const catalog = new Catalog();
+    expect(catalog.get("claude-haiku-5-5")).toMatchObject({
+      provider: "anthropic",
+      upstreamModel: "claude-haiku-5-5",
+      inputPerMillion: 0.1,
+      outputPerMillion: 0.5,
+      acceptsTemperature: false,
+      upstreamParams: { thinking: { type: "disabled" } },
+    });
+    expect(catalog.get("auto")?.fallbacks).not.toContain("claude-haiku-5-5");
+    expect(catalog.get("gpt-6-luna")?.fallbacks).not.toContain("claude-haiku-5-5");
+
+    const upstreams = fakeUpstreams({ anthropic: () => anthropicReply() });
+    const app = track(await createApp({ ANTHROPIC_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
+    const response = await postChat(app, { model: "claude-haiku-5-5", messages: [{ role: "user", content: "oi" }] });
+    expect(response.statusCode).toBe(200);
+    expect(upstreams.calls[0]?.body).toMatchObject({
+      model: "claude-haiku-5-5",
+      max_tokens: 256,
+      thinking: { type: "disabled" },
+    });
+  });
+
+  it("um GATEWAY_CATALOG_FILE que usa claude-haiku-5-5 como reserva continua subindo", async () => {
+    const file = catalogFile([
+      {
+        id: "meu",
+        provider: "groq",
+        upstreamModel: "x",
+        inputPerMillion: 1,
+        outputPerMillion: 1,
+        fallbacks: ["claude-haiku-5-5", "mock"],
+      },
+    ]);
+    expect(loadCatalog(file).get("meu")?.fallbacks).toEqual(["claude-haiku-5-5", "mock"]);
+    const app = track(await createApp({ GATEWAY_CATALOG_FILE: file }));
+    expect(app).toBeDefined();
+  });
+
   it("catalog.haiku.example.json reativa o haiku com thinking desligado e o poe no auto", async () => {
     const catalog = loadCatalog("catalog.haiku.example.json");
     expect(catalog.get("auto")?.fallbacks).toContain("claude-haiku-5-5");

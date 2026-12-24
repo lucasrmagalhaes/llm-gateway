@@ -447,7 +447,7 @@ llm_gateway_model_cost_usd_total{model="mock"} 0.0000755
 
 ### Lista de modelos
 
-`GET /v1/models`, mostrando três dos sete modelos do catálogo padrão.
+`GET /v1/models`, mostrando três dos oito modelos do catálogo padrão.
 
 ```bash
 curl -si http://localhost:8080/v1/models \
