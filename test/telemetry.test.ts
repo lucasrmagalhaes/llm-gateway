@@ -247,7 +247,7 @@ describe("telemetria", () => {
     expect(served.attributes["gateway.cost_usd"]).toBeGreaterThan(0);
 
     const exported = await h.metrics();
-    expect(points(exported, "llm_gateway.fallbacks")).toEqual([
+    expect(points(exported, "llm_gateway.request.fallbacks")).toEqual([
       expect.objectContaining({
         value: 1,
         attributes: { "gen_ai.request.model": "gpt-6-luna", "gateway.model.id": "gemini-3.5-flash-lite" },
@@ -262,7 +262,7 @@ describe("telemetria", () => {
       (point) => point.attributes["gateway.attempt.outcome"],
     );
     expect(outcomes.sort()).toEqual(["error", "ok"]);
-    expect(counted(exported, "llm_gateway.cost.usd")).toBeGreaterThan(0);
+    expect(counted(exported, "llm_gateway.request.cost")).toBeGreaterThan(0);
   });
 
   it("mostra o provedor pulado pelo disjuntor aberto e publica o estado do circuito", async () => {
@@ -284,7 +284,7 @@ describe("telemetria", () => {
     expect(skipped.parentSpanContext?.spanId).toBe(servers[1]?.spanContext().spanId);
 
     const exported = await h.metrics();
-    const circuits = points(exported, "llm_gateway.circuit.state");
+    const circuits = points(exported, "llm_gateway.provider.circuit_state");
     expect(circuits).toContainEqual(
       expect.objectContaining({ value: 2, attributes: { "gen_ai.provider.name": "openai" } }),
     );
@@ -337,7 +337,7 @@ describe("telemetria", () => {
       (point) => point.attributes["gen_ai.response.cached"] === true,
     );
     expect((cachedDuration?.value as Histogram | undefined)?.count).toBe(1);
-    expect(counted(exported, "llm_gateway.cost.saved.usd")).toBeGreaterThan(0);
+    expect(counted(exported, "llm_gateway.cache.saved_cost")).toBeGreaterThan(0);
   });
 
   it("no streaming, o span da tentativa vai ate o fim do stream e mede o primeiro pedaco", async () => {

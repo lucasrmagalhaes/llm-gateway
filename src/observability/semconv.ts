@@ -36,12 +36,15 @@ export const METRICS = {
   timeToFirstChunk: "gen_ai.client.inference.time_to_first_chunk",
   timePerOutputChunk: "gen_ai.client.inference.time_per_output_chunk",
   httpServerDuration: "http.server.request.duration",
-  cost: "llm_gateway.cost.usd",
-  costSaved: "llm_gateway.cost.saved.usd",
+  // Os nomes do gateway não repetem os do GET /metrics depois da conversão do collector para o
+  // Prometheus (llm_gateway.request.cost vira llm_gateway_request_cost_total), para as duas fontes
+  // não se misturarem quando o mesmo Prometheus lê as duas.
+  cost: "llm_gateway.request.cost",
+  costSaved: "llm_gateway.cache.saved_cost",
   cacheLookups: "llm_gateway.cache.lookups",
-  fallbacks: "llm_gateway.fallbacks",
+  fallbacks: "llm_gateway.request.fallbacks",
   attempts: "llm_gateway.provider.attempts",
-  circuitState: "llm_gateway.circuit.state",
+  circuitState: "llm_gateway.provider.circuit_state",
 } as const;
 
 /** Limites sugeridos pela convenção GenAI para durações, em segundos. */
@@ -73,7 +76,7 @@ export function genAiProviderName(provider: string): string {
   return PROVIDER_NAMES[provider] ?? provider;
 }
 
-/** Valor do disjuntor em `llm_gateway.circuit.state`, o mesmo de `llm_gateway_circuit_state` no /metrics. */
+/** Valor do disjuntor em `llm_gateway.provider.circuit_state`, o mesmo de `llm_gateway_circuit_state` no /metrics. */
 export const CIRCUIT_VALUES = { closed: 0, half_open: 1, open: 2 } as const;
 
 /**
