@@ -1,6 +1,13 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { metrics, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import {
+  INVALID_SPAN_CONTEXT,
+  metrics,
+  SpanKind,
+  SpanStatusCode,
+  type TracerProvider,
+  trace,
+} from "@opentelemetry/api";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import {
   AggregationTemporality,
@@ -27,6 +34,7 @@ import {
   DEMO_KEY,
   fakeUpstreams,
   geminiReply,
+  openAiReply,
   openAiSse,
   postChat,
   sseData,
@@ -62,6 +70,28 @@ function harness(captureContent = false) {
 }
 
 type Harness = ReturnType<typeof harness>;
+
+/** Provedor de traces com defeito: `startSpan` lança, ou os spans lançam em toda chamada. */
+function brokenTracerProvider(where: "startSpan" | "span"): TracerProvider {
+  const fail = () => {
+    throw new Error(`telemetria quebrada em ${where}`);
+  };
+  const span = {
+    spanContext: () => INVALID_SPAN_CONTEXT,
+    isRecording: () => true,
+    setAttribute: fail,
+    setAttributes: fail,
+    addEvent: fail,
+    addLink: fail,
+    addLinks: fail,
+    setStatus: fail,
+    updateName: fail,
+    recordException: fail,
+    end: fail,
+  };
+  const tracer = { startSpan: where === "startSpan" ? fail : () => span, startActiveSpan: fail };
+  return { getTracer: () => tracer } as unknown as TracerProvider;
+}
 
 function points(exported: ResourceMetrics[], name: string): DataPoint<unknown>[] {
   const metric = exported
@@ -606,6 +636,41 @@ describe("telemetria", () => {
 
     const exported = await h.metrics();
     expect(histogramCount(exported, "http.server.request.duration")).toBe(4);
+  });
+
+  it("um SDK com defeito nao muda a resposta, o roteamento nem o disjuntor", async () => {
+    for (const where of ["startSpan", "span"] as const) {
+      const upstreams = fakeUpstreams({
+        openai: (call) => (call.body.stream ? sseResponse(openAiSse(["Ola", "!"])) : openAiReply("da openai")),
+        gemini: () => geminiReply("do gemini"),
+      });
+      const telemetry = new Telemetry({
+        tracerProvider: brokenTracerProvider(where),
+        meterProvider: new MeterProvider(),
+        propagator: new W3CTraceContextPropagator(),
+        captureContent: true,
+      });
+      // Um disjuntor que abre na primeira falha: um erro da telemetria contado como falha da OpenAI o abriria.
+      const app = await createApp(
+        { OPENAI_API_KEY: "a", GEMINI_API_KEY: "b", CIRCUIT_FAILURE_THRESHOLD: "1" },
+        { fetchImpl: upstreams.fetchImpl, telemetry },
+      );
+      apps.push(app);
+
+      const plain = await postChat(app, ask("gpt-6-luna", `sem stream ${where}`));
+      expect(plain.statusCode).toBe(200);
+      expect(plain.json().gateway).toMatchObject({ provider: "openai", fellback: false });
+      const cached = await postChat(app, ask("gpt-6-luna", `sem stream ${where}`));
+      expect(cached.headers["x-gateway-cache"]).toBe("exact");
+      const streamed = await postChat(app, ask("gpt-6-luna", `com stream ${where}`, { stream: true }));
+      expect(streamed.statusCode).toBe(200);
+      expect(streamed.body).toContain("Ola!");
+      expect(streamed.body).toContain("data: [DONE]");
+      expect(streamed.body).not.toContain("upstream_stream_error");
+      expect(upstreams.calls.map((call) => call.upstream)).toEqual(["openai", "openai"]);
+      const health = await app.inject({ method: "GET", url: "/health" });
+      expect(health.json().providers.openai.circuit).toBe("closed");
+    }
   });
 
   it("com captura ligada, grava prompt e resposta ja redigidos pelos guardrails", async () => {

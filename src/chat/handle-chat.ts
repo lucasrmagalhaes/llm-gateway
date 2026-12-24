@@ -190,12 +190,16 @@ async function prepare(
       timeoutMs: deps.config.providerTimeoutMs,
       // O texto que a telemetria grava passa pelos mesmos guardrails de saída da resposta.
       observer: trace.attempts((text) => deps.guardrails.inspectOutput(text).content),
+      onObserverError: deps.onObservationError,
     },
   };
 }
 
-function lookupCache(deps: ChatDeps, trace: RequestTrace, prepared: Prepared): Promise<CacheHit | null> {
-  return trace.cacheLookup(prepared.messages, () => deps.cache.lookup(prepared.lookup));
+async function lookupCache(deps: ChatDeps, trace: RequestTrace, prepared: Prepared): Promise<CacheHit | null> {
+  const started = performance.now();
+  const hit = await deps.cache.lookup(prepared.lookup);
+  trace.cacheResult(prepared.messages, hit, started);
+  return hit;
 }
 
 function hitOutcome(hit: CacheHit, prepared: Prepared, started: number): Outcome {

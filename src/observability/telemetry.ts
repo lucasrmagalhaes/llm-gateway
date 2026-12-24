@@ -113,8 +113,8 @@ export interface InterruptedStream {
 export interface RequestTrace {
   /** Pedido autenticado e validado. */
   describe(info: { model: string; stream: boolean; userId: string }): void;
-  /** Consulta ao cache. Um acerto vira um span filho com `gen_ai.response.cached`. */
-  cacheLookup(messages: ChatMessage[], lookup: () => Promise<CacheHit | null>): Promise<CacheHit | null>;
+  /** Resultado da consulta ao cache, que começou em `startedAt`. Um acerto vira um span filho. */
+  cacheResult(messages: ChatMessage[], hit: CacheHit | null, startedAt: number): void;
   /** Observador do roteador: um span filho por tentativa. `outputFilter` aplica os guardrails ao texto gravado. */
   attempts(outputFilter: (text: string) => string): AttemptObserver | undefined;
   succeed(outcome: RequestOutcome): void;
@@ -133,7 +133,7 @@ export interface RequestTrace {
 /** Telemetria desligada: nada é criado nem medido. */
 export const NOOP_TRACE: RequestTrace = {
   describe: () => undefined,
-  cacheLookup: (_messages, lookup) => lookup(),
+  cacheResult: () => undefined,
   attempts: () => undefined,
   succeed: () => undefined,
   interrupt: () => undefined,
@@ -141,6 +141,46 @@ export const NOOP_TRACE: RequestTrace = {
   abort: () => undefined,
   finish: () => undefined,
 };
+
+/**
+ * Telemetria não muda o pedido. Um erro dentro dela (um bug, um SDK com defeito) vai para `onError` e
+ * o pedido segue como se ela não existisse: sem esta proteção, ele viraria um 500 ou, no meio de um
+ * stream, um quadro de erro para o cliente.
+ */
+function guardTrace(trace: RequestTrace, onError: (error: unknown) => void): RequestTrace {
+  const safely = <T>(work: () => T): T | undefined => {
+    try {
+      return work();
+    } catch (error) {
+      onError(error);
+      return undefined;
+    }
+  };
+  return {
+    describe: (info) => {
+      safely(() => trace.describe(info));
+    },
+    cacheResult: (messages, hit, startedAt) => {
+      safely(() => trace.cacheResult(messages, hit, startedAt));
+    },
+    attempts: (outputFilter) => safely(() => trace.attempts(outputFilter)),
+    succeed: (outcome) => {
+      safely(() => trace.succeed(outcome));
+    },
+    interrupt: (stream, cause) => {
+      safely(() => trace.interrupt(stream, cause));
+    },
+    fail: (error) => {
+      safely(() => trace.fail(error));
+    },
+    abort: () => {
+      safely(() => trace.abort());
+    },
+    finish: (statusCode) => {
+      safely(() => trace.finish(statusCode));
+    },
+  };
+}
 
 /**
  * `gateway.error.code` e `error.type` do cliente que fecha a conexão, em qualquer momento do pedido.
@@ -275,22 +315,33 @@ export class Telemetry {
     return this.core !== undefined;
   }
 
-  startRequest(info: HttpRequestInfo): RequestTrace {
-    return this.core ? new RecordingTrace(this.core, info) : NOOP_TRACE;
+  /** Telemetria de um pedido. Um erro dentro dela vai para `onError`, e o pedido segue sem ela. */
+  startRequest(info: HttpRequestInfo, onError: (error: unknown) => void): RequestTrace {
+    if (!this.core) return NOOP_TRACE;
+    try {
+      return guardTrace(new RecordingTrace(this.core, info), onError);
+    } catch (error) {
+      onError(error);
+      return NOOP_TRACE;
+    }
   }
 
   /** Estado dos disjuntores como gauge, lido a cada exportação de métricas. */
-  observeCircuits(read: () => Record<string, CircuitState>): void {
+  observeCircuits(read: () => Record<string, CircuitState>, onError: (error: unknown) => void): void {
     if (!this.core) return;
-    const gauge = this.core.instruments.meter.createObservableGauge(METRICS.circuitState, {
-      unit: "{state}",
-      description: "Estado do disjuntor por provedor: 0 fechado, 1 meio aberto, 2 aberto",
-    });
-    gauge.addCallback((result) => {
-      for (const [provider, state] of Object.entries(read())) {
-        result.observe(CIRCUIT_VALUES[state], { "gen_ai.provider.name": genAiProviderName(provider) });
-      }
-    });
+    try {
+      const gauge = this.core.instruments.meter.createObservableGauge(METRICS.circuitState, {
+        unit: "{state}",
+        description: "Estado do disjuntor por provedor: 0 fechado, 1 meio aberto, 2 aberto",
+      });
+      gauge.addCallback((result) => {
+        for (const [provider, state] of Object.entries(read())) {
+          result.observe(CIRCUIT_VALUES[state], { "gen_ai.provider.name": genAiProviderName(provider) });
+        }
+      });
+    } catch (error) {
+      onError(error);
+    }
   }
 }
 
@@ -345,12 +396,9 @@ class RecordingTrace implements RequestTrace {
     if (info.stream) this.span.setAttributes({ "gateway.stream": true, "gen_ai.request.stream": true });
   }
 
-  async cacheLookup(messages: ChatMessage[], lookup: () => Promise<CacheHit | null>): Promise<CacheHit | null> {
-    const started = performance.now();
-    const hit = await lookup();
+  cacheResult(messages: ChatMessage[], hit: CacheHit | null, startedAt: number): void {
     this.core.instruments.cacheLookups.add(1, { "gateway.cache": hit?.kind ?? "miss" });
-    if (hit) this.recordCacheHit(hit, messages, started);
-    return hit;
+    if (hit) this.recordCacheHit(hit, messages, startedAt);
   }
 
   private recordCacheHit(hit: CacheHit, messages: ChatMessage[], started: number): void {

@@ -82,18 +82,21 @@ function headerValue(value: string | string[] | undefined): string | undefined {
 }
 
 /** Span do servidor de um pedido de chat, aberto antes da leitura do corpo. */
-function startTrace(telemetry: Telemetry, request: FastifyRequest): RequestTrace {
-  return telemetry.startRequest({
-    method: request.method,
-    path: request.url.split("?")[0] ?? request.url,
-    scheme: request.protocol,
-    host: request.hostname,
-    port: request.port ?? undefined,
-    userAgent: headerValue(request.headers["user-agent"]),
-    protocolVersion: request.raw.httpVersion,
-    requestId: request.id,
-    headers: request.headers,
-  });
+function startTrace(telemetry: Telemetry, request: FastifyRequest, onError: (error: unknown) => void): RequestTrace {
+  return telemetry.startRequest(
+    {
+      method: request.method,
+      path: request.url.split("?")[0] ?? request.url,
+      scheme: request.protocol,
+      host: request.hostname,
+      port: request.port ?? undefined,
+      userAgent: headerValue(request.headers["user-agent"]),
+      protocolVersion: request.raw.httpVersion,
+      requestId: request.id,
+      headers: request.headers,
+    },
+    onError,
+  );
 }
 
 export async function buildApp(options: BuildOptions = {}): Promise<FastifyInstance> {
@@ -117,7 +120,6 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   const guardrails = new Guardrails(config.guardrailMode, 32_000);
   const catalog = loadCatalog(config.catalogFile);
   const telemetry = options.telemetry ?? Telemetry.fromConfig(config);
-  telemetry.observeCircuits(() => breakers.snapshot());
 
   const app = Fastify({
     logger: config.logLevel === "silent" ? false : { level: config.logLevel },
@@ -126,15 +128,16 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   });
   for (const warning of configWarnings(config, env)) app.log.warn(warning);
 
-  // Falha ao enviar observabilidade não derruba o pedido. Vira um aviso no log, uma vez por mensagem
-  // seguida, para um destino fora do ar não inundar o log.
+  // Falha da observabilidade, ao enviar ao Langfuse ou dentro da telemetria, não derruba o pedido.
+  // Vira um aviso no log, uma vez por mensagem seguida, para um destino fora do ar não inundar o log.
   let lastObservationError = "";
   const onObservationError = (error: unknown) => {
     const message = errorMessage(error);
     if (message === lastObservationError) return;
     lastObservationError = message;
-    app.log.warn({ err: error }, "falha ao enviar observabilidade");
+    app.log.warn({ err: error }, "falha na observabilidade");
   };
+  telemetry.observeCircuits(() => breakers.snapshot(), onObservationError);
 
   const deps = {
     config,
@@ -246,7 +249,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   const chatHooks = telemetry.enabled
     ? {
         onRequest: async (request: FastifyRequest) => {
-          traces.set(request, startTrace(telemetry, request));
+          traces.set(request, startTrace(telemetry, request, onObservationError));
         },
         onResponse: async (request: FastifyRequest, reply: FastifyReply) => {
           traces.get(request)?.finish(reply.statusCode);

@@ -10,6 +10,8 @@ O `GET /metrics` no formato do Prometheus e o `GET /v1/gateway/stats` continuam 
 
 Sem nenhum destino configurado, o gateway funciona como antes da observabilidade: o SDK do OpenTelemetry não é importado, nenhum hook é registrado na rota, nenhum span ou medida é criado e nenhuma conexão é aberta. Um teste confere isso com provedores globais em memória.
 
+Ligada, a telemetria também não muda o pedido. Um destino fora do ar só gera avisos no stderr. Um erro dentro dela, como o de um SDK com defeito, vira o aviso `falha na observabilidade` no log, e a resposta, o fallback e o disjuntor ficam como seriam sem ela. Os testes conferem os dois casos.
+
 **Índice:** [Como ligar](#como-ligar) · [Variáveis](#variáveis) · [Traces](#traces) · [Métricas](#métricas) · [Langfuse](#langfuse) · [Privacidade](#privacidade) · [Exemplo local com Docker](#exemplo-local-com-docker) · [Limitações](#limitações)
 
 ## Como ligar

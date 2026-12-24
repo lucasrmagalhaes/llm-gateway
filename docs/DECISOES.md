@@ -189,7 +189,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Contexto.** Até aqui havia um span por pedido, `chat.completion`. Num pedido com fallback, a tentativa que falhou, o erro dela e o tempo que ela gastou não apareciam no trace. As convenções GenAI do OpenTelemetry descrevem a chamada a um modelo como um span CLIENT, com `gen_ai.provider.name`, `server.address` e `error.type`.
 
-**Decisão.** O pedido vira um span SERVER, `POST /v1/chat/completions`, filho do `traceparent` de quem chamou. Cada chamada a provedor vira um filho `chat {modelo}`, inclusive as que falharam, o pulo do disjuntor aberto e a resposta do cache. O roteador só avisa um observador (`AttemptObserver`) de cada tentativa e não sabe de spans. O span do pedido mantém os atributos do span antigo, para consultas que já existiam.
+**Decisão.** O pedido vira um span SERVER, `POST /v1/chat/completions`, filho do `traceparent` de quem chamou. Cada chamada a provedor vira um filho `chat {modelo}`, inclusive as que falharam, o pulo do disjuntor aberto e a resposta do cache. O roteador só avisa um observador (`AttemptObserver`) de cada tentativa e não sabe de spans. Cada chamada ao observador é isolada: um erro dentro dele vai para o log e não conta como falha do provedor, então não muda o fallback nem o disjuntor. O span do pedido mantém os atributos do span antigo, para consultas que já existiam.
 
 **Alternativa descartada.** Manter um span só e registrar as tentativas como eventos. Os eventos não têm duração nem status próprios, e os backends GenAI (Langfuse, por exemplo) não os tratam como chamadas a modelo.
 

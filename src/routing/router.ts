@@ -119,6 +119,8 @@ export interface RouteOptions {
   breakers: BreakerRegistry;
   timeoutMs: number;
   observer?: AttemptObserver;
+  /** Erro lançado pelo observador. Ele é engolido para não mudar o roteamento e chega aqui. */
+  onObserverError?: (error: unknown) => void;
 }
 
 /** Limite de saída que vai ao provedor: o do pedido, ou o piso do modelo se for maior. */
@@ -135,6 +137,45 @@ function asProviderError(error: unknown, provider: string): ProviderError {
     provider,
     errorType: error instanceof Error ? error.name : "_OTHER",
   });
+}
+
+/**
+ * O observador (a telemetria) não decide nada no roteamento. As chamadas a ele acontecem dentro do
+ * try que decide fallback e disjuntor, então uma exceção dele contaria como falha do provedor. Aqui
+ * cada chamada é isolada: o erro vai para `onError` e a tentativa segue como se ele não existisse.
+ */
+function guardObserver(
+  observer: AttemptObserver | undefined,
+  onError: (error: unknown) => void = () => undefined,
+): AttemptObserver | undefined {
+  if (!observer) return undefined;
+  const safely = <T>(work: () => T): T | undefined => {
+    try {
+      return work();
+    } catch (error) {
+      onError(error);
+      return undefined;
+    }
+  };
+  return {
+    skipped: (model, outcome) => {
+      safely(() => observer.skipped(model, outcome));
+    },
+    start: (attempt) => {
+      const tracker = safely(() => observer.start(attempt));
+      return {
+        completed: (result) => {
+          safely(() => tracker?.completed(result));
+        },
+        streamed: (event) => {
+          safely(() => tracker?.streamed(event));
+        },
+        end: (error) => {
+          safely(() => tracker?.end(error));
+        },
+      };
+    },
+  };
 }
 
 function clientClosed(attempts: Attempt[]): GatewayError {
@@ -160,19 +201,20 @@ async function runChain<T>(
 }> {
   const attempts: Attempt[] = [];
   let lastError: ProviderError | undefined;
+  const observer = guardObserver(options.observer, options.onObserverError);
 
   for (const model of options.chain) {
     const provider = options.providers.get(model.provider);
     if (!provider?.isConfigured()) {
       attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_unconfigured", latencyMs: 0 });
-      options.observer?.skipped(model, "skipped_unconfigured");
+      observer?.skipped(model, "skipped_unconfigured");
       continue;
     }
 
     const breaker = options.breakers.get(model.provider);
     if (!breaker.canRequest()) {
       attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_circuit_open", latencyMs: 0 });
-      options.observer?.skipped(model, "skipped_circuit_open");
+      observer?.skipped(model, "skipped_circuit_open");
       continue;
     }
 
@@ -184,7 +226,7 @@ async function runChain<T>(
       timeoutMs: options.timeoutMs,
       upstreamParams: model.upstreamParams,
     };
-    const tracker = options.observer?.start({ model, provider, call, stream: mode.stream });
+    const tracker = observer?.start({ model, provider, call, stream: mode.stream });
     const started = performance.now();
     try {
       const value = await attempt(provider, call, tracker);
@@ -318,11 +360,15 @@ export async function streamWithFallback(options: RouteOptions & { signal: Abort
       if (!options.signal.aborted && asProviderError(error, routed.model.provider).tripCircuit) breaker.recordFailure();
       throw error;
     } finally {
-      await iterator.return?.();
-      // Sem fim nem falha do provedor, quem parou foi o cliente.
-      if (finished) endAttempt();
-      else if (failure === undefined || options.signal.aborted) endAttempt(clientClosed(routed.attempts));
-      else endAttempt(asProviderError(failure, routed.model.provider));
+      try {
+        await iterator.return?.();
+      } finally {
+        // A tentativa termina mesmo se o fechamento do stream do provedor falhar.
+        // Sem fim nem falha do provedor, quem parou foi o cliente.
+        if (finished) endAttempt();
+        else if (failure === undefined || options.signal.aborted) endAttempt(clientClosed(routed.attempts));
+        else endAttempt(asProviderError(failure, routed.model.provider));
+      }
     }
   }
 
