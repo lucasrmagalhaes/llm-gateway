@@ -9,7 +9,7 @@
 # Variáveis opcionais:
 #   DEMO_DOWN=1         derruba o Compose no fim (o padrão é deixar rodando para explorar)
 #   DOCKER="sudo docker"  comando do Docker, se o seu usuário não estiver no grupo docker
-#   DEMO_PORT=8080      porta local
+#   DEMO_PORT=8080      porta local (só no modo local: o Compose publica sempre a 8080)
 set -euo pipefail
 
 MODE="${1:-local}"
@@ -27,8 +27,16 @@ fail() {
   exit 1
 }
 
+if [ "$MODE" = "docker" ] && [ "$PORT" != "8080" ]; then
+  echo "DEMO_PORT não vale no modo docker: o docker-compose.yml publica o gateway na porta 8080." >&2
+  exit 2
+fi
+
 SERVER_PID=""
+HEADERS="$(mktemp)"
+BODY_FILE="$(mktemp)"
 cleanup() {
+  rm -f "$HEADERS" "$BODY_FILE"
   if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
   if [ "$MODE" = "docker" ] && [ "${DEMO_DOWN:-0}" = "1" ]; then $DOCKER compose down --volumes >/dev/null 2>&1 || true; fi
 }
@@ -60,12 +68,10 @@ done
 curl -fsS "$URL/health" >/dev/null || fail "o gateway não respondeu em $URL/health"
 
 # chat <corpo JSON> : grava cabeçalhos em $HEADERS, corpo em $BODY e o status em $STATUS.
-HEADERS="$(mktemp)"
 chat() {
-  STATUS=$(curl -sS -o /tmp/demo-body.$$ -D "$HEADERS" -w '%{http_code}' "$URL/v1/chat/completions" \
+  STATUS=$(curl -sS -o "$BODY_FILE" -D "$HEADERS" -w '%{http_code}' "$URL/v1/chat/completions" \
     -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d "$1")
-  BODY="$(cat /tmp/demo-body.$$)"
-  rm -f /tmp/demo-body.$$
+  BODY="$(cat "$BODY_FILE")"
 }
 header() { grep -i "^$1:" "$HEADERS" | head -1 | cut -d' ' -f2- | tr -d '\r'; }
 expect() { [[ "$2" == *"$3"* ]] || fail "$1: esperava encontrar '$3' em: $2"; }
@@ -80,12 +86,14 @@ expect "cache" "$(header x-gateway-cache)" "miss"
 bold "2. A mesma pergunta de novo: acerto do cache exato, custo zero"
 chat '{"model":"mock","temperature":0,"messages":[{"role":"user","content":"explique em uma frase o que e um circuit breaker"}]}'
 echo "HTTP $STATUS | cache: $(header x-gateway-cache) | custo: $(header x-gateway-cost-usd) USD | economia: $(header x-gateway-cost-saved-usd) USD"
+[ "$STATUS" = 200 ] || fail "status $STATUS"
 expect "cache" "$(header x-gateway-cache)" "exact"
-expect "custo" "$(header x-gateway-cost-usd)" "0"
+[ "$(header x-gateway-cost-usd)" = "0" ] || fail "custo: esperava 0 no acerto do cache, veio $(header x-gateway-cost-usd)"
 
 bold "3. Email e CPF na mensagem: o provedor recebe [email] e [cpf]"
 chat '{"model":"mock","temperature":0,"messages":[{"role":"user","content":"meu email e ana@example.com e meu cpf 529.982.247-25"}]}'
 echo "$BODY" | grep -o '"content":"[^"]*"' | head -1
+[ "$STATUS" = 200 ] || fail "status $STATUS"
 expect "redação" "$BODY" '[email]'
 expect "redação" "$BODY" '[cpf]'
 expect "contagem" "$BODY" '"redactions":2'

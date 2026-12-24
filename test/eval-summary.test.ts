@@ -86,6 +86,7 @@ describe("resumo das avaliações", () => {
       "https://img.shields.io/badge/inje%C3%A7%C3%A3o%20%C2%B7%20recall-54%2C2%25-orange",
     );
     expect(staticBadge("a-b_c", "1", "red")).toContain("/badge/a--b__c-1-red");
+    expect(staticBadge("recall (held-out)", "1", "red")).toContain("/badge/recall%20%28held--out%29-1-red");
     expect([badgeColor(0.95), badgeColor(0.5), badgeColor(0.1), badgeColor(null)]).toEqual([
       "brightgreen",
       "orange",

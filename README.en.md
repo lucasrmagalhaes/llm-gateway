@@ -8,9 +8,9 @@
 [![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
 <!-- eval-badges:start -->
 [![semantic cache · precision: 56.9%](https://img.shields.io/badge/semantic%20cache%20%C2%B7%20precision-56.9%25-orange)](eval/results/REPORT.md)
-[![injection · recall (held-out): 54.2%](https://img.shields.io/badge/injection%20%C2%B7%20recall%20(held--out)-54.2%25-orange)](eval/results/REPORT.md)
-[![injection · precision (held-out): 100.0%](https://img.shields.io/badge/injection%20%C2%B7%20precision%20(held--out)-100.0%25-brightgreen)](eval/results/REPORT.md)
-[![PII · recall (held-out): 90.5%](https://img.shields.io/badge/PII%20%C2%B7%20recall%20(held--out)-90.5%25-brightgreen)](eval/results/REPORT.md)
+[![injection · recall (held-out): 54.2%](https://img.shields.io/badge/injection%20%C2%B7%20recall%20%28held--out%29-54.2%25-orange)](eval/results/REPORT.md)
+[![injection · precision (held-out): 100.0%](https://img.shields.io/badge/injection%20%C2%B7%20precision%20%28held--out%29-100.0%25-brightgreen)](eval/results/REPORT.md)
+[![PII · recall (held-out): 90.5%](https://img.shields.io/badge/PII%20%C2%B7%20recall%20%28held--out%29-90.5%25-brightgreen)](eval/results/REPORT.md)
 [![eval floors: 16/16 ok](https://img.shields.io/badge/eval%20floors-16%2F16%20ok-brightgreen)](eval/floors.json)
 <!-- eval-badges:end -->
 

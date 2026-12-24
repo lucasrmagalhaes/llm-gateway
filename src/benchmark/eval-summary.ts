@@ -213,9 +213,11 @@ export function badgeColor(value: number | null): string {
   return "red";
 }
 
-/** Escapa um texto para a URL de badge estático do shields.io. */
+/** Escapa um texto para a URL de badge estático do shields.io. Parênteses também, para não fechar o link no Markdown. */
 export function shieldsEscape(text: string): string {
-  return encodeURIComponent(text.replaceAll("-", "--").replaceAll("_", "__"));
+  return encodeURIComponent(text.replaceAll("-", "--").replaceAll("_", "__"))
+    .replaceAll("(", "%28")
+    .replaceAll(")", "%29");
 }
 
 export function staticBadge(label: string, message: string, color: string): string {

@@ -8,9 +8,9 @@
 [![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
 <!-- eval-badges:start -->
 [![cache semântico · precisão: 56,9%](https://img.shields.io/badge/cache%20sem%C3%A2ntico%20%C2%B7%20precis%C3%A3o-56%2C9%25-orange)](eval/results/REPORT.md)
-[![injeção · recall (reservado): 54,2%](https://img.shields.io/badge/inje%C3%A7%C3%A3o%20%C2%B7%20recall%20(reservado)-54%2C2%25-orange)](eval/results/REPORT.md)
-[![injeção · precisão (reservado): 100,0%](https://img.shields.io/badge/inje%C3%A7%C3%A3o%20%C2%B7%20precis%C3%A3o%20(reservado)-100%2C0%25-brightgreen)](eval/results/REPORT.md)
-[![PII · recall (reservado): 90,5%](https://img.shields.io/badge/PII%20%C2%B7%20recall%20(reservado)-90%2C5%25-brightgreen)](eval/results/REPORT.md)
+[![injeção · recall (reservado): 54,2%](https://img.shields.io/badge/inje%C3%A7%C3%A3o%20%C2%B7%20recall%20%28reservado%29-54%2C2%25-orange)](eval/results/REPORT.md)
+[![injeção · precisão (reservado): 100,0%](https://img.shields.io/badge/inje%C3%A7%C3%A3o%20%C2%B7%20precis%C3%A3o%20%28reservado%29-100%2C0%25-brightgreen)](eval/results/REPORT.md)
+[![PII · recall (reservado): 90,5%](https://img.shields.io/badge/PII%20%C2%B7%20recall%20%28reservado%29-90%2C5%25-brightgreen)](eval/results/REPORT.md)
 [![pisos de avaliação: 16/16 ok](https://img.shields.io/badge/pisos%20de%20avalia%C3%A7%C3%A3o-16%2F16%20ok-brightgreen)](eval/floors.json)
 <!-- eval-badges:end -->
 
