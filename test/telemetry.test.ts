@@ -85,6 +85,25 @@ function only(spans: ReadableSpan[], predicate: (span: ReadableSpan) => boolean)
   return found[0] as ReadableSpan;
 }
 
+async function listen(app: FastifyInstance): Promise<number> {
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  return (app.server.address() as AddressInfo).port;
+}
+
+/** Pedido por um socket de verdade, para o cliente poder sumir no meio. */
+function rawChat(port: number, headers: Record<string, string> = {}): http.ClientRequest {
+  const client = http.request({
+    host: "127.0.0.1",
+    port,
+    path: "/v1/chat/completions",
+    method: "POST",
+    headers: { authorization: `Bearer ${DEMO_KEY}`, "content-type": "application/json", ...headers },
+  });
+  // O socket destruído de propósito dispara um erro do lado do cliente.
+  client.on("error", () => undefined);
+  return client;
+}
+
 const isServer = (span: ReadableSpan) => span.kind === SpanKind.SERVER;
 const named = (name: string) => (span: ReadableSpan) => span.name === name;
 const ask = (model: string, content = "oi", extra: Record<string, unknown> = {}) => ({
@@ -411,15 +430,7 @@ describe("telemetria", () => {
         signal: init?.signal,
       });
     const { app, h } = await setup({ OPENAI_API_KEY: "a", GUARDRAIL_MODE: "off" }, { fetchImpl });
-    await app.listen({ host: "127.0.0.1", port: 0 });
-    const { port } = app.server.address() as AddressInfo;
-    const client = http.request({
-      host: "127.0.0.1",
-      port,
-      path: "/v1/chat/completions",
-      method: "POST",
-      headers: { authorization: `Bearer ${DEMO_KEY}`, "content-type": "application/json" },
-    });
+    const client = rawChat(await listen(app));
     client.end(JSON.stringify(ask("gpt-6-luna", "oi", { stream: true })));
     await new Promise<void>((resolve) => {
       client.on("response", (response) => {
@@ -432,9 +443,72 @@ describe("telemetria", () => {
 
     await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(2);
     const server = only(h.spans(), isServer);
-    expect(server.attributes["error.type"]).toBe("client_closed");
+    // A resposta já tinha começado: fica 200, e o cliente que saiu não é falha do gateway.
+    expect(server.status.code).toBe(SpanStatusCode.UNSET);
+    expect(server.attributes).toMatchObject({
+      "http.response.status_code": 200,
+      "error.type": "client_closed",
+      "gateway.error.code": "client_closed",
+    });
+    expect(server.events).toHaveLength(0);
     const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.status.code).toBe(SpanStatusCode.UNSET);
     expect(attempt.attributes).toMatchObject({ "error.type": "client_closed", "gateway.attempt.outcome": "cancelled" });
+  });
+
+  it("cliente que desiste antes do primeiro pedaco fecha os spans com 499 e sem erro", async () => {
+    let upstreamCalled: () => void = () => undefined;
+    const called = new Promise<void>((resolve) => {
+      upstreamCalled = resolve;
+    });
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      upstreamCalled();
+      return sseResponse([], { hangAfter: true, signal: init?.signal });
+    };
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl });
+    const client = rawChat(await listen(app));
+    client.end(JSON.stringify(ask("gpt-6-luna", "oi", { stream: true })));
+    await called;
+    client.destroy();
+
+    await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(2);
+    const server = only(h.spans(), isServer);
+    expect(server.status.code).toBe(SpanStatusCode.UNSET);
+    expect(server.attributes).toMatchObject({
+      "http.response.status_code": 499,
+      "error.type": "client_closed",
+      "gateway.error.code": "client_closed",
+    });
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.status.code).toBe(SpanStatusCode.UNSET);
+    expect(attempt.attributes).toMatchObject({ "error.type": "client_closed", "gateway.attempt.outcome": "cancelled" });
+  });
+
+  it("cliente que desiste no meio do envio do corpo fecha o span do pedido", async () => {
+    const { app, h } = await setup();
+    const port = await listen(app);
+    // O corpo anunciado é maior que o enviado: o Fastify fica esperando o resto, e a rota não roda.
+    const client = rawChat(port, { "content-length": "100" });
+    const received = new Promise<void>((resolve) => app.server.once("request", () => setImmediate(resolve)));
+    client.write('{"model":');
+    await received;
+    client.destroy();
+
+    await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(1);
+    const server = only(h.spans(), isServer);
+    expect(server.status.code).toBe(SpanStatusCode.UNSET);
+    expect(server.attributes).toMatchObject({
+      "http.response.status_code": 499,
+      "error.type": "client_closed",
+      "gateway.error.code": "client_closed",
+    });
+    // A rota não chegou a ler o pedido: nada de gen_ai.* nem de tentativa.
+    expect(server.attributes["gen_ai.request.model"]).toBeUndefined();
+    const exported = await h.metrics();
+    expect(points(exported, "http.server.request.duration")[0]?.attributes).toMatchObject({
+      "http.response.status_code": 499,
+      "error.type": "client_closed",
+    });
   });
 
   it("erro do cliente fica sem status de erro, e erro do gateway marca o span", async () => {

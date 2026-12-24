@@ -79,7 +79,7 @@ Os outros formatos:
 
 ### Span do pedido
 
-Nome `POST /v1/chat/completions`, tipo SERVER, como na convenção HTTP. Nasce antes da leitura do corpo, então também cobre pedidos recusados na autenticação ou na validação.
+Nome `POST /v1/chat/completions`, tipo SERVER, como na convenção HTTP. Nasce antes da leitura do corpo, então também cobre pedidos recusados na autenticação ou na validação e o cliente que fecha a conexão no meio do envio do corpo.
 
 | Atributo | Exemplo | Quando |
 | --- | --- | --- |
@@ -98,10 +98,20 @@ Nome `POST /v1/chat/completions`, tipo SERVER, como na convenção HTTP. Nasce a
 | `gateway.cache`, `gateway.fallback`, `gateway.attempts` | `miss`, `true`, `["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"]` | atendido |
 | `gateway.cost_usd`, `gateway.cost_saved_usd`, `gateway.semantic_score`, `gateway.redactions` | | atendido |
 | `gen_ai.system`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `gemini`, `gemini-3.5-flash-lite` | atendido. Vêm do span antigo, veja [compatibilidade](#compatibilidade-com-o-span-antigo) |
-| `gateway.error.code` | `budget_exceeded` | erro com código do gateway |
-| `error.type` | `503`, `upstream_stream_error`, `client_closed` | erro do servidor ou stream interrompido |
+| `gateway.error.code` | `budget_exceeded`, `client_closed`, `upstream_stream_error` | erro com código do gateway, cliente que desistiu ou stream interrompido |
+| `error.type` | `503`, `upstream_stream_error`, `client_closed` | erro do servidor, stream interrompido ou cliente que desistiu |
 
-Status: 4xx deixa o status sem erro, como pede a convenção HTTP para o lado do servidor, e o motivo fica em `gateway.error.code`. 5xx e stream interrompido depois do primeiro pedaço marcam erro, com `error.type` e a exceção registrada. Sucesso fica sem status (UNSET).
+Status: 4xx deixa o status sem erro, como pede a convenção HTTP para o lado do servidor, e o motivo fica em `gateway.error.code`. 5xx e o provedor que interrompe o stream depois do primeiro pedaço marcam erro, com `error.type` e a exceção registrada. Sucesso fica sem status (UNSET).
+
+**Cliente que desiste.** Fechar a conexão não é falha do gateway, em nenhum momento do pedido. O span do pedido e o da tentativa cancelada ficam sem status de erro (UNSET), e o motivo vai sempre em `error.type=client_closed`, no span e em `http.server.request.duration`, e em `gateway.error.code=client_closed`. O `http.response.status_code` é o que o gateway chegou a decidir:
+
+| Momento | `http.response.status_code` | Tentativa |
+| --- | --- | --- |
+| No envio do corpo, antes de o pedido chegar à rota | `499` | nenhuma |
+| Streaming, antes do primeiro pedaço | `499` | `cancelled`, a que estava em andamento |
+| Streaming, depois do primeiro pedaço, com a resposta já em 200 | `200` | `cancelled` |
+
+O 499 é o código do nginx para o cliente que fecha a conexão antes da resposta, e não chega ao cliente. Sem streaming, o gateway não cancela a chamada ao provedor quando o cliente sai depois de mandar o corpo: os spans fecham quando o provedor responde, com o resultado dele.
 
 ### Spans das tentativas
 
@@ -122,7 +132,7 @@ Nome `chat {modelo enviado ao provedor}`, tipo CLIENT para uma API remota. Um po
 | `gateway.attempt.outcome` | `ok`, `error`, `cancelled`, `skipped_circuit_open` | sempre |
 | `error.type` | `503`, `429`, `timeout`, `network_error`, `stream_error`, `client_closed`, `circuit_open` | a tentativa não terminou bem |
 
-`error.type` traz o status HTTP do provedor quando houve resposta, e um nome curto quando não houve (`timeout`, `network_error`, `empty_response`, `stream_error`). Cliente que fecha a conexão no meio do stream deixa a tentativa como `cancelled`, com `error.type=client_closed`.
+`error.type` traz o status HTTP do provedor quando houve resposta, e um nome curto quando não houve (`timeout`, `network_error`, `empty_response`, `stream_error`). Cliente que fecha a conexão no meio do stream deixa a tentativa como `cancelled`, com `error.type=client_closed` e sem status de erro, como o [pedido](#span-do-pedido).
 
 ### Compatibilidade com o span antigo
 

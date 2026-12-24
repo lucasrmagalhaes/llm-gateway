@@ -239,7 +239,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   });
 
   // Com a telemetria ligada, o span nasce antes da leitura do corpo e o fim da resposta fecha o que
-  // a rota não fechou (como um corpo JSON inválido). Desligada, a rota não ganha hook nenhum.
+  // a rota não fechou (como um corpo JSON inválido). O cliente que fecha a conexão no meio do envio
+  // do corpo não chega à rota nem ao fim da resposta: o onRequestAbort fecha o span nesse caso, e
+  // só nele, porque o Fastify só o chama com o corpo incompleto. Desligada, a rota não ganha hook nenhum.
   const traces = new WeakMap<FastifyRequest, RequestTrace>();
   const chatHooks = telemetry.enabled
     ? {
@@ -248,6 +250,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
         },
         onResponse: async (request: FastifyRequest, reply: FastifyReply) => {
           traces.get(request)?.finish(reply.statusCode);
+        },
+        onRequestAbort: async (request: FastifyRequest) => {
+          traces.get(request)?.abort();
         },
       }
     : {};

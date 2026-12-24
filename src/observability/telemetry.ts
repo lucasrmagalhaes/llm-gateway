@@ -107,7 +107,7 @@ export interface InterruptedStream {
 
 /**
  * Telemetria de um pedido de chat. O span do servidor nasce no começo do pedido e termina uma vez só,
- * no primeiro destes: `succeed`, `interrupt`, `fail` ou `finish`.
+ * no primeiro destes: `succeed`, `interrupt`, `fail`, `abort` ou `finish`.
  */
 export interface RequestTrace {
   /** Pedido autenticado e validado. */
@@ -120,6 +120,11 @@ export interface RequestTrace {
   interrupt(stream: InterruptedStream, cause: unknown): void;
   /** Erro lançado pela rota, antes da resposta. */
   fail(error: unknown): void;
+  /**
+   * O cliente fechou a conexão antes de mandar o corpo inteiro. O Fastify não roda a rota nem o hook
+   * de resposta, então só este fecha o span.
+   */
+  abort(): void;
   /** Fim da resposta HTTP. Fecha o span que nenhum dos outros fechou, como num corpo JSON inválido. */
   finish(statusCode: number): void;
 }
@@ -132,8 +137,15 @@ export const NOOP_TRACE: RequestTrace = {
   succeed: () => undefined,
   interrupt: () => undefined,
   fail: () => undefined,
+  abort: () => undefined,
   finish: () => undefined,
 };
+
+/**
+ * `gateway.error.code` e `error.type` do cliente que fecha a conexão, em qualquer momento do pedido.
+ * Não é falha do gateway nem do provedor: nenhum span fica com status de erro por isso.
+ */
+const CLIENT_CLOSED = "client_closed";
 
 /** Valor vindo do cliente que vira atributo. O limite evita span gigante com um campo enorme. */
 function clip(value: string, max = 256): string {
@@ -281,10 +293,15 @@ export class Telemetry {
   }
 }
 
+/** Pedido que não terminou bem. */
 interface ErrorInfo {
+  /** `error.type`, no span e em `http.server.request.duration`. */
   type: string;
-  message: string;
-  cause?: unknown;
+  /**
+   * Falha do gateway ou do provedor: marca o span como erro e registra a exceção. O cliente que
+   * desistiu não tem, e o span fica sem status de erro.
+   */
+  failure?: { message: string; cause?: unknown };
 }
 
 class RecordingTrace implements RequestTrace {
@@ -452,25 +469,40 @@ class RecordingTrace implements RequestTrace {
       cache: "miss",
       fellback: stream.fellback,
     });
-    this.close(200, attributes, { type: stream.reason, message: errorMessage(cause), cause });
+    // A resposta já era 200: o status HTTP fica, e o motivo vai em error.type e gateway.error.code.
+    attributes["gateway.error.code"] = stream.reason;
+    const failure = stream.reason === CLIENT_CLOSED ? undefined : { message: errorMessage(cause), cause };
+    this.close(200, attributes, { type: stream.reason, failure });
   }
 
   fail(error: unknown): void {
     if (!(error instanceof GatewayError)) {
-      this.close(500, {}, { type: attemptErrorType(error), message: errorMessage(error), cause: error });
+      const failure = { message: errorMessage(error), cause: error };
+      this.close(500, {}, { type: attemptErrorType(error), failure });
       return;
     }
     const attributes: Attributes = { "gateway.error.code": error.code };
     if (error.attempts && error.attempts.length > 0) attributes["gateway.attempts"] = attemptLabels(error.attempts);
-    // Na convenção HTTP, 4xx é erro do cliente e não marca o span do servidor como erro.
-    const failure =
-      error.statusCode >= 500 ? { type: String(error.statusCode), message: error.message, cause: error } : undefined;
-    this.close(error.statusCode, attributes, failure);
+    // Na convenção HTTP, 4xx é erro do cliente e não marca o span do servidor como erro. O cliente
+    // que desistiu antes do primeiro pedaço (499) leva error.type, como nos outros momentos.
+    let info: ErrorInfo | undefined;
+    if (error.code === CLIENT_CLOSED) info = { type: CLIENT_CLOSED };
+    else if (error.statusCode >= 500) {
+      info = { type: String(error.statusCode), failure: { message: error.message, cause: error } };
+    }
+    this.close(error.statusCode, attributes, info);
+  }
+
+  abort(): void {
+    // 499 é o código do nginx para o cliente que fecha a conexão antes da resposta, o mesmo que o
+    // gateway usa quando o cliente desiste antes do primeiro pedaço. Ele não chega ao cliente.
+    this.close(499, { "gateway.error.code": CLIENT_CLOSED }, { type: CLIENT_CLOSED });
   }
 
   finish(statusCode: number): void {
-    const failure = statusCode >= 500 ? { type: String(statusCode), message: `HTTP ${statusCode}` } : undefined;
-    this.close(statusCode, {}, failure);
+    const info =
+      statusCode >= 500 ? { type: String(statusCode), failure: { message: `HTTP ${statusCode}` } } : undefined;
+    this.close(statusCode, {}, info);
   }
 
   private recordRequest(
@@ -496,14 +528,15 @@ class RecordingTrace implements RequestTrace {
     }
   }
 
-  private close(statusCode: number, attributes: Attributes, failure?: ErrorInfo): void {
+  private close(statusCode: number, attributes: Attributes, error?: ErrorInfo): void {
     if (this.ended) return;
     this.ended = true;
     const span = this.span;
     span.setAttributes(attributes);
     span.setAttribute("http.response.status_code", statusCode);
+    const failure = error?.failure;
+    if (error) span.setAttribute("error.type", error.type);
     if (failure) {
-      span.setAttribute("error.type", failure.type);
       span.setStatus({ code: SpanStatusCode.ERROR, message: failure.message });
       if (failure.cause !== undefined) {
         span.recordException(failure.cause instanceof Error ? failure.cause : String(failure.cause));
@@ -517,7 +550,7 @@ class RecordingTrace implements RequestTrace {
       "url.scheme": this.info.scheme,
     };
     if (this.info.protocolVersion) metricAttributes["network.protocol.version"] = this.info.protocolVersion;
-    if (failure) metricAttributes["error.type"] = failure.type;
+    if (error) metricAttributes["error.type"] = error.type;
     this.core.instruments.httpServerDuration.record((performance.now() - this.startedAt) / 1000, metricAttributes);
   }
 }
@@ -629,8 +662,9 @@ class AttemptSpan implements AttemptTracker {
     // A resposta gravada passa pelos mesmos guardrails de saída que o cliente recebe.
     if (this.text) span.setAttribute("gen_ai.output.messages", outputMessagesJson(this.outputFilter(this.text)));
     span.setAttribute("gateway.attempt.outcome", outcome);
-    if (errorType !== undefined) {
-      span.setAttribute("error.type", errorType);
+    if (errorType !== undefined) span.setAttribute("error.type", errorType);
+    // A chamada cancelada porque o cliente saiu não falhou: fica sem status de erro, como o pedido.
+    if (errorType !== undefined && outcome !== "cancelled") {
       span.setStatus({ code: SpanStatusCode.ERROR, message: errorMessage(error) });
     }
     span.end();
