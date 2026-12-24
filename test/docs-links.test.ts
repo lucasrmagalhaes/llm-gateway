@@ -3,9 +3,12 @@ import { dirname, join, normalize } from "node:path";
 import { describe, expect, it } from "vitest";
 import { slug } from "../scripts/docs-examples.js";
 
-const FILES = ["README.md", "CONTRIBUTING.md", ...readdirSync("docs").map((name) => join("docs", name))].filter(
-  (file) => file.endsWith(".md"),
-);
+const FILES = [
+  "README.md",
+  "README.en.md",
+  "CONTRIBUTING.md",
+  ...readdirSync("docs").map((name) => join("docs", name)),
+].filter((file) => file.endsWith(".md"));
 
 /** Tira blocos e trechos de código, onde colchetes e parênteses não são links. */
 function prose(markdown: string): string {
