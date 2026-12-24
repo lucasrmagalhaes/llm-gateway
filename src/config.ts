@@ -37,6 +37,8 @@ export interface AppConfig {
   geminiApiKey: string;
   groqApiKey: string;
   groqBaseUrl: string;
+  deepseekApiKey: string;
+  deepseekBaseUrl: string;
 }
 
 function read(env: NodeJS.ProcessEnv, name: string, fallback: string): string {
@@ -205,5 +207,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     geminiApiKey: read(env, "GEMINI_API_KEY", ""),
     groqApiKey: read(env, "GROQ_API_KEY", ""),
     groqBaseUrl: read(env, "GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
+    deepseekApiKey: read(env, "DEEPSEEK_API_KEY", ""),
+    // A base oficial da DeepSeek nao tem /v1. O adaptador acrescenta /chat/completions.
+    deepseekBaseUrl: read(env, "DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
   };
 }
