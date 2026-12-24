@@ -1,6 +1,6 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
-import { asRecord, type FetchImpl, postJson } from "./http.js";
-import { postSse, StreamTally, streamError } from "./sse.js";
+import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
+import { outputTokens, parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function splitAnthropicMessages(messages: ChatMessage[]): {
   system: string;
@@ -91,7 +91,7 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
   const messages = postSse({ ...anthropicRequest(apiKey, call, true), fetchImpl, signal: call.signal });
   const blockTypes = new Map<number, string>();
   for await (const message of messages) {
-    const event = asRecord(JSON.parse(message.data));
+    const event = asRecord(parseSseJson("anthropic", message.data));
     if (event.type === "message_start") {
       const start = asRecord(event.message);
       if (typeof start.model === "string") tally.upstreamModel = start.model;
@@ -127,6 +127,7 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
 export function createAnthropicProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "anthropic",
+    server: serverOf(ANTHROPIC_URL),
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
@@ -147,8 +148,7 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
         content: text,
         finishReason: body.stop_reason === "max_tokens" ? "length" : "stop",
         promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : 0,
-        completionTokens:
-          typeof usage.output_tokens === "number" ? usage.output_tokens : Math.max(1, Math.ceil(text.length / 4)),
+        ...outputTokens(usage.output_tokens, text.length),
         provider: "anthropic",
         upstreamModel: typeof body.model === "string" ? body.model : call.model,
       };

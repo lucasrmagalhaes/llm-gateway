@@ -166,4 +166,6 @@ increase(llm_gateway_cost_usd_total[1h])
 
 As consultas são sugestões. Elas não foram testadas contra um Prometheus em execução. O formato da exposição é conferido por teste.
 
-`GET /v1/gateway/stats` devolve os mesmos números em JSON, com p50 e p95 por provedor. O span `chat.completion` do OpenTelemetry leva os atributos `gen_ai.*` e `gateway.*` (cache, fallback, custo), e só é exportado com `OTEL_EXPORTER_OTLP_ENDPOINT` definido.
+`GET /v1/gateway/stats` devolve os mesmos números em JSON, com p50 e p95 por provedor.
+
+Com `OTEL_EXPORTER_OTLP_ENDPOINT` definido, o gateway também exporta traces e métricas OpenTelemetry por OTLP/HTTP, com as convenções GenAI: um span por pedido, um por tentativa de provedor, e métricas como `gen_ai.client.inference.duration`. Os nomes não repetem os desta tabela. Atributos, métricas e privacidade estão em [OBSERVABILIDADE.md](OBSERVABILIDADE.md).

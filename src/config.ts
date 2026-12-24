@@ -25,12 +25,32 @@ export interface AppConfig {
   providerTimeoutMs: number;
   defaultMaxTokens: number;
   guardrailMode: "off" | "redact" | "block";
+  /** Valor bruto de OTEL_EXPORTER_OTLP_ENDPOINT. As URLs de cada sinal ficam nos dois campos abaixo. */
   otelEndpoint: string;
+  /** URL OTLP/HTTP dos traces. Vazio quando a exportação de traces para um collector está desligada. */
+  otelTracesEndpoint: string;
+  /** URL OTLP/HTTP das métricas. Vazio quando a exportação de métricas está desligada. */
+  otelMetricsEndpoint: string;
   otelServiceName: string;
+  /** OTEL_SDK_DISABLED=true: nenhum sinal sai pelo SDK, nem o OTLP do Langfuse. */
+  otelSdkDisabled: boolean;
+  otelMetricExportIntervalMs: number;
+  /** OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT. Só SPAN_ONLY e SPAN_AND_EVENT põem texto nos spans. */
+  otelCaptureContent: CaptureContent;
+  /** Nível do log interno do SDK (OTEL_LOG_LEVEL), em minúsculas. */
+  otelLogLevel: string;
   langfusePublicKey: string;
   langfuseSecretKey: string;
   langfuseBaseUrl: string;
   langfuseSendContent: boolean;
+  /**
+   * Como os traces chegam ao Langfuse: por OTLP ou pela API de ingestão. O `auto` de LANGFUSE_EXPORT
+   * (padrão) já vem resolvido: OTLP no Langfuse Cloud, que não aceita mais traces pela ingestão, ou
+   * com LANGFUSE_PROJECT_ID, e a ingestão no self-hosted sem ele.
+   */
+  langfuseExport: "ingestion" | "otlp";
+  /** Id do projeto: com ele, o OTLP usa Bearer com a chave secreta, como na documentação atual do Langfuse. */
+  langfuseProjectId: string;
   openaiApiKey: string;
   openaiBaseUrl: string;
   anthropicApiKey: string;
@@ -73,6 +93,235 @@ function readBool(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bool
   if (raw === "true" || raw === "1") return true;
   if (raw === "false" || raw === "0") return false;
   throw new Error(`Variavel ${name} precisa ser true ou false.`);
+}
+
+function readChoice<T extends string>(env: NodeJS.ProcessEnv, name: string, fallback: T, allowed: readonly T[]): T {
+  const value = read(env, name, fallback).toLowerCase();
+  const found = allowed.find((option) => option === value);
+  if (found === undefined) throw new Error(`Variavel ${name} aceita ${allowed.join(", ")}. Recebido: ${value}.`);
+  return found;
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export type CaptureContent = "NO_CONTENT" | "SPAN_ONLY" | "EVENT_ONLY" | "SPAN_AND_EVENT";
+
+const CAPTURE_VALUES: CaptureContent[] = ["NO_CONTENT", "SPAN_ONLY", "EVENT_ONLY", "SPAN_AND_EVENT"];
+
+/*
+ * Variáveis padrão do OpenTelemetry costumam valer para o ambiente inteiro (um operador do
+ * Kubernetes, por exemplo), e observabilidade não pode derrubar o gateway. Por isso, nelas, valor que
+ * o gateway não entende desliga o recurso ou volta ao padrão e vira aviso na partida (configWarnings),
+ * em vez de erro de configuração como nas variáveis do próprio gateway.
+ */
+
+/**
+ * OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT, como a convenção GenAI define: sem diferença de
+ * maiúsculas e, com valor desconhecido, NO_CONTENT. Por ser a opção de privacidade, valor errado
+ * nunca liga a captura.
+ */
+export function parseCaptureContent(raw: string | undefined): CaptureContent {
+  const value = raw?.trim().toUpperCase() ?? "";
+  return CAPTURE_VALUES.find((option) => option === value) ?? "NO_CONTENT";
+}
+
+const OTEL_LOG_LEVELS = ["none", "error", "warn", "info", "debug", "verbose", "all"];
+
+/** OTEL_LOG_LEVEL, sem diferença de maiúsculas. Valor desconhecido fica em warn. */
+function parseOtelLogLevel(raw: string | undefined): string {
+  const value = raw?.trim().toLowerCase() ?? "";
+  return OTEL_LOG_LEVELS.includes(value) ? value : "warn";
+}
+
+const DEFAULT_METRIC_INTERVAL_MS = 60_000;
+
+function parseMetricInterval(raw: string | undefined): number {
+  const value = Number(raw?.trim() || DEFAULT_METRIC_INTERVAL_MS);
+  return Number.isInteger(value) && value >= 100 ? value : DEFAULT_METRIC_INTERVAL_MS;
+}
+
+function otelFlag(env: NodeJS.ProcessEnv, name: string): boolean {
+  return read(env, name, "false").toLowerCase() === "true";
+}
+
+/** OTEL_TRACES_EXPORTER e OTEL_METRICS_EXPORTER aceitam lista. O gateway só exporta por otlp. */
+function exporterList(env: NodeJS.ProcessEnv, name: string): string[] {
+  return read(env, name, "otlp")
+    .toLowerCase()
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+const LEGACY_TRACES_PATH = "/v1/traces";
+
+/**
+ * URL de um sinal e, se uma variável foi ignorada, o problema. `notice` é um aviso que vai ao log
+ * como está.
+ */
+function signalEndpoint(
+  env: NodeJS.ProcessEnv,
+  signal: "traces" | "metrics",
+): { url: string; problem?: string; notice?: string } {
+  if (otelFlag(env, "OTEL_SDK_DISABLED")) return { url: "" };
+  if (!exporterList(env, signal === "traces" ? "OTEL_TRACES_EXPORTER" : "OTEL_METRICS_EXPORTER").includes("otlp")) {
+    return { url: "" };
+  }
+  const specificVar = `OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`;
+  const specific = read(env, specificVar, "");
+  if (specific) {
+    // O valor não entra no aviso: uma URL pode levar credencial.
+    return isHttpUrl(specific)
+      ? { url: specific }
+      : { url: "", problem: `${specificVar} nao e uma URL http ou https.` };
+  }
+  const base = read(env, "OTEL_EXPORTER_OTLP_ENDPOINT", "");
+  if (!base) return { url: "" };
+  if (!isHttpUrl(base)) return { url: "", problem: "OTEL_EXPORTER_OTLP_ENDPOINT nao e uma URL http ou https." };
+  const trimmed = base.replace(/\/+$/, "");
+  if (trimmed.endsWith(LEGACY_TRACES_PATH)) {
+    // A forma antiga só ligava os traces. Ligar as métricas também mandaria um sinal novo sem pedido.
+    if (signal === "traces") return { url: trimmed };
+    return {
+      url: "",
+      notice:
+        "OTEL_EXPORTER_OTLP_ENDPOINT termina em /v1/traces, a forma antiga, e liga so os traces, como antes. Para exportar tambem as metricas, use a base, sem /v1/traces, ou OTEL_EXPORTER_OTLP_METRICS_ENDPOINT.",
+    };
+  }
+  return { url: `${trimmed}/v1/${signal}` };
+}
+
+/**
+ * URL OTLP/HTTP de um sinal. A variável do sinal (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+ * OTEL_EXPORTER_OTLP_METRICS_ENDPOINT) vale como está. A geral, OTEL_EXPORTER_OTLP_ENDPOINT, é a base
+ * e ganha /v1/traces ou /v1/metrics, como na especificação. Até esta versão o gateway mandava os
+ * traces direto para o valor da geral, então quem configurou a URL completa terminada em /v1/traces
+ * continua como estava: só os traces saem, para essa URL, e um aviso explica como ligar as métricas.
+ * Vazio quando o sinal está desligado: sem endpoint, com OTEL_SDK_DISABLED=true, sem otlp em
+ * OTEL_TRACES_EXPORTER/OTEL_METRICS_EXPORTER ou com uma URL inválida.
+ */
+export function otlpSignalUrl(env: NodeJS.ProcessEnv, signal: "traces" | "metrics"): string {
+  return signalEndpoint(env, signal).url;
+}
+
+const DEFAULT_LANGFUSE_URL = "https://cloud.langfuse.com";
+
+/** LANGFUSE_EXPORT, com o `auto` resolvido. */
+function readLangfuseExport(env: NodeJS.ProcessEnv): "ingestion" | "otlp" {
+  const choice = readChoice(env, "LANGFUSE_EXPORT", "auto", ["auto", "ingestion", "otlp"]);
+  if (choice !== "auto") return choice;
+  const cloud = isLangfuseCloud(read(env, "LANGFUSE_BASE_URL", DEFAULT_LANGFUSE_URL));
+  return cloud || read(env, "LANGFUSE_PROJECT_ID", "") ? "otlp" : "ingestion";
+}
+
+/**
+ * O caminho escolhido do Langfuse tem as chaves de que precisa: a ingestão e o OTLP sem id do projeto
+ * (Basic) pedem as duas; o OTLP com o id do projeto (Bearer), só a secreta.
+ */
+export function langfuseReady(config: AppConfig): boolean {
+  if (!config.langfuseSecretKey) return false;
+  if (config.langfuseExport === "otlp" && config.langfuseProjectId) return true;
+  return Boolean(config.langfusePublicKey);
+}
+
+/**
+ * Os traces vão ao Langfuse por OTLP: o caminho escolhido é o OTLP, as chaves bastam e o SDK está
+ * ligado. OTEL_SDK_DISABLED=true desliga o SDK inteiro, e esse envio passa por ele.
+ */
+export function langfuseOtlpOn(config: AppConfig): boolean {
+  return config.langfuseExport === "otlp" && !config.otelSdkDisabled && langfuseReady(config);
+}
+
+/** Hosts do Langfuse Cloud: cloud.langfuse.com e as regiões, como us.cloud.langfuse.com. */
+export function isLangfuseCloud(baseUrl: string): boolean {
+  if (!isHttpUrl(baseUrl)) return false;
+  const host = new URL(baseUrl).hostname;
+  return host === "cloud.langfuse.com" || host.endsWith(".cloud.langfuse.com");
+}
+
+/**
+ * Avisos que não impedem a partida: variáveis do OpenTelemetry ignoradas e um envio ao Langfuse que
+ * não vai acontecer ou que pode não chegar, como o da API de ingestão no Langfuse Cloud, que deixou de
+ * aceitar traces por ela, ou num self-hosted v4.
+ */
+export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = process.env): string[] {
+  const warnings = new Set<string>();
+  for (const signal of ["traces", "metrics"] as const) {
+    const { problem, notice } = signalEndpoint(env, signal);
+    if (problem) warnings.add(`${problem} A exportacao OTLP desse sinal fica desligada.`);
+    if (notice) warnings.add(notice);
+  }
+  for (const name of ["OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER"]) {
+    const unsupported = exporterList(env, name).filter((item) => item !== "otlp" && item !== "none");
+    if (unsupported.length > 0)
+      warnings.add(`${name}=${unsupported.join(",")} nao e suportado. O gateway exporta so por otlp.`);
+  }
+  if (read(env, "OTEL_EXPORTER_OTLP_PROTOCOL", "").toLowerCase() === "grpc") {
+    warnings.add("OTEL_EXPORTER_OTLP_PROTOCOL=grpc nao e suportado. O gateway exporta por OTLP/HTTP, na porta 4318.");
+  }
+  const capture = read(env, "OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT", "");
+  if (capture && capture.toUpperCase() !== config.otelCaptureContent) {
+    warnings.add(
+      `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=${capture} nao e um valor da convencao. Conteudo fica de fora.`,
+    );
+  }
+  if (config.otelCaptureContent === "EVENT_ONLY") {
+    warnings.add(
+      "OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=EVENT_ONLY nao tem efeito: o gateway grava conteudo so em spans.",
+    );
+  }
+  const logLevel = read(env, "OTEL_LOG_LEVEL", "");
+  if (logLevel && logLevel.toLowerCase() !== config.otelLogLevel) {
+    warnings.add(`OTEL_LOG_LEVEL=${logLevel} nao e um nivel conhecido. Usando warn.`);
+  }
+  // Os mesmos destinos que ligam o SDK em exportTargets. Com OTEL_SDK_DISABLED=true, nenhum.
+  const telemetryOn = config.otelTracesEndpoint || config.otelMetricsEndpoint || langfuseOtlpOn(config);
+  if (telemetryOn && ["debug", "verbose", "all"].includes(config.otelLogLevel)) {
+    warnings.add(
+      `OTEL_LOG_LEVEL=${config.otelLogLevel} faz o SDK imprimir no stderr os spans inteiros, com user.id e, com a captura ligada, prompt e resposta. Use so para depuracao local.`,
+    );
+  }
+  const interval = read(env, "OTEL_METRIC_EXPORT_INTERVAL", "");
+  if (interval && Number(interval) !== config.otelMetricExportIntervalMs) {
+    warnings.add(`OTEL_METRIC_EXPORT_INTERVAL=${interval} precisa ser um inteiro a partir de 100. Usando 60000.`);
+  }
+  if (config.langfusePublicKey || config.langfuseSecretKey || config.langfuseProjectId) {
+    const otlp = config.langfuseExport === "otlp";
+    if (otlp && config.otelSdkDisabled) {
+      // Com o SDK desligado, nada vai ao Langfuse por OTLP, e os outros avisos dele não valem.
+      warnings.add("OTEL_SDK_DISABLED=true desliga tambem o envio ao Langfuse por OTLP. Nada vai ao Langfuse.");
+    } else if (!langfuseReady(config)) {
+      warnings.add(
+        otlp
+          ? "O envio ao Langfuse por OTLP precisa de LANGFUSE_SECRET_KEY e LANGFUSE_PROJECT_ID. Nada vai ao Langfuse."
+          : "O envio ao Langfuse pela API de ingestao precisa de LANGFUSE_PUBLIC_KEY e LANGFUSE_SECRET_KEY. Nada vai ao Langfuse.",
+      );
+    } else if (!isHttpUrl(config.langfuseBaseUrl)) {
+      warnings.add("LANGFUSE_BASE_URL nao e uma URL http ou https. O envio ao Langfuse vai falhar.");
+    } else if (!otlp && isLangfuseCloud(config.langfuseBaseUrl)) {
+      warnings.add(
+        "O Langfuse Cloud deixou de aceitar traces pela API de ingestao em 16/11/2026. Use LANGFUSE_EXPORT=otlp com LANGFUSE_PROJECT_ID.",
+      );
+    } else if (!otlp && read(env, "LANGFUSE_EXPORT", "auto").toLowerCase() === "auto") {
+      // A ingestão que o próprio auto escolheu, no self-hosted sem o id do projeto. Na v4, no modo de
+      // escrita padrão, ela responde 207 e recusa cada trace, e nada indica a falha no log do gateway.
+      warnings.add(
+        "O Langfuse self-hosted esta sem LANGFUSE_PROJECT_ID, entao LANGFUSE_EXPORT=auto escolheu a API de ingestao, que o self-hosted v4 recusa no modo de escrita padrao (events_only). Na v4, defina LANGFUSE_PROJECT_ID para enviar por OTLP. Para manter a ingestao, como num self-hosted anterior a v3.22, que nao tem OTLP, defina LANGFUSE_EXPORT=ingestion, e este aviso some.",
+      );
+    } else if (otlp && !config.langfuseProjectId) {
+      warnings.add(
+        "O envio ao Langfuse por OTLP esta sem LANGFUSE_PROJECT_ID e usa Basic com as duas chaves, que a documentacao atual do Langfuse nao cita. Defina LANGFUSE_PROJECT_ID para usar Bearer com o id do projeto.",
+      );
+    }
+  }
+  return [...warnings];
 }
 
 /** Chave de demonstração. Só entra sozinha fora de produção, quando GATEWAY_KEYS está vazio. */
@@ -196,11 +445,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     defaultMaxTokens: readNumber(env, "DEFAULT_MAX_TOKENS", 256, { min: 1, max: 8192 }),
     guardrailMode,
     otelEndpoint: read(env, "OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+    otelTracesEndpoint: otlpSignalUrl(env, "traces"),
+    otelMetricsEndpoint: otlpSignalUrl(env, "metrics"),
     otelServiceName: read(env, "OTEL_SERVICE_NAME", "llm-gateway"),
+    otelSdkDisabled: otelFlag(env, "OTEL_SDK_DISABLED"),
+    otelMetricExportIntervalMs: parseMetricInterval(env.OTEL_METRIC_EXPORT_INTERVAL),
+    otelCaptureContent: parseCaptureContent(env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT),
+    otelLogLevel: parseOtelLogLevel(env.OTEL_LOG_LEVEL),
     langfusePublicKey: read(env, "LANGFUSE_PUBLIC_KEY", ""),
     langfuseSecretKey: read(env, "LANGFUSE_SECRET_KEY", ""),
-    langfuseBaseUrl: read(env, "LANGFUSE_BASE_URL", "https://cloud.langfuse.com"),
+    langfuseBaseUrl: read(env, "LANGFUSE_BASE_URL", DEFAULT_LANGFUSE_URL),
     langfuseSendContent: readBool(env, "LANGFUSE_SEND_CONTENT", false),
+    langfuseExport: readLangfuseExport(env),
+    langfuseProjectId: read(env, "LANGFUSE_PROJECT_ID", ""),
     openaiApiKey: read(env, "OPENAI_API_KEY", ""),
     openaiBaseUrl: read(env, "OPENAI_BASE_URL", "https://api.openai.com/v1"),
     anthropicApiKey: read(env, "ANTHROPIC_API_KEY", ""),

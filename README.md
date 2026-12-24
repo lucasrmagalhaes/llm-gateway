@@ -20,15 +20,16 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 229, sem rede externa, com 95,8% de statements e 85,8% de branches cobertos |
+| Testes | 324, sem rede externa, com 96,8% de statements e 88,4% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga, avaliações com pisos de qualidade, `npm audit` e smoke test da demo com Docker Compose |
 | Avaliação | cache semântico em 120 pares rotulados e guardrails em 93 casos de injeção e 77 textos com e sem dado sensível, com intervalo de confiança e pisos que o CI cobra: [resultados](#resultados-das-avaliações) |
 | Demo | `make demo` (Docker) ou `npm run demo` (só Node), sem chave de provedor: [como](#demo-em-um-comando) |
 | Benchmark | 600 pedidos, 60% de acerto de cache, custo 63% menor: [resultado](#benchmark) |
-| Documentação | [arquitetura](docs/ARQUITETURA.md) com sete diagramas, [17 decisões](docs/DECISOES.md) com o custo de cada uma, [referência da API](docs/API.md) e [exemplos de saída](docs/EXEMPLOS.md) gerados pelo código |
+| Observabilidade | traces e métricas OpenTelemetry com as convenções GenAI, por OTLP/HTTP, e Langfuse por OTLP ou pela API de ingestão, tudo desligado por padrão: [como ligar](#observabilidade) |
+| Documentação | [arquitetura](docs/ARQUITETURA.md) com sete diagramas, [20 decisões](docs/DECISOES.md) com o custo de cada uma, [referência da API](docs/API.md), [observabilidade](docs/OBSERVABILIDADE.md) e [exemplos de saída](docs/EXEMPLOS.md) gerados pelo código |
 
-**Índice:** [O problema](#o-problema) · [Arquitetura](#arquitetura) · [Como rodar](#como-rodar) · [Demo](#demo-em-um-comando) · [O que o gateway faz](#o-que-o-gateway-faz) · [Streaming](#streaming) · [Resultados das avaliações](#resultados-das-avaliações) · [Cache semântico](#avaliação-do-cache-semântico) · [Guardrails](#avaliação-dos-guardrails) · [Benchmark](#benchmark) · [Decisões](#decisões-técnicas-e-trade-offs) · [Configuração](#configuração) · [Testes e CI](#testes-e-ci) · [Limitações](#limitações-conhecidas) · [Roadmap](#roadmap)
+**Índice:** [O problema](#o-problema) · [Arquitetura](#arquitetura) · [Como rodar](#como-rodar) · [Demo](#demo-em-um-comando) · [O que o gateway faz](#o-que-o-gateway-faz) · [Streaming](#streaming) · [Resultados das avaliações](#resultados-das-avaliações) · [Cache semântico](#avaliação-do-cache-semântico) · [Guardrails](#avaliação-dos-guardrails) · [Benchmark](#benchmark) · [Decisões](#decisões-técnicas-e-trade-offs) · [Configuração](#configuração) · [Observabilidade](#observabilidade) · [Testes e CI](#testes-e-ci) · [Limitações](#limitações-conhecidas) · [Roadmap](#roadmap)
 
 ## O problema
 
@@ -226,7 +227,7 @@ npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 | Guardrails | Modos `off`, `redact` (padrão) e `block`. Redação de email, CPF e cartão validados pelo dígito verificador, e chaves com prefixo conhecido |
 | Métricas | `GET /metrics` no formato do Prometheus, `GET /v1/gateway/stats` em JSON e painel HTML em `/` |
 | Catálogo | Modelos, preços e cadeias de reserva numa tabela padrão, que um arquivo JSON pode corrigir ou completar (`GATEWAY_CATALOG_FILE`) |
-| Traces | Span `chat.completion` com atributos `gen_ai.*`. A exportação OTLP só liga com `OTEL_EXPORTER_OTLP_ENDPOINT`. O Langfuse é opcional e não recebe o texto do pedido por padrão |
+| Traces | Span do pedido e um span `gen_ai` por tentativa de provedor, com as convenções semânticas GenAI do OpenTelemetry, e métricas OTLP. Tudo desligado sem um destino: `OTEL_EXPORTER_OTLP_ENDPOINT`, uma das variantes de traces ou de métricas, ou o Langfuse por OTLP. O Langfuse é opcional e não recebe o texto do pedido por padrão: [detalhes](#observabilidade) |
 
 Tools e `n` diferente de 1 respondem 400. Campos, cabeçalhos, códigos de erro e métricas estão descritos um a um em [docs/API.md](docs/API.md).
 
@@ -394,7 +395,7 @@ Como ler:
 
 ## Decisões técnicas e trade-offs
 
-As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas descartadas e as outras sete estão em [docs/DECISOES.md](docs/DECISOES.md).
+As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas descartadas e as outras dez estão em [docs/DECISOES.md](docs/DECISOES.md).
 
 | Decisão | Por quê | Custo aceito |
 | --- | --- | --- |
@@ -425,8 +426,10 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | `MOCK_FALLBACK_ENABLED` | Mock como última reserva. Padrão: ligado fora de produção, desligado em produção |
 | `GATEWAY_PUBLIC_STATS` | Libera `/metrics` e `/v1/gateway/stats` sem chave. Padrão: só fora de produção |
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Falhas até abrir o disjuntor e tempo até a sonda |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Exporta spans OTLP |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_SEND_CONTENT` | Envia traces ao Langfuse. O texto só vai com `LANGFUSE_SEND_CONTENT=true` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base OTLP/HTTP do collector: liga traces (`/v1/traces`) e métricas (`/v1/metrics`). A URL antiga, terminada em `/v1/traces`, continua ligando só os traces |
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` | `NO_CONTENT` (padrão), `SPAN_ONLY` ou `SPAN_AND_EVENT`. Os dois últimos gravam prompt e resposta, já redigidos, nos spans do collector |
+| `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID`, `LANGFUSE_SEND_CONTENT` | Enviam traces ao Langfuse por OTLP, com Bearer, o caminho recomendado. O texto só vai com `LANGFUSE_SEND_CONTENT=true` |
+| `LANGFUSE_EXPORT`, `LANGFUSE_PUBLIC_KEY` | `auto` (padrão) vai por OTLP no Langfuse Cloud ou com o id do projeto, e pela API de ingestão, com as duas chaves, no self-hosted sem ele. No self-hosted v4, defina o id do projeto: lá a ingestão não aceita mais traces. As outras variáveis estão em [docs/OBSERVABILIDADE.md](docs/OBSERVABILIDADE.md#variáveis) |
 
 ### DeepSeek, o provedor barato
 
@@ -457,10 +460,44 @@ Efeito colateral do piso: no `claude-sonnet-5-6`, o `max_tokens` do cliente deix
 
 **Voltar ao Haiku.** O `claude-haiku-5-5` (US$ 0,10 / US$ 0,50, thinking desligado) continua no catálogo padrão como entrada legada: aceita pedidos com esse id e pode ser reserva em `GATEWAY_CATALOG_FILE`, mas fica fora das cadeias do `auto` e do `gpt-6-luna`. Para pô-lo no `auto` antes do Sonnet, use `GATEWAY_CATALOG_FILE=catalog.haiku.example.json`. Para usar o haiku na cadeia de reserva de outro modelo, copie a entrada desse modelo para o arquivo e troque o id.
 
+## Observabilidade
+
+Três saídas, todas desligadas por padrão. Sem nenhuma configurada, o SDK do OpenTelemetry nem é carregado, a rota não ganha hook e nada é medido nem enviado. O `GET /metrics` do Prometheus e o `GET /v1/gateway/stats` continuam iguais e independentes. A referência completa, com cada atributo, está em [docs/OBSERVABILIDADE.md](docs/OBSERVABILIDADE.md).
+
+| Saída | Como ligar | O que sai |
+| --- | --- | --- |
+| Traces OpenTelemetry | `OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318` | Um span SERVER `POST /v1/chat/completions` por pedido, filho do `traceparent` de entrada, e um span `chat {modelo}` por tentativa de provedor: as que falharam no fallback, o pulo do disjuntor aberto e a resposta do cache. No streaming, os spans vão até o fim do stream |
+| Métricas OpenTelemetry | a mesma variável | `gen_ai.client.inference.duration`, tokens por operação e uso, tempo até o primeiro pedaço, `http.server.request.duration` e as do gateway: custo, economia do cache, consultas ao cache, fallbacks, tentativas e disjuntor |
+| Langfuse | `LANGFUSE_SECRET_KEY` e `LANGFUSE_PROJECT_ID` | O trace inteiro por OTLP (`/api/public/otel`), com uma generation por tentativa, uso e custo. Num self-hosted sem o id do projeto, continua o envio antigo pela API de ingestão, com as duas chaves, e um aviso na subida, porque o self-hosted v4 não aceita mais traces por ela. Nunca os dois juntos. A autenticação segue a documentação do Langfuse e não foi testada contra um Langfuse real |
+
+Os nomes seguem as convenções semânticas GenAI do OpenTelemetry, versão v0.1.0 do repositório `semantic-conventions-genai`:
+
+```text
+POST /v1/chat/completions        SERVER  http.*, gen_ai.operation.name, gen_ai.request.model, gen_ai.provider.name,
+│                                        gen_ai.response.finish_reasons, user.id,
+│                                        gateway.cache, gateway.fallback, gateway.attempts, gateway.cost_usd, error.type
+├── chat gpt-6-luna              CLIENT  gen_ai.provider.name=openai, server.address, error.type=503
+└── chat gemini-3.5-flash-lite   CLIENT  gen_ai.provider.name=gcp.gemini, gen_ai.response.model,
+                                         gen_ai.usage.input_tokens, gen_ai.usage.output_tokens,
+                                         gen_ai.response.time_to_first_chunk, gateway.cost_usd
+```
+
+**Compatibilidade.** O span `chat.completion` virou o span do servidor e mantém os atributos que já tinha, inclusive `gen_ai.system` (o nome atual é `gen_ai.provider.name`, que também vai). `OTEL_EXPORTER_OTLP_ENDPOINT` passou a ser a base do OTLP, como na especificação, e a URL completa terminada em `/v1/traces`, que era o jeito antigo, continua funcionando e ligando só os traces, como antes. O que mudou está em [compatibilidade com o span antigo](docs/OBSERVABILIDADE.md#compatibilidade-com-o-span-antigo).
+
+**Privacidade.** Nenhum texto de prompt ou resposta sai por padrão. O collector só recebe texto com `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` e o Langfuse só com `LANGFUSE_SEND_CONTENT=true`, uma opção não liga a outra, e o texto passa antes pelos guardrails, como a resposta ao cliente. A credencial do collector em `OTEL_EXPORTER_OTLP_HEADERS` não vai para o Langfuse. A chave de API e o IP do cliente nunca saem.
+
+**Exemplo local.** Collector, Jaeger, Prometheus e Grafana, sem configurar nada:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build   # ou make obs-up
+```
+
+Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana em http://127.0.0.1:3001 (fora das portas de costume, que o compose oficial do Langfuse usa). Como ligar um Langfuse local está em [exemplo local com Docker](docs/OBSERVABILIDADE.md#exemplo-local-com-docker).
+
 ## Testes e CI
 
 ```bash
-npm test               # 229 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
+npm test               # 324 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -475,6 +512,7 @@ O que está coberto:
 - **Streaming:** tradução dos eventos de cada provedor, eventos partidos entre pedaços de rede, fallback antes do primeiro pedaço, falha e tempo esgotado no meio, redação de dado partido entre pedaços e desconexão do cliente antes e depois do primeiro pedaço.
 - **Compatibilidade:** o SDK oficial `openai` (7.69.0) faz chat, streaming, listagem de modelos e recebe os erros nas classes dele, contra o gateway local com o mock.
 - **Unidade:** cache, cota, store, disjuntor, guardrails, configuração, catálogo, métricas no formato do Prometheus, adaptadores dos quatro provedores e Langfuse.
+- **Observabilidade:** spans e métricas lidos de exportadores em memória do OpenTelemetry: hierarquia, `traceparent`, fallback, disjuntor aberto, cache, streaming, erros e conteúdo redigido. Um collector falso em 127.0.0.1 confere o envio OTLP ao collector e ao Langfuse, cada um com os seus cabeçalhos e o seu conteúdo, inclusive com outro SDK já registrado no processo, que não recebe nada. Também ficam cobertos o cliente que desiste em cada momento do pedido, um SDK com defeito, que não muda a resposta nem o roteamento, e as novas tentativas do envio ao Langfuse. E sem configuração, nenhum span nem métrica chega aos provedores globais.
 - **Reprodutibilidade:** os números publicados das avaliações, os pisos de `eval/floors.json`, os badges dos dois READMEs e todas as respostas de `docs/EXEMPLOS.md` são recalculados e comparados a cada execução.
 - **Documentação:** os links entre o README e os arquivos de `docs/` são conferidos, arquivo e título.
 
@@ -519,16 +557,18 @@ src/
   guardrails/          redação e bloqueio
   providers/           adaptadores OpenAI, Anthropic, Gemini, Groq, DeepSeek e mock, e o leitor de SSE
   metrics/             contadores, Prometheus e janela de latência
-  observability/       OpenTelemetry e Langfuse
+  observability/       telemetria (spans e métricas), SDK do OpenTelemetry, exportadores e Langfuse
   store/               Redis e memória atrás da mesma interface
   benchmark/           carga do teste, métricas das avaliações e intervalos de confiança
 scripts/               load-test.ts, eval-*.ts, docs-examples.ts e demo.sh
+observability/         collector, Prometheus e Grafana do docker-compose.observability.yml
 eval/                  conjuntos rotulados, pisos (floors.json) e resultados (results/REPORT.md)
 benchmark/             último relatório do teste de carga
 docs/
   ARQUITETURA.md       diagramas de cada parte e onde mora o estado
   API.md               rotas, campos, cabeçalhos, códigos de erro e métricas
-  DECISOES.md          17 decisões, com alternativas e custo
+  DECISOES.md          20 decisões, com alternativas e custo
+  OBSERVABILIDADE.md   traces, métricas, Langfuse, privacidade e o exemplo local
   EXEMPLOS.md          respostas reais de cada cenário, geradas pelo código
   AUDITORIA.md         a auditoria que guiou as melhorias deste repositório
 ```

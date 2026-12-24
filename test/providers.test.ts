@@ -126,6 +126,40 @@ describe("provedores", () => {
     expect(result).toMatchObject({ content: "gemini ok", promptTokens: 5, completionTokens: 2, provider: "gemini" });
   });
 
+  it("sem o uso do provedor, estima os tokens de saida e marca a estimativa", async () => {
+    const call = { model: "m", messages, temperature: 0, maxTokens: 8, timeoutMs: 1000 };
+    // Doze caracteres, sem o campo de uso: 3 tokens pela regra de 4 caracteres por token.
+    const providers = [
+      createOpenAIProvider({
+        apiKey: "sk",
+        baseUrl: "https://api.openai.com/v1",
+        fetchImpl: async () => jsonResponse({ choices: [{ message: { content: "doze letras!" } }] }),
+      }),
+      createAnthropicProvider({
+        apiKey: "sk",
+        fetchImpl: async () => jsonResponse({ content: [{ type: "text", text: "doze letras!" }] }),
+      }),
+      createGeminiProvider({
+        apiKey: "sk",
+        fetchImpl: async () => jsonResponse({ candidates: [{ content: { parts: [{ text: "doze letras!" }] } }] }),
+      }),
+    ];
+    for (const provider of providers) {
+      const result = await provider.complete(call);
+      expect(result).toMatchObject({ completionTokens: 3, completionTokensEstimated: true });
+    }
+    // Com o uso informado, não há marca.
+    const reported = createOpenAIProvider({
+      apiKey: "sk",
+      baseUrl: "https://api.openai.com/v1",
+      fetchImpl: async () =>
+        jsonResponse({ choices: [{ message: { content: "doze letras!" } }], usage: { completion_tokens: 4 } }),
+    });
+    const result = await reported.complete(call);
+    expect(result.completionTokens).toBe(4);
+    expect(result.completionTokensEstimated).toBeUndefined();
+  });
+
   it("trata HTTP 503 como falha que abre o disjuntor", async () => {
     const fetchImpl: FetchImpl = async () => jsonResponse({ error: { message: "indisponivel" } }, 503);
     const provider = createOpenAIProvider({ apiKey: "sk", baseUrl: "https://api.openai.com/v1", fetchImpl });

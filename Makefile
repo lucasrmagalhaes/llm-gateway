@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev lint format typecheck test coverage build check load eval eval-check demo demo-local up down
+.PHONY: help install dev lint format typecheck test coverage build check load eval eval-check demo demo-local up down obs-up obs-down
 
 help: ## Lista os alvos
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -51,3 +51,9 @@ up: ## Gateway e Redis com Docker Compose
 
 down: ## Derruba o Compose
 	docker compose down
+
+obs-up: ## Gateway e Redis com collector, Jaeger, Prometheus e Grafana (docs/OBSERVABILIDADE.md)
+	docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
+
+obs-down: ## Derruba o Compose com a observabilidade
+	docker compose -f docker-compose.yml -f docker-compose.observability.yml down
