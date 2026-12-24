@@ -23,7 +23,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 | [17](#17-números-publicados-são-recalculados-pelos-testes) | Números e exemplos publicados são recalculados pelos testes | Mudar comportamento obriga a regenerar arquivos |
 | [18](#18-um-span-por-tentativa-filho-do-span-do-pedido) | Um span por tentativa, filho do span do pedido | Os tokens aparecem em dois spans do mesmo trace |
 | [19](#19-telemetria-só-com-destino-configurado) | Telemetria só com destino configurado | Um SDK registrado de fora não recebe os spans do gateway |
-| [20](#20-langfuse-por-otlp-como-opção-com-exportador-próprio) | Langfuse por OTLP como opção, com exportador próprio | O padrão antigo não funciona mais no Langfuse Cloud |
+| [20](#20-langfuse-por-otlp-como-opção-com-exportador-próprio) | Langfuse por OTLP como opção, com exportador próprio | Autenticação e tradução seguem a documentação, sem teste contra um Langfuse real |
 
 ## 1. Cache isolado por chave de API
 
@@ -209,8 +209,8 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Contexto.** O gateway mandava ao Langfuse um trace e uma generation por pedido pela API de ingestão. O Langfuse recebe OpenTelemetry em `/api/public/otel`, o que traz o trace inteiro, com as tentativas. O Langfuse Cloud deixou de aceitar traces pela ingestão em 16/11/2026, e o self-hosted só tem o endpoint OTLP a partir da v3.22.
 
-**Decisão.** `LANGFUSE_EXPORT=otlp` manda os spans ao Langfuse por OTLP e desliga a ingestão, para nenhum pedido chegar duas vezes. O padrão continua `ingestion`, para não mudar quem já usa um self-hosted antigo, e a subida avisa quando o host é o do Cloud. O envio usa um exportador pequeno, por `fetch`, em vez do exportador OTLP padrão, e traduz os spans para os atributos do Langfuse (generation por tentativa, custo, nome do trace).
+**Decisão.** Com `otlp`, os spans vão ao Langfuse por OTLP e a ingestão fica desligada, para nenhum pedido chegar duas vezes. O padrão `LANGFUSE_EXPORT=auto` escolhe `otlp` no Langfuse Cloud, que não aceita mais a ingestão, e com `LANGFUSE_PROJECT_ID`, e mantém a ingestão no self-hosted sem ele, que pode ser anterior à v3.22. A autenticação é a da documentação atual do Langfuse: Bearer com a chave secreta e o id do projeto. Sem o id, o gateway usa Basic com as duas chaves e avisa na subida. O envio usa um exportador pequeno, por `fetch`, em vez do exportador OTLP padrão, e traduz os spans para os atributos do Langfuse (generation por tentativa, custo, nome do trace).
 
 **Alternativa descartada.** O `OTLPTraceExporter` padrão com os cabeçalhos do Langfuse. Ele soma os cabeçalhos de `OTEL_EXPORTER_OTLP_HEADERS`, que costumam levar a credencial do collector, e a mandaria ao Langfuse.
 
-**Custo.** Quem usa o Langfuse Cloud precisa definir `LANGFUSE_EXPORT=otlp`, e há um exportador a mais para manter. A tradução para os atributos do Langfuse segue a documentação dele e não foi testada contra um Langfuse em execução.
+**Custo.** Há um exportador a mais para manter. A autenticação e a tradução para os atributos do Langfuse seguem a documentação dele e não foram testadas contra um Langfuse em execução. A Basic no OTLP não aparece na documentação atual e pode ser recusada. Um self-hosted anterior à v3.22 com `LANGFUSE_PROJECT_ID` definido iria por OTLP e precisa de `LANGFUSE_EXPORT=ingestion`.

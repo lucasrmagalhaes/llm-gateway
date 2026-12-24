@@ -54,7 +54,12 @@ async function otlpSink() {
   };
 }
 
-const langfuseEnv = { LANGFUSE_PUBLIC_KEY: "pk-teste", LANGFUSE_SECRET_KEY: "sk-teste" };
+// Self-hosted sem o id do projeto: o `auto` mantém a API de ingestão.
+const langfuseEnv = {
+  LANGFUSE_PUBLIC_KEY: "pk-teste",
+  LANGFUSE_SECRET_KEY: "sk-teste",
+  LANGFUSE_BASE_URL: "http://langfuse.interno:3000",
+};
 
 async function flush(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
@@ -145,7 +150,8 @@ describe("sdk do OpenTelemetry", () => {
   });
 
   it("sem destino nao liga o SDK nem registra provedor global", async () => {
-    const handle = await startTelemetry(loadConfig({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" }));
+    // As chaves do Langfuse pela API de ingestão não passam pelo SDK.
+    const handle = await startTelemetry(loadConfig(langfuseEnv));
     expect(handle.enabled).toBe(false);
     expect(handle.telemetry.enabled).toBe(false);
     expect(handle.warnings).toEqual([]);
@@ -255,17 +261,17 @@ describe("sdk do OpenTelemetry", () => {
     metrics.setGlobalMeterProvider(externalMeter);
 
     const sink = await otlpSink();
-    // O contrário do teste anterior: o collector pode receber o texto, o Langfuse não.
+    // O contrário do teste anterior: o collector pode receber o texto, o Langfuse não. E o Langfuse
+    // pelo caminho recomendado: só a chave secreta e o id do projeto, que escolhem o OTLP sozinhos.
     const env = {
       NODE_ENV: "test",
       LOG_LEVEL: "silent",
       OTEL_LOG_LEVEL: "none",
       OTEL_EXPORTER_OTLP_ENDPOINT: sink.base,
       OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "SPAN_ONLY",
-      LANGFUSE_PUBLIC_KEY: "pk-lf",
       LANGFUSE_SECRET_KEY: "sk-lf",
+      LANGFUSE_PROJECT_ID: "projeto-1",
       LANGFUSE_BASE_URL: `${sink.base}/langfuse`,
-      LANGFUSE_EXPORT: "otlp",
     };
     const handle = await startTelemetry(loadConfig(env));
     expect(handle.enabled).toBe(true);
@@ -291,6 +297,10 @@ describe("sdk do OpenTelemetry", () => {
     await externalMeter.shutdown();
     await externalTracer.shutdown();
 
+    const langfuseRequest = sink.received.find((request) => request.path === "/langfuse/api/public/otel/v1/traces");
+    expect(langfuseRequest?.headers.authorization).toBe("Bearer sk-lf");
+    expect(langfuseRequest?.headers["langfuse-project-id"]).toBe("projeto-1");
+    expect(langfuseRequest?.headers["x-langfuse-ingestion-version"]).toBe("4");
     const collectorBody = bodiesAt(sink, "/v1/traces").join("\n");
     const langfuseBody = bodiesAt(sink, "/langfuse/api/public/otel/v1/traces").join("\n");
     expect(collectorBody).toContain("POST /v1/chat/completions");
@@ -333,20 +343,29 @@ describe("sdk do OpenTelemetry", () => {
 });
 
 describe("destino OTLP do Langfuse", () => {
-  it("usa Bearer e o id do projeto quando LANGFUSE_PROJECT_ID existe", () => {
-    const config = loadConfig({
-      LANGFUSE_PUBLIC_KEY: "pk",
-      LANGFUSE_SECRET_KEY: "sk",
-      LANGFUSE_PROJECT_ID: "projeto-1",
-      LANGFUSE_EXPORT: "otlp",
-    });
-    expect(langfuseOtlpTarget(config)).toEqual({
+  it("usa Bearer e o id do projeto quando LANGFUSE_PROJECT_ID existe, sem precisar da chave publica", () => {
+    const expected = {
       url: "https://cloud.langfuse.com/api/public/otel/v1/traces",
       headers: {
         authorization: "Bearer sk",
         "langfuse-project-id": "projeto-1",
         "x-langfuse-ingestion-version": "4",
       },
+    };
+    const bearer = { LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1" };
+    expect(exportTargets(loadConfig(bearer)).langfuse).toEqual(expected);
+    expect(exportTargets(loadConfig({ ...bearer, LANGFUSE_PUBLIC_KEY: "pk" })).langfuse).toEqual(expected);
+    // Sem a chave secreta, nada vai ao Langfuse.
+    expect(exportTargets(loadConfig({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_PROJECT_ID: "projeto-1" })).enabled).toBe(
+      false,
+    );
+  });
+
+  it("sem LANGFUSE_PROJECT_ID, cai na Basic com as duas chaves", () => {
+    const config = loadConfig({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk", LANGFUSE_EXPORT: "otlp" });
+    expect(langfuseOtlpTarget(config).headers).toEqual({
+      authorization: `Basic ${Buffer.from("pk:sk").toString("base64")}`,
+      "x-langfuse-ingestion-version": "4",
     });
   });
 

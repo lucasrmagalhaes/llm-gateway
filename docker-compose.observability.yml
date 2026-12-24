@@ -20,7 +20,7 @@ services:
       # NO_CONTENT por padrão. SPAN_ONLY grava prompt e resposta, já redigidos, nos spans do collector.
       OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: ${OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT:-NO_CONTENT}
     # Para um Langfuse local rodando no host (compose oficial do Langfuse, porta 3000):
-    # LANGFUSE_BASE_URL=http://host.docker.internal:3000 LANGFUSE_EXPORT=otlp
+    # LANGFUSE_BASE_URL=http://host.docker.internal:3000 LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_PROJECT_ID=<id>
     extra_hosts:
       - "host.docker.internal:host-gateway"
 

@@ -43,9 +43,13 @@ export interface AppConfig {
   langfuseSecretKey: string;
   langfuseBaseUrl: string;
   langfuseSendContent: boolean;
-  /** Como os traces chegam ao Langfuse: pela API de ingestão (padrão) ou por OTLP. */
+  /**
+   * Como os traces chegam ao Langfuse: por OTLP ou pela API de ingestão. O `auto` de LANGFUSE_EXPORT
+   * (padrão) já vem resolvido: OTLP no Langfuse Cloud, que não aceita mais traces pela ingestão, ou
+   * com LANGFUSE_PROJECT_ID, e a ingestão no self-hosted sem ele.
+   */
   langfuseExport: "ingestion" | "otlp";
-  /** Com ele, o OTLP do Langfuse usa a autenticação Bearer da v4 em vez da Basic. */
+  /** Id do projeto: com ele, o OTLP usa Bearer com a chave secreta, como na documentação atual do Langfuse. */
   langfuseProjectId: string;
   openaiApiKey: string;
   openaiBaseUrl: string;
@@ -193,6 +197,26 @@ export function otlpSignalUrl(env: NodeJS.ProcessEnv, signal: "traces" | "metric
   return signalEndpoint(env, signal).url;
 }
 
+const DEFAULT_LANGFUSE_URL = "https://cloud.langfuse.com";
+
+/** LANGFUSE_EXPORT, com o `auto` resolvido. */
+function readLangfuseExport(env: NodeJS.ProcessEnv): "ingestion" | "otlp" {
+  const choice = readChoice(env, "LANGFUSE_EXPORT", "auto", ["auto", "ingestion", "otlp"]);
+  if (choice !== "auto") return choice;
+  const cloud = isLangfuseCloud(read(env, "LANGFUSE_BASE_URL", DEFAULT_LANGFUSE_URL));
+  return cloud || read(env, "LANGFUSE_PROJECT_ID", "") ? "otlp" : "ingestion";
+}
+
+/**
+ * O caminho escolhido do Langfuse tem as chaves de que precisa: a ingestão e o OTLP sem id do projeto
+ * (Basic) pedem as duas; o OTLP com o id do projeto (Bearer), só a secreta.
+ */
+export function langfuseReady(config: AppConfig): boolean {
+  if (!config.langfuseSecretKey) return false;
+  if (config.langfuseExport === "otlp" && config.langfuseProjectId) return true;
+  return Boolean(config.langfusePublicKey);
+}
+
 /** Hosts do Langfuse Cloud: cloud.langfuse.com e as regiões, como us.cloud.langfuse.com. */
 export function isLangfuseCloud(baseUrl: string): boolean {
   if (!isHttpUrl(baseUrl)) return false;
@@ -237,12 +261,23 @@ export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = proce
   if (interval && Number(interval) !== config.otelMetricExportIntervalMs) {
     warnings.add(`OTEL_METRIC_EXPORT_INTERVAL=${interval} precisa ser um inteiro a partir de 100. Usando 60000.`);
   }
-  if (config.langfusePublicKey && config.langfuseSecretKey) {
-    if (!isHttpUrl(config.langfuseBaseUrl)) {
-      warnings.add("LANGFUSE_BASE_URL nao e uma URL http ou https. O envio ao Langfuse vai falhar.");
-    } else if (config.langfuseExport === "ingestion" && isLangfuseCloud(config.langfuseBaseUrl)) {
+  if (config.langfusePublicKey || config.langfuseSecretKey || config.langfuseProjectId) {
+    const otlp = config.langfuseExport === "otlp";
+    if (!langfuseReady(config)) {
       warnings.add(
-        "O Langfuse Cloud deixou de aceitar traces pela API de ingestao em 16/11/2026. Use LANGFUSE_EXPORT=otlp.",
+        otlp
+          ? "O envio ao Langfuse por OTLP precisa de LANGFUSE_SECRET_KEY e LANGFUSE_PROJECT_ID. Nada vai ao Langfuse."
+          : "O envio ao Langfuse pela API de ingestao precisa de LANGFUSE_PUBLIC_KEY e LANGFUSE_SECRET_KEY. Nada vai ao Langfuse.",
+      );
+    } else if (!isHttpUrl(config.langfuseBaseUrl)) {
+      warnings.add("LANGFUSE_BASE_URL nao e uma URL http ou https. O envio ao Langfuse vai falhar.");
+    } else if (!otlp && isLangfuseCloud(config.langfuseBaseUrl)) {
+      warnings.add(
+        "O Langfuse Cloud deixou de aceitar traces pela API de ingestao em 16/11/2026. Use LANGFUSE_EXPORT=otlp com LANGFUSE_PROJECT_ID.",
+      );
+    } else if (otlp && !config.langfuseProjectId) {
+      warnings.add(
+        "O envio ao Langfuse por OTLP esta sem LANGFUSE_PROJECT_ID e usa Basic com as duas chaves, que a documentacao atual do Langfuse nao cita. Defina LANGFUSE_PROJECT_ID para usar Bearer com o id do projeto.",
       );
     }
   }
@@ -379,9 +414,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     otelLogLevel: parseOtelLogLevel(env.OTEL_LOG_LEVEL),
     langfusePublicKey: read(env, "LANGFUSE_PUBLIC_KEY", ""),
     langfuseSecretKey: read(env, "LANGFUSE_SECRET_KEY", ""),
-    langfuseBaseUrl: read(env, "LANGFUSE_BASE_URL", "https://cloud.langfuse.com"),
+    langfuseBaseUrl: read(env, "LANGFUSE_BASE_URL", DEFAULT_LANGFUSE_URL),
     langfuseSendContent: readBool(env, "LANGFUSE_SEND_CONTENT", false),
-    langfuseExport: readChoice(env, "LANGFUSE_EXPORT", "ingestion", ["ingestion", "otlp"]),
+    langfuseExport: readLangfuseExport(env),
     langfuseProjectId: read(env, "LANGFUSE_PROJECT_ID", ""),
     openaiApiKey: read(env, "OPENAI_API_KEY", ""),
     openaiBaseUrl: read(env, "OPENAI_BASE_URL", "https://api.openai.com/v1"),

@@ -428,8 +428,8 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Falhas até abrir o disjuntor e tempo até a sonda |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base OTLP/HTTP do collector: liga traces (`/v1/traces`) e métricas (`/v1/metrics`). A URL antiga, terminada em `/v1/traces`, continua valendo |
 | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` | `NO_CONTENT` (padrão), `SPAN_ONLY` ou `SPAN_AND_EVENT`. Os dois últimos gravam prompt e resposta, já redigidos, nos spans do collector |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_SEND_CONTENT` | Envia traces ao Langfuse. O texto só vai com `LANGFUSE_SEND_CONTENT=true` |
-| `LANGFUSE_EXPORT`, `LANGFUSE_PROJECT_ID` | `ingestion` (padrão) ou `otlp`. O Langfuse Cloud só recebe traces por `otlp` desde 16/11/2026. As outras variáveis estão em [docs/OBSERVABILIDADE.md](docs/OBSERVABILIDADE.md#variáveis) |
+| `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID`, `LANGFUSE_SEND_CONTENT` | Enviam traces ao Langfuse por OTLP, com Bearer, o caminho recomendado. O texto só vai com `LANGFUSE_SEND_CONTENT=true` |
+| `LANGFUSE_EXPORT`, `LANGFUSE_PUBLIC_KEY` | `auto` (padrão) vai por OTLP no Langfuse Cloud ou com o id do projeto, e pela API de ingestão, com as duas chaves, no self-hosted sem ele. As outras variáveis estão em [docs/OBSERVABILIDADE.md](docs/OBSERVABILIDADE.md#variáveis) |
 
 ### DeepSeek, o provedor barato
 
@@ -468,7 +468,7 @@ Três saídas, todas desligadas por padrão. Sem nenhuma configurada, o SDK do O
 | --- | --- | --- |
 | Traces OpenTelemetry | `OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318` | Um span SERVER `POST /v1/chat/completions` por pedido, filho do `traceparent` de entrada, e um span `chat {modelo}` por tentativa de provedor: as que falharam no fallback, o pulo do disjuntor aberto e a resposta do cache. No streaming, os spans vão até o fim do stream |
 | Métricas OpenTelemetry | a mesma variável | `gen_ai.client.inference.duration`, tokens por operação e uso, tempo até o primeiro pedaço, `http.server.request.duration` e as do gateway: custo, economia do cache, consultas ao cache, fallbacks, tentativas e disjuntor |
-| Langfuse | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` e `LANGFUSE_EXPORT=otlp` | O trace inteiro por OTLP (`/api/public/otel`), com uma generation por tentativa, uso e custo. Sem `LANGFUSE_EXPORT`, continua o envio antigo pela API de ingestão. Nunca os dois juntos |
+| Langfuse | `LANGFUSE_SECRET_KEY` e `LANGFUSE_PROJECT_ID` | O trace inteiro por OTLP (`/api/public/otel`), com uma generation por tentativa, uso e custo. Num self-hosted sem o id do projeto, continua o envio antigo pela API de ingestão, com as duas chaves. Nunca os dois juntos. A autenticação segue a documentação do Langfuse e não foi testada contra um Langfuse real |
 
 Os nomes seguem as convenções semânticas GenAI do OpenTelemetry, versão v0.1.0 do repositório `semantic-conventions-genai`:
 

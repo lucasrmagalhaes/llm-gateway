@@ -699,11 +699,14 @@ describe("telemetria desligada", () => {
   it("so liga com algum destino configurado", () => {
     const enabled = (env: Record<string, string>) => exportTargets(loadConfig(env)).enabled;
     expect(enabled({})).toBe(false);
-    // Só as chaves do Langfuse mantêm o envio antigo, pela API de ingestão, sem o SDK.
-    const keys = { LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" };
+    // As chaves num self-hosted sem o id do projeto mantêm o envio antigo, pela API de ingestão, sem o SDK.
+    const keys = { LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk", LANGFUSE_BASE_URL: "http://langfuse.interno" };
     expect(enabled(keys)).toBe(false);
     expect(enabled({ ...keys, LANGFUSE_EXPORT: "otlp" })).toBe(true);
     expect(enabled({ ...keys, LANGFUSE_EXPORT: "otlp", OTEL_SDK_DISABLED: "true" })).toBe(false);
+    // No Langfuse Cloud, ou com o id do projeto, o `auto` vai por OTLP.
+    expect(enabled({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" })).toBe(true);
+    expect(enabled({ LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1" })).toBe(true);
     expect(enabled({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" })).toBe(true);
     expect(enabled({ OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://collector:4318/v1/metrics" })).toBe(true);
   });

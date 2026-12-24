@@ -1,4 +1,4 @@
-import type { AppConfig } from "../config.js";
+import { type AppConfig, langfuseReady } from "../config.js";
 
 /** Endpoint OTLP de traces do Langfuse e os cabeçalhos dele. */
 export interface LangfuseOtlpTarget {
@@ -23,8 +23,9 @@ export interface ExportTargets {
 
 /**
  * O Langfuse recebe traces OTLP/HTTP em /api/public/otel/v1/traces (Cloud e self-hosted a partir da
- * v3.22). Com LANGFUSE_PROJECT_ID, usa a autenticação atual da documentação: Bearer com a chave
- * secreta e o id do projeto. Sem ele, Basic com as duas chaves, como na API de ingestão. O cabeçalho
+ * v3.22). Com LANGFUSE_PROJECT_ID, usa a autenticação da documentação atual: Bearer com a chave
+ * secreta e o id do projeto no cabeçalho langfuse-project-id. Sem ele, Basic com as duas chaves, o
+ * formato da API de ingestão, que a documentação não cita para o OTLP (a subida avisa). O cabeçalho
  * x-langfuse-ingestion-version: 4 evita a espera de até 10 minutos para os dados aparecerem.
  */
 export function langfuseOtlpTarget(config: AppConfig): LangfuseOtlpTarget {
@@ -40,7 +41,7 @@ export function langfuseOtlpTarget(config: AppConfig): LangfuseOtlpTarget {
 }
 
 export function exportTargets(config: AppConfig): ExportTargets {
-  const langfuseOn = config.langfuseExport === "otlp" && Boolean(config.langfusePublicKey && config.langfuseSecretKey);
+  const langfuseOn = config.langfuseExport === "otlp" && langfuseReady(config);
   // OTEL_SDK_DISABLED desliga o SDK inteiro, e o envio OTLP ao Langfuse passa por ele.
   const langfuse = langfuseOn && !config.otelSdkDisabled ? langfuseOtlpTarget(config) : undefined;
   const spanContent = config.otelCaptureContent === "SPAN_ONLY" || config.otelCaptureContent === "SPAN_AND_EVENT";

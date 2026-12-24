@@ -102,7 +102,6 @@ describe("configuracao da observabilidade", () => {
     expect(config.otelCaptureContent).toBe("NO_CONTENT");
     expect(config.otelMetricExportIntervalMs).toBe(60_000);
     expect(config.otelLogLevel).toBe("warn");
-    expect(config.langfuseExport).toBe("ingestion");
     expect(configWarnings(config, {})).toEqual([]);
   });
 
@@ -183,20 +182,55 @@ describe("configuracao da observabilidade", () => {
     expect(configWarnings(config, env)).toEqual([expect.stringContaining("EVENT_ONLY nao tem efeito")]);
   });
 
-  it("aceita LANGFUSE_EXPORT ingestion ou otlp e recusa o resto", () => {
+  it("aceita LANGFUSE_EXPORT auto, ingestion ou otlp e recusa o resto", () => {
     expect(loadConfig({ LANGFUSE_EXPORT: "OTLP" }).langfuseExport).toBe("otlp");
+    expect(loadConfig({ LANGFUSE_EXPORT: "ingestion" }).langfuseExport).toBe("ingestion");
     expect(() => loadConfig({ LANGFUSE_EXPORT: "grpc" })).toThrow(/LANGFUSE_EXPORT/);
   });
 
-  it("avisa quando o Langfuse Cloud ainda esta na API de ingestao", () => {
+  it("com auto, vai por OTLP no Langfuse Cloud ou com o id do projeto, e pela ingestao no self-hosted", () => {
+    const selfHosted = { LANGFUSE_BASE_URL: "http://langfuse.interno:3000" };
+    // O host padrão é o do Cloud, que deixou de aceitar traces pela ingestão.
+    expect(loadConfig({}).langfuseExport).toBe("otlp");
+    expect(
+      loadConfig({ LANGFUSE_EXPORT: "auto", LANGFUSE_BASE_URL: "https://us.cloud.langfuse.com" }).langfuseExport,
+    ).toBe("otlp");
+    expect(loadConfig(selfHosted).langfuseExport).toBe("ingestion");
+    expect(loadConfig({ ...selfHosted, LANGFUSE_PROJECT_ID: "projeto-1" }).langfuseExport).toBe("otlp");
+    expect(loadConfig({ ...selfHosted, LANGFUSE_EXPORT: "otlp" }).langfuseExport).toBe("otlp");
+    expect(loadConfig({ LANGFUSE_EXPORT: "ingestion", LANGFUSE_PROJECT_ID: "projeto-1" }).langfuseExport).toBe(
+      "ingestion",
+    );
+  });
+
+  it("avisa na subida quando o Langfuse nao vai receber nada ou vai sem o caminho recomendado", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
     const keys = { LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" };
-    expect(configWarnings(loadConfig(keys), keys)).toEqual([expect.stringContaining("LANGFUSE_EXPORT=otlp")]);
-    const otlp = { ...keys, LANGFUSE_EXPORT: "otlp" };
-    expect(configWarnings(loadConfig(otlp), otlp)).toEqual([]);
+    const bearer = { LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1" };
+    // O caminho recomendado: Bearer com a chave secreta e o id do projeto, sem a chave pública.
+    expect(warn(bearer)).toEqual([]);
+    expect(warn({ ...bearer, LANGFUSE_PUBLIC_KEY: "pk" })).toEqual([]);
+    // OTLP sem o id do projeto: Basic, que a documentação atual do Langfuse não cita.
+    expect(warn(keys)).toEqual([expect.stringContaining("sem LANGFUSE_PROJECT_ID e usa Basic")]);
+    expect(warn({ ...keys, LANGFUSE_EXPORT: "otlp" })).toEqual([expect.stringContaining("LANGFUSE_PROJECT_ID")]);
+    // Chaves que não bastam para o caminho escolhido.
+    expect(warn({ LANGFUSE_SECRET_KEY: "sk" })).toEqual([
+      "O envio ao Langfuse por OTLP precisa de LANGFUSE_SECRET_KEY e LANGFUSE_PROJECT_ID. Nada vai ao Langfuse.",
+    ]);
+    expect(warn({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_PROJECT_ID: "projeto-1" })).toEqual([
+      expect.stringContaining("precisa de LANGFUSE_SECRET_KEY"),
+    ]);
     const selfHosted = { ...keys, LANGFUSE_BASE_URL: "http://langfuse.interno:3000" };
-    expect(configWarnings(loadConfig(selfHosted), selfHosted)).toEqual([]);
+    expect(warn(selfHosted)).toEqual([]);
+    expect(warn({ LANGFUSE_SECRET_KEY: "sk", LANGFUSE_BASE_URL: "http://langfuse.interno:3000" })).toEqual([
+      expect.stringContaining("pela API de ingestao precisa de LANGFUSE_PUBLIC_KEY"),
+    ]);
+    // A ingestão escolhida à mão no host do Cloud.
+    expect(warn({ ...keys, LANGFUSE_EXPORT: "ingestion" })).toEqual([
+      expect.stringContaining("deixou de aceitar traces pela API de ingestao"),
+    ]);
     const broken = { ...keys, LANGFUSE_BASE_URL: "langfuse.interno" };
-    expect(configWarnings(loadConfig(broken), broken)).toEqual([expect.stringContaining("LANGFUSE_BASE_URL")]);
+    expect(warn(broken)).toEqual([expect.stringContaining("LANGFUSE_BASE_URL")]);
   });
 
   it.each([

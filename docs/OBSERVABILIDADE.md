@@ -24,11 +24,13 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 npm run dev
 
 Traces vão para `http://localhost:4318/v1/traces` e métricas para `http://localhost:4318/v1/metrics`, em OTLP/HTTP com JSON. Credenciais do destino vão em `OTEL_EXPORTER_OTLP_HEADERS`, como em qualquer SDK do OpenTelemetry.
 
-Para o Langfuse por OTLP:
+Para o Langfuse por OTLP, pelo caminho que a documentação atual do Langfuse recomenda:
 
 ```bash
-LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_EXPORT=otlp npm run dev
+LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_PROJECT_ID=<id do projeto> npm run dev
 ```
+
+O id do projeto é o trecho depois de `/project/` no endereço do projeto no Langfuse. Com ele, o envio usa Bearer com a chave secreta e o cabeçalho `langfuse-project-id`, e a chave pública não é necessária. Fora do Langfuse Cloud, defina também `LANGFUSE_BASE_URL`. O que foi conferido dessa autenticação está em [Langfuse](#langfuse).
 
 Os dois podem ficar ligados juntos. Cada destino tem o próprio processador em lote e a própria regra de conteúdo.
 
@@ -55,10 +57,11 @@ Para ver tudo funcionando sem configurar nada, use o [exemplo local com Docker](
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Amostragem. Veja [propagação](#propagação-e-amostragem) |
 | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` | `NO_CONTENT` | `SPAN_ONLY` ou `SPAN_AND_EVENT` gravam prompt e resposta, já redigidos, nos spans do collector |
 | `OTEL_LOG_LEVEL` | `warn` | Log interno do SDK no stderr, como falhas de exportação. `none` silencia |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | vazio | Ligam o Langfuse. Sem as duas, nada é enviado |
+| `LANGFUSE_SECRET_KEY` | vazio | Chave secreta (`sk-lf-...`). Sem ela, nada vai ao Langfuse |
+| `LANGFUSE_PROJECT_ID` | vazio | Id do projeto. Com ele, o OTLP usa Bearer com a chave secreta e `langfuse-project-id`, o caminho recomendado, e o `auto` escolhe `otlp` |
+| `LANGFUSE_PUBLIC_KEY` | vazio | Chave pública (`pk-lf-...`). Só a API de ingestão e o OTLP sem id do projeto (Basic) precisam dela |
 | `LANGFUSE_BASE_URL` | `https://cloud.langfuse.com` | Região do Langfuse Cloud ou endereço do self-hosted |
-| `LANGFUSE_EXPORT` | `ingestion` | `ingestion` usa a API de ingestão, `otlp` usa o endpoint OpenTelemetry |
-| `LANGFUSE_PROJECT_ID` | vazio | Com `otlp`, troca a autenticação Basic pela Bearer com o id do projeto |
+| `LANGFUSE_EXPORT` | `auto` | `otlp` usa o endpoint OpenTelemetry e `ingestion`, a API de ingestão. `auto` escolhe `otlp` no Langfuse Cloud ou com `LANGFUSE_PROJECT_ID`, e `ingestion` no self-hosted sem ele |
 | `LANGFUSE_SEND_CONTENT` | `false` | `true` manda prompt e resposta, já redigidos, ao Langfuse |
 
 As variáveis padrão do OpenTelemetry costumam valer para o ambiente inteiro (um operador do Kubernetes, por exemplo), então valor que o gateway não entende não impede a subida: o recurso fica desligado ou volta ao padrão, e um aviso sai no log. É o caso de URL inválida, `OTEL_TRACES_EXPORTER=zipkin`, `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` (o gateway só fala OTLP/HTTP, na porta 4318) e `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=true` (a convenção só aceita os quatro valores acima; qualquer outro vale `NO_CONTENT`). `LANGFUSE_EXPORT` é do gateway e, com valor inválido, impede a subida, como as outras variáveis dele.
@@ -197,14 +200,17 @@ As consultas são pontos de partida, conferidas só contra a convenção de nome
 
 Há dois caminhos, escolhidos por `LANGFUSE_EXPORT`:
 
-| | `ingestion` (padrão) | `otlp` |
+| | `ingestion` | `otlp` |
 | --- | --- | --- |
+| Com `auto` (padrão) | no self-hosted sem `LANGFUSE_PROJECT_ID` | no Langfuse Cloud ou com `LANGFUSE_PROJECT_ID` |
 | Endpoint | `POST /api/public/ingestion` | `POST /api/public/otel/v1/traces` |
-| Autenticação | Basic com as duas chaves | Basic com as duas chaves, ou Bearer com a chave secreta e `langfuse-project-id` quando `LANGFUSE_PROJECT_ID` existe |
+| Autenticação | Basic com as duas chaves | Bearer com a chave secreta e `langfuse-project-id`, com `LANGFUSE_PROJECT_ID`. Sem ele, Basic com as duas chaves e um aviso na subida |
 | O que chega | Um trace `chat.completion` e uma generation por pedido atendido | O trace inteiro: o pedido como span raiz e uma generation por tentativa, inclusive as que falharam, com uso, custo e modelo |
 | Depende do SDK do OpenTelemetry | não | sim, carregado só nesse caso |
 
-O padrão continua `ingestion` para não mudar o comportamento de quem já usa, inclusive em Langfuse self-hosted anterior à v3.22, que não tem o endpoint OTLP. Mas o Langfuse Cloud deixou de aceitar traces pela API de ingestão em 16/11/2026, então, com o host do Cloud e `ingestion`, o gateway avisa na subida para usar `LANGFUSE_EXPORT=otlp`.
+O Langfuse Cloud deixou de aceitar traces pela API de ingestão em 16/11/2026, então, no host do Cloud, o `auto` vai por OTLP. Um self-hosted anterior à v3.22 não tem o endpoint OTLP e, sem `LANGFUSE_PROJECT_ID`, continua na ingestão, como antes. Com `LANGFUSE_EXPORT=ingestion` e o host do Cloud, o gateway avisa na subida. Também avisa quando as chaves não bastam para o caminho escolhido: nesse caso, nada vai ao Langfuse.
+
+**Autenticação: o que foi conferido.** A documentação do Langfuse, lida em 24/12/2026 (as páginas da integração com OpenTelemetry, do começo com OpenTelemetry e da migração para a v4), diz que o endpoint OTLP autentica com a chave secreta como Bearer e o id do projeto no cabeçalho `langfuse-project-id`, e recomenda `x-langfuse-ingestion-version: 4`. É o que o gateway manda com `LANGFUSE_PROJECT_ID`. Essas páginas não citam a chave pública nem a autenticação Basic para o OTLP. A Basic com as duas chaves é o formato da API de ingestão, e o gateway a usa no OTLP só sem o id do projeto, com um aviso na subida e sem garantia de que o Langfuse a aceite. Nenhum dos dois caminhos foi testado contra um Langfuse em execução, Cloud ou self-hosted. Os testes conferem, com um collector falso em 127.0.0.1, a URL, os cabeçalhos e o corpo de cada envio.
 
 **Sem trace duplicado.** Com `otlp`, o envio pela ingestão é desligado. Cada pedido chega por um caminho só.
 
@@ -253,7 +259,7 @@ Para gravar o texto nos spans do exemplo, suba com `OTEL_INSTRUMENTATION_GENAI_C
 **Langfuse local.** O Langfuse self-hosted precisa de Postgres, ClickHouse, Redis e armazenamento de objetos, então o exemplo não o inclui. Suba o [docker compose oficial do Langfuse](https://langfuse.com/self-hosting/deployment/docker-compose) (porta 3000), crie um projeto e as chaves, e suba o gateway com:
 
 ```bash
-LANGFUSE_PUBLIC_KEY=pk-lf-... LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_EXPORT=otlp \
+LANGFUSE_SECRET_KEY=sk-lf-... LANGFUSE_PROJECT_ID=<id do projeto> \
 LANGFUSE_BASE_URL=http://host.docker.internal:3000 \
 docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
 ```
