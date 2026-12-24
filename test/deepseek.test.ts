@@ -71,6 +71,43 @@ describe("adaptador da DeepSeek", () => {
     });
   });
 
+  it("upstreamParams nao sobrescreve model, messages nem max_tokens, com e sem streaming", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetchImpl: FetchImpl = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      bodies.push(body);
+      if (body.stream) return sseResponse(openAiSse(["ok"]));
+      return jsonResponse({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
+    };
+    const provider = createDeepSeekProvider({ apiKey: "chave-falsa", baseUrl: "https://api.deepseek.com", fetchImpl });
+    const call = {
+      model: "deepseek-flash",
+      messages: [{ role: "user" as const, content: "oi" }],
+      temperature: 0,
+      maxTokens: 64,
+      timeoutMs: 1000,
+      upstreamParams: {
+        model: "deepseek-outro",
+        messages: [{ role: "user", content: "injetado" }],
+        max_tokens: 99999,
+        thinking: { type: "disabled" },
+      },
+    };
+    await provider.complete(call);
+    for await (const _event of provider.stream({ ...call, signal: new AbortController().signal })) {
+      // consome o stream
+    }
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body).toMatchObject({
+        model: "deepseek-flash",
+        messages: [{ role: "user", content: "oi" }],
+        max_tokens: 64,
+        thinking: { type: "disabled" },
+      });
+    }
+  });
+
   it("sem chave fica desligado", () => {
     const provider = createDeepSeekProvider({ apiKey: "", baseUrl: "https://api.deepseek.com", fetchImpl: fetch });
     expect(provider.isConfigured()).toBe(false);
