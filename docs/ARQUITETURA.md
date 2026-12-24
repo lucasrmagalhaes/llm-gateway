@@ -29,7 +29,7 @@ flowchart TB
     breaker["routing/circuit-breaker.ts: um disjuntor por provedor"]
   end
   subgraph provedores [Adaptadores]
-    openai["openai.ts e groq.ts"]
+    openai["openai.ts, groq.ts e deepseek.ts"]
     anthropic["anthropic.ts"]
     gemini["gemini.ts"]
     mock["mock.ts"]
@@ -125,7 +125,7 @@ Pontos que o diagrama não mostra:
 
 ## Roteamento e classificação de erros
 
-O roteador recebe uma cadeia de modelos. Para o modelo `gpt-6-luna` do catálogo padrão ela é `gpt-6-luna`, `gemini-3.5-flash-lite`, `gpt-oss-120b`, `claude-haiku-5-5` e, fora de produção, `mock`. O cabeçalho `x-gateway-fallback: off` reduz a cadeia ao modelo pedido, e uma lista de ids no mesmo cabeçalho acrescenta modelos ao fim.
+O roteador recebe uma cadeia de modelos. Para o modelo `gpt-6-luna` do catálogo padrão ela é `gpt-6-luna`, `gemini-3.5-flash-lite`, `gpt-oss-120b`, `claude-haiku-5-5`, `deepseek-flash` e, fora de produção, `mock`. No modelo `auto` a `deepseek-flash` vem primeiro. O cabeçalho `x-gateway-fallback: off` reduz a cadeia ao modelo pedido, e uma lista de ids no mesmo cabeçalho acrescenta modelos ao fim.
 
 ```mermaid
 flowchart TD
@@ -293,7 +293,7 @@ Consequência prática para quem roda mais de uma instância: cota e cache exato
 | Para | Implemente ou edite | Tamanho do trabalho |
 | --- | --- | --- |
 | Novo modelo de um provedor já suportado | Uma entrada no arquivo de `GATEWAY_CATALOG_FILE` | Sem código |
-| Novo provedor compatível com a API da OpenAI | `groq.ts` é o modelo: 34 linhas reaproveitando `openai.ts` | Pequeno |
+| Novo provedor compatível com a API da OpenAI | `groq.ts` e `deepseek.ts` são o modelo: poucas linhas reaproveitando `openai.ts` | Pequeno |
 | Novo provedor com API própria | A interface `Provider` de `src/types.ts`: `isConfigured`, `complete` e `stream` | Um arquivo de cerca de 100 linhas, mais os testes |
 | Embedder neural | A interface `Embedder` de `src/cache/embeddings.ts`: `dimensions` e `embed` | Hoje `embed` é síncrono. Um modelo remoto exige torná-lo assíncrono |
 | Outro armazenamento | A interface `Store` de `src/store/store.ts`: `get`, `set`, `incrBy`, `keys`, `close` | Pequeno |

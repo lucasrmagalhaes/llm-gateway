@@ -14,7 +14,7 @@
 [![eval floors: 16/16 ok](https://img.shields.io/badge/eval%20floors-16%2F16%20ok-brightgreen)](eval/floors.json)
 <!-- eval-badges:end -->
 
-A TypeScript proxy that speaks the OpenAI chat completions format, with and without streaming, and forwards each request to OpenAI, Anthropic, Gemini, Groq or a mock provider. Along the way it applies per-key quotas, fallback with a circuit breaker, caching, guardrails, and cost and latency metrics.
+A TypeScript proxy that speaks the OpenAI chat completions format, with and without streaming, and forwards each request to OpenAI, Anthropic, Gemini, Groq, DeepSeek or a mock provider. Along the way it applies per-key quotas, fallback with a circuit breaker, caching, guardrails, and cost and latency metrics.
 
 Everything runs without a provider key: the `mock` model answers locally, and the tests, the benchmark and the evaluations use fake providers.
 
@@ -64,7 +64,7 @@ flowchart LR
     route[Router and circuit breaker]
     out[Output guardrails]
   end
-  providers[OpenAI, Anthropic, Gemini, Groq, mock]
+  providers[OpenAI, Anthropic, Gemini, Groq, DeepSeek, mock]
   store[(Redis or memory)]
   obs[Metrics, dashboard, OpenTelemetry, Langfuse]
 
@@ -219,7 +219,7 @@ npm run docs:examples  # rewrites docs/EXEMPLOS.md with the current responses
 | Area | Behavior |
 | --- | --- |
 | API | `POST /v1/chat/completions` and `GET /v1/models` in the OpenAI format. Extras go in the `gateway` object and the `x-gateway-*` headers. Errors follow the `{ error: { message, type, code } }` format |
-| Streaming | `stream: true` returns Server-Sent Events in the OpenAI format for all five providers, with quotas, cache, guardrails and fallback |
+| Streaming | `stream: true` returns Server-Sent Events in the OpenAI format for all six providers, with quotas, cache, guardrails and fallback |
 | Fallback | Each model has a fallback chain. `auto` uses the first configured, healthy provider. `x-gateway-fallback: off` turns the chain off. A 400 from the provider goes back to the client without trying another one |
 | Circuit breaker | Per provider. Opens after consecutive failures (timeout, 429, 5xx), waits, lets one probe through and closes if it succeeds. 401 and 403 do not open the circuit |
 | Quota | Requests per minute and a daily USD budget per key. The reservation uses integer nano-dollars and the most expensive model in the chain |
@@ -246,7 +246,7 @@ data: {"id":"chatcmpl-371f...","object":"chat.completion.chunk","model":"mock","
 data: [DONE]
 ```
 
-Each provider has its own event format (OpenAI and Groq, Anthropic, Gemini). The adapters translate all three into an internal vocabulary of two events, `delta` and `done`.
+Each provider has its own event format (OpenAI, Groq and DeepSeek, Anthropic, Gemini). The adapters translate all three into an internal vocabulary of two events, `delta` and `done`.
 
 What changes compared with a regular request:
 
@@ -418,7 +418,8 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | Variable | What for |
 | --- | --- |
 | `GATEWAY_KEYS` | Client keys, in the format `secret:user:dailyBudgetUsd:requestsPerMinute`. Required in production |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` | Turn each provider on. Without the key, it is skipped |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` | Turn each provider on. Without the key, it is skipped |
+| `DEEPSEEK_BASE_URL` | DeepSeek API base. Default: `https://api.deepseek.com` |
 | `GATEWAY_CATALOG_FILE` | JSON with models that override or extend the default catalog. Example in `catalog.example.json` |
 | `REDIS_URL` | Shares quotas and the exact cache across instances. Without it, process memory is used |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Turn on and tune the semantic cache. Default: off, 0.82 |
@@ -428,6 +429,18 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Failures before the breaker opens and time until the probe |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Exports OTLP spans |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_SEND_CONTENT` | Sends traces to Langfuse. The text is only sent with `LANGFUSE_SEND_CONTENT=true` |
+
+### DeepSeek, the cheap provider
+
+| Item | Value |
+| --- | --- |
+| Variables | `DEEPSEEK_API_KEY` turns the provider on. `DEEPSEEK_BASE_URL` defaults to `https://api.deepseek.com`, without `/v1`: the adapter appends `/chat/completions` |
+| Model | `deepseek-flash` in the gateway and upstream (served by DeepSeek-V4.1-Flash) |
+| Reference price | US$ 0.30 input and US$ 1.20 output per million tokens. That is the peak price (01:00-04:00 and 06:00-10:00 UTC, Monday to Friday); off-peak DeepSeek charges half. The gateway uses the peak price so estimates and quotas never fall below the bill |
+| Thinking | Disabled with `{"thinking": {"type": "disabled"}}`, in streaming too. When on, which is DeepSeek's default, the model ignores `temperature` and spends the output limit (256 by default) on reasoning |
+| Position in `auto` | First option, so routing tries the cheap one first. It is also a fallback of the other models, right before the mock |
+
+Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skipped with no network call, like any other provider without a key, and skipping an unconfigured provider in `auto` does not count as a fallback.
 
 ## Tests and CI
 
@@ -457,8 +470,8 @@ CI (`.github/workflows/ci.yml`) uses no secrets and has two jobs:
 
 ## Known limitations
 
-- **Adapters not validated against the real APIs.** The request, response and streaming event mapping of the four providers is tested with simulated responses written from the documentation. The output format is validated with the official OpenAI SDK, but each provider's input format will only be confirmed with a real key.
-- **Catalog checked only against the documentation.** The IDs, prices and parameters of each model in `src/catalog.ts` were checked against the providers' documentation on 12/23/2026, without a call using a real key. OpenAI and Anthropic charge more for long prompts, and the cost estimate does not separate that tier. When a model is retired, fix the entry with `GATEWAY_CATALOG_FILE`.
+- **Adapters not validated against the real APIs.** The request, response and streaming event mapping of the five providers is tested with simulated responses written from the documentation. The output format is validated with the official OpenAI SDK, but each provider's input format will only be confirmed with a real key.
+- **Catalog checked only against the documentation.** The IDs, prices and parameters of each model in `src/catalog.ts` were checked against the providers' documentation on 12/23/2026 (DeepSeek on 12/24/2026), without a call using a real key. OpenAI and Anthropic charge more for long prompts, and the cost estimate does not separate that tier. When a model is retired, fix the entry with `GATEWAY_CATALOG_FILE`.
 - **No tools and no `n` greater than 1.** They return 400.
 - **Sampling parameters ignored.** Only `temperature` and the token limit reach the provider. `top_p`, `stop`, `response_format`, `seed` and the other fields are accepted and silently dropped, and so are non-text content parts (images).
 - **Streaming with redaction delays the end of the response** by up to 48 characters, and a short response comes out in a single piece. An email with more than 48 characters before the end of its domain may have its beginning released.
@@ -489,7 +502,7 @@ src/
   cache/               exact cache, semantic cache and embedder
   quota/               per-minute limit and daily budget
   guardrails/          redaction and blocking
-  providers/           OpenAI, Anthropic, Gemini, Groq and mock adapters, and the SSE reader
+  providers/           OpenAI, Anthropic, Gemini, Groq, DeepSeek and mock adapters, and the SSE reader
   metrics/             counters, Prometheus and latency window
   observability/       OpenTelemetry and Langfuse
   store/               Redis and memory behind the same interface

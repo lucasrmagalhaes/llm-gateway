@@ -39,7 +39,7 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-export type UpstreamName = "openai" | "anthropic" | "gemini" | "groq" | "langfuse";
+export type UpstreamName = "openai" | "anthropic" | "gemini" | "groq" | "deepseek" | "langfuse";
 
 export interface UpstreamCall {
   upstream: UpstreamName;
@@ -55,6 +55,7 @@ function upstreamOf(url: string): UpstreamName {
   if (url.includes("api.anthropic.com")) return "anthropic";
   if (url.includes("generativelanguage.googleapis.com")) return "gemini";
   if (url.includes("api.groq.com")) return "groq";
+  if (url.includes("api.deepseek.com")) return "deepseek";
   if (url.includes("langfuse")) return "langfuse";
   throw new Error(`Chamada de rede inesperada no teste: ${url}`);
 }

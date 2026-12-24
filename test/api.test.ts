@@ -203,6 +203,7 @@ describe("API compativel com chat completions", () => {
         "claude-haiku-5-5",
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
+        "deepseek-flash",
         "auto",
       ]),
     );

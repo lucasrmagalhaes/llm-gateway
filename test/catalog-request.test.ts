@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Catalog } from "../src/catalog.js";
 import { createAnthropicProvider } from "../src/providers/anthropic.js";
+import { createDeepSeekProvider } from "../src/providers/deepseek.js";
 import { createGeminiProvider } from "../src/providers/gemini.js";
 import { createGroqProvider } from "../src/providers/groq.js";
 import type { FetchImpl } from "../src/providers/http.js";
@@ -31,6 +32,7 @@ async function bodyFor(modelId: string): Promise<Record<string, unknown>> {
     ["anthropic", createAnthropicProvider({ apiKey: "k", fetchImpl })],
     ["gemini", createGeminiProvider({ apiKey: "k", fetchImpl })],
     ["groq", createGroqProvider({ apiKey: "k", baseUrl: "https://api.groq.com/openai/v1", fetchImpl })],
+    ["deepseek", createDeepSeekProvider({ apiKey: "k", baseUrl: "https://api.deepseek.com", fetchImpl })],
   ]);
   const model = new Catalog().get(modelId);
   if (!model) throw new Error(`${modelId} fora do catalogo`);
@@ -78,6 +80,16 @@ describe("corpo enviado aos modelos do catalogo padrao", () => {
       max_tokens: 256,
       reasoning_effort: "low",
       temperature: 0,
+    });
+  });
+
+  it("deepseek-flash vai com thinking desligado e max_tokens", async () => {
+    const body = await bodyFor("deepseek-flash");
+    expect(body).toMatchObject({
+      model: "deepseek-flash",
+      max_tokens: 256,
+      temperature: 0,
+      thinking: { type: "disabled" },
     });
   });
 

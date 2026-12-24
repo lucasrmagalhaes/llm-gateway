@@ -14,7 +14,7 @@
 [![pisos de avaliação: 16/16 ok](https://img.shields.io/badge/pisos%20de%20avalia%C3%A7%C3%A3o-16%2F16%20ok-brightgreen)](eval/floors.json)
 <!-- eval-badges:end -->
 
-Proxy em TypeScript que fala o formato de chat completions da OpenAI, com e sem streaming, e encaminha o pedido para OpenAI, Anthropic, Gemini, Groq ou um provedor mock. No caminho ele aplica cota por chave, fallback com disjuntor, cache, guardrails e métricas de custo e latência.
+Proxy em TypeScript que fala o formato de chat completions da OpenAI, com e sem streaming, e encaminha o pedido para OpenAI, Anthropic, Gemini, Groq, DeepSeek ou um provedor mock. No caminho ele aplica cota por chave, fallback com disjuntor, cache, guardrails e métricas de custo e latência.
 
 Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os testes, o benchmark e a avaliação usam provedores falsos.
 
@@ -62,7 +62,7 @@ flowchart LR
     rota[Roteador e disjuntor]
     saida[Guardrails de saída]
   end
-  provedores[OpenAI, Anthropic, Gemini, Groq, mock]
+  provedores[OpenAI, Anthropic, Gemini, Groq, DeepSeek, mock]
   store[(Redis ou memória)]
   obs[Métricas, painel, OpenTelemetry, Langfuse]
 
@@ -217,7 +217,7 @@ npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 | Área | Comportamento |
 | --- | --- |
 | API | `POST /v1/chat/completions` e `GET /v1/models` no formato da OpenAI. Os extras vão no objeto `gateway` e nos cabeçalhos `x-gateway-*`. Erros seguem o formato `{ error: { message, type, code } }` |
-| Streaming | `stream: true` devolve Server-Sent Events no formato da OpenAI para os cinco provedores, com cota, cache, guardrails e fallback |
+| Streaming | `stream: true` devolve Server-Sent Events no formato da OpenAI para os seis provedores, com cota, cache, guardrails e fallback |
 | Fallback | Cada modelo tem uma cadeia de reserva. `auto` usa o primeiro provedor configurado e saudável. `x-gateway-fallback: off` desliga a cadeia. Um 400 do provedor volta ao cliente sem tentar outro |
 | Disjuntor | Por provedor. Abre após falhas seguidas (timeout, 429, 5xx), espera, deixa passar uma sonda e fecha se ela der certo. 401 e 403 não abrem o circuito |
 | Cota | Pedidos por minuto e orçamento diário em USD por chave. A reserva usa nano-dólar inteiro e o modelo mais caro da cadeia |
@@ -244,7 +244,7 @@ data: {"id":"chatcmpl-371f...","object":"chat.completion.chunk","model":"mock","
 data: [DONE]
 ```
 
-Cada provedor tem seu formato de eventos (OpenAI e Groq, Anthropic, Gemini). Os adaptadores traduzem os três para um vocabulário interno de dois eventos, `delta` e `done`.
+Cada provedor tem seu formato de eventos (OpenAI, Groq e DeepSeek, Anthropic, Gemini). Os adaptadores traduzem os três para um vocabulário interno de dois eventos, `delta` e `done`.
 
 O que muda em relação ao pedido comum:
 
@@ -416,7 +416,8 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | Variável | Para quê |
 | --- | --- |
 | `GATEWAY_KEYS` | Chaves dos clientes, no formato `segredo:usuario:orcamentoDiarioUsd:pedidosPorMinuto`. Obrigatória em produção |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY` | Ligam cada provedor. Sem a chave, ele é pulado |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` | Ligam cada provedor. Sem a chave, ele é pulado |
+| `DEEPSEEK_BASE_URL` | Base da API da DeepSeek. Padrão: `https://api.deepseek.com` |
 | `GATEWAY_CATALOG_FILE` | JSON com modelos que substituem ou completam o catálogo padrão. Exemplo em `catalog.example.json` |
 | `REDIS_URL` | Compartilha cota e cache exato entre instâncias. Sem ela, vale a memória do processo |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Ligam e ajustam o cache semântico. Padrão: desligado, 0,82 |
@@ -426,6 +427,18 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Falhas até abrir o disjuntor e tempo até a sonda |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Exporta spans OTLP |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_SEND_CONTENT` | Envia traces ao Langfuse. O texto só vai com `LANGFUSE_SEND_CONTENT=true` |
+
+### DeepSeek, o provedor barato
+
+| Item | Valor |
+| --- | --- |
+| Variáveis | `DEEPSEEK_API_KEY` liga o provedor. `DEEPSEEK_BASE_URL` tem padrão `https://api.deepseek.com`, sem `/v1`: o adaptador acrescenta `/chat/completions` |
+| Modelo | `deepseek-flash` no gateway e no provedor (servido pelo DeepSeek-V4.1-Flash) |
+| Preço de referência | US$ 0,30 de entrada e US$ 1,20 de saída por milhão de tokens. É o preço de pico (01:00-04:00 e 06:00-10:00 UTC, de segunda a sexta); fora do pico a DeepSeek cobra a metade. O gateway usa o de pico para a estimativa e a cota nunca ficarem abaixo da fatura |
+| Thinking | Desligado com `{"thinking": {"type": "disabled"}}`, também no streaming. Ligado, que é o padrão da DeepSeek, o modelo ignora `temperature` e gasta o limite de saída (256 por padrão) em raciocínio |
+| Posição no `auto` | Primeira opção, para o roteamento tentar o barato primeiro. Também é reserva dos outros modelos, logo antes do mock |
+
+Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pulada sem chamada de rede, como os outros provedores sem chave, e pular provedor sem chave no `auto` não conta como fallback.
 
 ## Testes e CI
 
@@ -455,8 +468,8 @@ O CI (`.github/workflows/ci.yml`) não usa nenhum segredo e tem dois jobs:
 
 ## Limitações conhecidas
 
-- **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido, resposta e eventos de streaming dos quatro provedores é testado com respostas simuladas, escritas a partir da documentação. O formato de saída é validado com o SDK oficial da OpenAI, mas o de entrada de cada provedor só será confirmado com uma chave real.
-- **Catálogo conferido só na documentação.** Os IDs, os preços e os parâmetros de cada modelo em `src/catalog.ts` foram conferidos na documentação dos provedores em 23/12/2026, sem chamada com chave real. OpenAI e Anthropic cobram mais em prompts longos, e a estimativa de custo não separa essa faixa. Quando um modelo sair do ar, corrija a entrada com `GATEWAY_CATALOG_FILE`.
+- **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido, resposta e eventos de streaming dos cinco provedores é testado com respostas simuladas, escritas a partir da documentação. O formato de saída é validado com o SDK oficial da OpenAI, mas o de entrada de cada provedor só será confirmado com uma chave real.
+- **Catálogo conferido só na documentação.** Os IDs, os preços e os parâmetros de cada modelo em `src/catalog.ts` foram conferidos na documentação dos provedores em 23/12/2026 (a DeepSeek em 24/12/2026), sem chamada com chave real. OpenAI e Anthropic cobram mais em prompts longos, e a estimativa de custo não separa essa faixa. Quando um modelo sair do ar, corrija a entrada com `GATEWAY_CATALOG_FILE`.
 - **Sem tools nem `n` maior que 1.** Respondem 400.
 - **Parâmetros de amostragem ignorados.** Só `temperature` e o limite de tokens chegam ao provedor. `top_p`, `stop`, `response_format`, `seed` e os demais campos são aceitos e descartados em silêncio, e partes de conteúdo que não são texto (imagens) também.
 - **Streaming com redação atrasa o fim da resposta** em até 48 caracteres, e uma resposta curta sai em um pedaço só. Um email com mais de 48 caracteres antes do fim do domínio pode ter o começo liberado.
@@ -487,7 +500,7 @@ src/
   cache/               cache exato, cache semântico e embedder
   quota/               limite por minuto e orçamento diário
   guardrails/          redação e bloqueio
-  providers/           adaptadores OpenAI, Anthropic, Gemini, Groq e mock, e o leitor de SSE
+  providers/           adaptadores OpenAI, Anthropic, Gemini, Groq, DeepSeek e mock, e o leitor de SSE
   metrics/             contadores, Prometheus e janela de latência
   observability/       OpenTelemetry e Langfuse
   store/               Redis e memória atrás da mesma interface

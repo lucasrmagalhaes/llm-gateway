@@ -280,6 +280,7 @@ x-ratelimit-remaining-requests: 594
     "semantic_score": null,
     "fellback": false,
     "attempts": [
+      "deepseek-flash:skipped_unconfigured",
       "gemini-3.5-flash-lite:skipped_unconfigured",
       "gpt-oss-120b:skipped_unconfigured",
       "gpt-6-luna:skipped_unconfigured",
@@ -471,11 +472,12 @@ content-type: application/json; charset=utf-8
       "id": "gpt-6-luna",
       "object": "model",
       "owned_by": "openai",
-      "description": "OpenAI, com fallback para Gemini, Groq, Anthropic e mock.",
+      "description": "OpenAI, com fallback para Gemini, Groq, Anthropic, DeepSeek e mock.",
       "fallbacks": [
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
         "claude-haiku-5-5",
+        "deepseek-flash",
         "mock"
       ]
     },
@@ -485,6 +487,7 @@ content-type: application/json; charset=utf-8
       "owned_by": "virtual",
       "description": "Escolhe o primeiro provedor configurado e saudavel, mock por ultimo.",
       "fallbacks": [
+        "deepseek-flash",
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
         "gpt-6-luna",
@@ -597,6 +600,10 @@ content-type: application/json; charset=utf-8
       "circuit": "closed"
     },
     "groq": {
+      "configured": false,
+      "circuit": "closed"
+    },
+    "deepseek": {
       "configured": false,
       "circuit": "closed"
     },
