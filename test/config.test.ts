@@ -204,6 +204,12 @@ describe("configuracao da observabilidade", () => {
     expect(warn({ ...collector, OTEL_LOG_LEVEL: "info" })).toEqual([]);
     // Sem destino, o SDK nem liga.
     expect(warn({ OTEL_LOG_LEVEL: "debug" })).toEqual([]);
+    // O Langfuse por OTLP também liga o SDK. Com OTEL_SDK_DISABLED=true, nenhum destino o liga.
+    const langfuse = { LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1", OTEL_LOG_LEVEL: "debug" };
+    expect(warn(langfuse)).toEqual([expect.stringContaining("spans inteiros")]);
+    const sdkOff = { OTEL_SDK_DISABLED: "true" };
+    expect(warn({ ...collector, ...sdkOff, OTEL_LOG_LEVEL: "debug" })).toEqual([]);
+    expect(warn({ ...langfuse, ...sdkOff })).toEqual([expect.stringContaining("OTEL_SDK_DISABLED=true desliga")]);
   });
 
   it("aceita LANGFUSE_EXPORT auto, ingestion ou otlp e recusa o resto", () => {
@@ -244,7 +250,7 @@ describe("configuracao da observabilidade", () => {
     expect(warn({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_PROJECT_ID: "projeto-1" })).toEqual([
       expect.stringContaining("precisa de LANGFUSE_SECRET_KEY"),
     ]);
-    const selfHosted = { ...keys, LANGFUSE_BASE_URL: "http://langfuse.interno:3000" };
+    const selfHosted = { ...keys, LANGFUSE_BASE_URL: "http://langfuse.interno:3000", LANGFUSE_EXPORT: "ingestion" };
     expect(warn(selfHosted)).toEqual([]);
     expect(warn({ LANGFUSE_SECRET_KEY: "sk", LANGFUSE_BASE_URL: "http://langfuse.interno:3000" })).toEqual([
       expect.stringContaining("pela API de ingestao precisa de LANGFUSE_PUBLIC_KEY"),
@@ -255,6 +261,44 @@ describe("configuracao da observabilidade", () => {
     ]);
     const broken = { ...keys, LANGFUSE_BASE_URL: "langfuse.interno" };
     expect(warn(broken)).toEqual([expect.stringContaining("LANGFUSE_BASE_URL")]);
+  });
+
+  it("avisa que OTEL_SDK_DISABLED=true desliga tambem o Langfuse por OTLP, e nao a ingestao", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
+    const sdkOff = { OTEL_SDK_DISABLED: "true" };
+    const warning = "OTEL_SDK_DISABLED=true desliga tambem o envio ao Langfuse por OTLP. Nada vai ao Langfuse.";
+    // O caminho recomendado ficava sem aviso, e as duas chaves no Cloud, com o aviso da Basic, que dava
+    // a entender que o envio acontecia. Os dois passam a dizer que nada vai.
+    expect(warn({ ...sdkOff, LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1" })).toEqual([warning]);
+    expect(warn({ ...sdkOff, LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" })).toEqual([warning]);
+    expect(warn({ ...sdkOff, LANGFUSE_SECRET_KEY: "sk" })).toEqual([warning]);
+    // A ingestão não passa pelo SDK e continua valendo.
+    const ingestion = {
+      ...sdkOff,
+      LANGFUSE_PUBLIC_KEY: "pk",
+      LANGFUSE_SECRET_KEY: "sk",
+      LANGFUSE_BASE_URL: "http://langfuse.interno:3000",
+      LANGFUSE_EXPORT: "ingestion",
+    };
+    expect(warn(ingestion)).toEqual([]);
+  });
+
+  it("avisa quando o auto escolhe a ingestao num self-hosted, que na v4 nao aceita mais traces por ela", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
+    const selfHosted = {
+      LANGFUSE_PUBLIC_KEY: "pk",
+      LANGFUSE_SECRET_KEY: "sk",
+      LANGFUSE_BASE_URL: "http://langfuse.interno:3000",
+    };
+    const hint = [expect.stringContaining("LANGFUSE_EXPORT=auto escolheu a API de ingestao")];
+    expect(loadConfig(selfHosted).langfuseExport).toBe("ingestion");
+    expect(warn(selfHosted)).toEqual(hint);
+    expect(warn({ ...selfHosted, LANGFUSE_EXPORT: "AUTO" })).toEqual(hint);
+    expect(warn(selfHosted)[0]).toContain("defina LANGFUSE_PROJECT_ID");
+    // Escolhida à mão, como num self-hosted anterior à v3.22, que não tem OTLP, a ingestão não avisa.
+    expect(warn({ ...selfHosted, LANGFUSE_EXPORT: "ingestion" })).toEqual([]);
+    // Com o id do projeto, o auto vai por OTLP, com Bearer, também sem aviso.
+    expect(warn({ ...selfHosted, LANGFUSE_PROJECT_ID: "projeto-1" })).toEqual([]);
   });
 
   it.each([

@@ -431,7 +431,7 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base of the collector: turns on traces (`/v1/traces`) and metrics (`/v1/metrics`). The old value, a full URL ending in `/v1/traces`, still turns on traces only |
 | `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT` | `NO_CONTENT` (default), `SPAN_ONLY` or `SPAN_AND_EVENT`. The last two record the prompt and the response, already redacted, on the collector's spans |
 | `LANGFUSE_SECRET_KEY`, `LANGFUSE_PROJECT_ID`, `LANGFUSE_SEND_CONTENT` | Send traces to Langfuse over OTLP, with Bearer, the recommended path. The text is only sent with `LANGFUSE_SEND_CONTENT=true` |
-| `LANGFUSE_EXPORT`, `LANGFUSE_PUBLIC_KEY` | `auto` (default) goes over OTLP on Langfuse Cloud or with the project id, and through the ingestion API, with both keys, on self-hosted without it. The other variables are in [docs/OBSERVABILIDADE.md](docs/OBSERVABILIDADE.md#variáveis) |
+| `LANGFUSE_EXPORT`, `LANGFUSE_PUBLIC_KEY` | `auto` (default) goes over OTLP on Langfuse Cloud or with the project id, and through the ingestion API, with both keys, on self-hosted without it. On self-hosted v4, set the project id: the ingestion API no longer accepts traces there. The other variables are in [docs/OBSERVABILIDADE.md](docs/OBSERVABILIDADE.md#variáveis) |
 
 ### DeepSeek, the cheap provider
 
@@ -470,7 +470,7 @@ Three outputs, all off by default. With none configured, the OpenTelemetry SDK i
 | --- | --- | --- |
 | OpenTelemetry traces | `OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318` | A SERVER span `POST /v1/chat/completions` per request, child of the incoming `traceparent`, and a `chat {model}` span per provider attempt: the ones that failed before a fallback, the skip of an open circuit breaker and the cache response. With streaming, the spans last until the end of the stream |
 | OpenTelemetry metrics | the same variable | `gen_ai.client.inference.duration`, tokens per operation and usage, time to first chunk, `http.server.request.duration` and the gateway's own: cost, cache savings, cache lookups, fallbacks, attempts and circuit breaker |
-| Langfuse | `LANGFUSE_SECRET_KEY` and `LANGFUSE_PROJECT_ID` | The whole trace over OTLP (`/api/public/otel`), with one generation per attempt, usage and cost. On self-hosted without the project id, the old ingestion API path stays, with both keys. Never both. The authentication follows the Langfuse docs and was not tested against a real Langfuse |
+| Langfuse | `LANGFUSE_SECRET_KEY` and `LANGFUSE_PROJECT_ID` | The whole trace over OTLP (`/api/public/otel`), with one generation per attempt, usage and cost. On self-hosted without the project id, the old ingestion API path stays, with both keys and a startup warning, because self-hosted v4 no longer accepts traces there. Never both. The authentication follows the Langfuse docs and was not tested against a real Langfuse |
 
 Names follow the OpenTelemetry GenAI semantic conventions, version v0.1.0 of the `semantic-conventions-genai` repository:
 

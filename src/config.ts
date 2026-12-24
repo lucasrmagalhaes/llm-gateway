@@ -231,6 +231,14 @@ export function langfuseReady(config: AppConfig): boolean {
   return Boolean(config.langfusePublicKey);
 }
 
+/**
+ * Os traces vão ao Langfuse por OTLP: o caminho escolhido é o OTLP, as chaves bastam e o SDK está
+ * ligado. OTEL_SDK_DISABLED=true desliga o SDK inteiro, e esse envio passa por ele.
+ */
+export function langfuseOtlpOn(config: AppConfig): boolean {
+  return config.langfuseExport === "otlp" && !config.otelSdkDisabled && langfuseReady(config);
+}
+
 /** Hosts do Langfuse Cloud: cloud.langfuse.com e as regiões, como us.cloud.langfuse.com. */
 export function isLangfuseCloud(baseUrl: string): boolean {
   if (!isHttpUrl(baseUrl)) return false;
@@ -239,8 +247,9 @@ export function isLangfuseCloud(baseUrl: string): boolean {
 }
 
 /**
- * Avisos que não impedem a partida: variáveis do OpenTelemetry ignoradas e o envio ao Langfuse Cloud
- * pela API de ingestão, que ele deixou de aceitar para traces.
+ * Avisos que não impedem a partida: variáveis do OpenTelemetry ignoradas e um envio ao Langfuse que
+ * não vai acontecer ou que pode não chegar, como o da API de ingestão no Langfuse Cloud, que deixou de
+ * aceitar traces por ela, ou num self-hosted v4.
  */
 export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = process.env): string[] {
   const warnings = new Set<string>();
@@ -272,10 +281,8 @@ export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = proce
   if (logLevel && logLevel.toLowerCase() !== config.otelLogLevel) {
     warnings.add(`OTEL_LOG_LEVEL=${logLevel} nao e um nivel conhecido. Usando warn.`);
   }
-  const telemetryOn =
-    config.otelTracesEndpoint ||
-    config.otelMetricsEndpoint ||
-    (config.langfuseExport === "otlp" && langfuseReady(config));
+  // Os mesmos destinos que ligam o SDK em exportTargets. Com OTEL_SDK_DISABLED=true, nenhum.
+  const telemetryOn = config.otelTracesEndpoint || config.otelMetricsEndpoint || langfuseOtlpOn(config);
   if (telemetryOn && ["debug", "verbose", "all"].includes(config.otelLogLevel)) {
     warnings.add(
       `OTEL_LOG_LEVEL=${config.otelLogLevel} faz o SDK imprimir no stderr os spans inteiros, com user.id e, com a captura ligada, prompt e resposta. Use so para depuracao local.`,
@@ -287,7 +294,10 @@ export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = proce
   }
   if (config.langfusePublicKey || config.langfuseSecretKey || config.langfuseProjectId) {
     const otlp = config.langfuseExport === "otlp";
-    if (!langfuseReady(config)) {
+    if (otlp && config.otelSdkDisabled) {
+      // Com o SDK desligado, nada vai ao Langfuse por OTLP, e os outros avisos dele não valem.
+      warnings.add("OTEL_SDK_DISABLED=true desliga tambem o envio ao Langfuse por OTLP. Nada vai ao Langfuse.");
+    } else if (!langfuseReady(config)) {
       warnings.add(
         otlp
           ? "O envio ao Langfuse por OTLP precisa de LANGFUSE_SECRET_KEY e LANGFUSE_PROJECT_ID. Nada vai ao Langfuse."
@@ -298,6 +308,12 @@ export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = proce
     } else if (!otlp && isLangfuseCloud(config.langfuseBaseUrl)) {
       warnings.add(
         "O Langfuse Cloud deixou de aceitar traces pela API de ingestao em 16/11/2026. Use LANGFUSE_EXPORT=otlp com LANGFUSE_PROJECT_ID.",
+      );
+    } else if (!otlp && read(env, "LANGFUSE_EXPORT", "auto").toLowerCase() === "auto") {
+      // A ingestão que o próprio auto escolheu, no self-hosted sem o id do projeto. Na v4, no modo de
+      // escrita padrão, ela responde 207 e recusa cada trace, e nada indica a falha no log do gateway.
+      warnings.add(
+        "O Langfuse self-hosted esta sem LANGFUSE_PROJECT_ID, entao LANGFUSE_EXPORT=auto escolheu a API de ingestao, que o self-hosted v4 recusa no modo de escrita padrao (events_only). Na v4, defina LANGFUSE_PROJECT_ID para enviar por OTLP. Para manter a ingestao, como num self-hosted anterior a v3.22, que nao tem OTLP, defina LANGFUSE_EXPORT=ingestion, e este aviso some.",
       );
     } else if (otlp && !config.langfuseProjectId) {
       warnings.add(

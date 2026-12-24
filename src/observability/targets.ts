@@ -1,4 +1,4 @@
-import { type AppConfig, langfuseReady } from "../config.js";
+import { type AppConfig, langfuseOtlpOn } from "../config.js";
 
 /** Endpoint OTLP de traces do Langfuse e os cabeçalhos dele. */
 export interface LangfuseOtlpTarget {
@@ -41,9 +41,8 @@ export function langfuseOtlpTarget(config: AppConfig): LangfuseOtlpTarget {
 }
 
 export function exportTargets(config: AppConfig): ExportTargets {
-  const langfuseOn = config.langfuseExport === "otlp" && langfuseReady(config);
-  // OTEL_SDK_DISABLED desliga o SDK inteiro, e o envio OTLP ao Langfuse passa por ele.
-  const langfuse = langfuseOn && !config.otelSdkDisabled ? langfuseOtlpTarget(config) : undefined;
+  // Só com o SDK ligado: OTEL_SDK_DISABLED desliga o SDK inteiro, e o envio OTLP ao Langfuse passa por ele.
+  const langfuse = langfuseOtlpOn(config) ? langfuseOtlpTarget(config) : undefined;
   const spanContent = config.otelCaptureContent === "SPAN_ONLY" || config.otelCaptureContent === "SPAN_AND_EVENT";
   const collectorContent = Boolean(config.otelTracesEndpoint) && spanContent;
   const langfuseContent = langfuse !== undefined && config.langfuseSendContent;
