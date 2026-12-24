@@ -11,6 +11,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { GatewayError, ProviderError } from "../src/errors.js";
 import {
   FetchOtlpSpanExporter,
   langfuseTransform,
@@ -19,6 +20,7 @@ import {
 } from "../src/observability/exporters.js";
 import { buildLangfuseBatch, sendLangfuse } from "../src/observability/langfuse.js";
 import { startTelemetry } from "../src/observability/otel.js";
+import { attemptErrorType, errorMessage, genAiProviderName } from "../src/observability/semconv.js";
 import { exportTargets, langfuseOtlpTarget } from "../src/observability/targets.js";
 import { createApp, fakeUpstreams, jsonResponse, postChat } from "./helpers/app.js";
 
@@ -351,5 +353,35 @@ describe("exportadores", () => {
     await transformed.shutdown();
     const closed = await exportOnce(sampleSpans());
     expect(closed.code).toBe(ExportResultCode.FAILED);
+  });
+});
+
+describe("convencoes semanticas", () => {
+  it("da a cada falha de tentativa um error.type curto", () => {
+    const http429 = new ProviderError("limite", {
+      retryable: true,
+      tripCircuit: true,
+      statusCode: 429,
+      provider: "openai",
+    });
+    expect(attemptErrorType(http429)).toBe("429");
+    const timeout = new ProviderError("tempo", {
+      retryable: true,
+      tripCircuit: true,
+      statusCode: 504,
+      provider: "openai",
+      errorType: "timeout",
+    });
+    expect(attemptErrorType(timeout)).toBe("timeout");
+    expect(attemptErrorType(new GatewayError(499, "fechou", "api_error", "client_closed"))).toBe("client_closed");
+    expect(attemptErrorType(new TypeError("quebrou"))).toBe("TypeError");
+    expect(attemptErrorType("texto solto")).toBe("_OTHER");
+    expect(errorMessage("texto solto")).toBe("texto solto");
+  });
+
+  it("usa os nomes de provedor da convencao", () => {
+    expect(genAiProviderName("gemini")).toBe("gcp.gemini");
+    expect(genAiProviderName("openai")).toBe("openai");
+    expect(genAiProviderName("provedor-novo")).toBe("provedor-novo");
   });
 });
