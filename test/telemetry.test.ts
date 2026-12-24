@@ -30,6 +30,7 @@ import { loadConfig } from "../src/config.js";
 import { CONTENT_ATTRIBUTES } from "../src/observability/semconv.js";
 import { exportTargets } from "../src/observability/targets.js";
 import { Telemetry } from "../src/observability/telemetry.js";
+import { MemoryStore, type Store } from "../src/store/store.js";
 import {
   createApp,
   DEMO_KEY,
@@ -153,11 +154,11 @@ describe("telemetria", () => {
   const harnesses: Harness[] = [];
   async function setup(
     env: Record<string, string> = {},
-    options: { fetchImpl?: typeof fetch; capture?: boolean } = {},
+    options: { fetchImpl?: typeof fetch; capture?: boolean; store?: Store } = {},
   ) {
     const h = harness(options.capture);
     harnesses.push(h);
-    const app = await createApp(env, { fetchImpl: options.fetchImpl, telemetry: h.telemetry });
+    const app = await createApp(env, { fetchImpl: options.fetchImpl, store: options.store, telemetry: h.telemetry });
     apps.push(app);
     return { app, h };
   }
@@ -769,6 +770,41 @@ describe("telemetria", () => {
 
     const exported = await h.metrics();
     expect(histogramCount(exported, "http.server.request.duration")).toBe(4);
+  });
+
+  it("erro interno que nao e do gateway vira 500 com a classe do erro, sem a mensagem", async () => {
+    // Uma dependência do pedido que falha com um erro comum. O roteador converte as falhas de
+    // provedor em GatewayError, então só um erro assim, como o do store, chega cru ao catch da rota.
+    class BrokenStore extends MemoryStore {
+      override async incrBy(): Promise<number> {
+        throw new TypeError("conexao com redis://usuario:senha-secreta@redis.interno recusada");
+      }
+    }
+    const { app, h } = await setup({}, { store: new BrokenStore() });
+    const response = await postChat(app, ask("mock"));
+    expect(response.statusCode).toBe(500);
+    expect(response.json().error.code).toBe("internal_error");
+
+    // A rota fecha o span, e o hook de resposta não o fecha de novo.
+    expect(h.spans()).toHaveLength(1);
+    const server = only(h.spans(), isServer);
+    const description = "Erro interno: TypeError.";
+    expect(server.status).toEqual({ code: SpanStatusCode.ERROR, message: description });
+    expect(server.attributes).toMatchObject({
+      "http.response.status_code": 500,
+      "error.type": "TypeError",
+      "gen_ai.request.model": "mock",
+    });
+    expect(server.attributes["gateway.error.code"]).toBeUndefined();
+    expect(server.events.map((event) => event.attributes)).toEqual([
+      { "exception.type": "TypeError", "exception.message": description },
+    ]);
+    expect(spanText(h.spans())).not.toContain("senha-secreta");
+    const exported = await h.metrics();
+    expect(points(exported, "http.server.request.duration")[0]?.attributes).toMatchObject({
+      "http.response.status_code": 500,
+      "error.type": "TypeError",
+    });
   });
 
   it("um SDK com defeito nao muda a resposta, o roteamento nem o disjuntor", async () => {
