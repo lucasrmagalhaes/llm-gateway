@@ -453,6 +453,7 @@ Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skippe
 | `temperature`, `top_p`, `top_k` | Never sent to the model. The client may send them, and the gateway drops them |
 | Output limit | Thinking counts toward `max_tokens`. With the default of 256, reasoning could use up the limit before the text. So the entry has `minOutputTokens: 2048`: a request with a lower limit goes to Anthropic with 2048, a request with a higher limit stays as is. The quota reservation uses the limit actually sent to the provider, and the charged cost is the usage Anthropic returns, reasoning included |
 | Response | It may start with `thinking` blocks. The text is read only from blocks of type `text`, in the plain path and in streaming |
+| Prefill | A trailing `assistant` turn returns 400 on this model. The adapter closes the dialog with a `user` turn (`.`), as it already does when the conversation does not start with `user` |
 
 Side effect of the floor: on `claude-sonnet-5-6`, the client's `max_tokens` is no longer an exact cap on the text. Answers tend to be short at `low` effort, but can exceed the requested limit.
 

@@ -451,6 +451,7 @@ Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pula
 | `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. O cliente pode mandar, e o gateway descarta |
 | Limite de saída | O thinking conta em `max_tokens`. Com o padrão de 256, o raciocínio poderia gastar o limite antes do texto. Por isso a entrada tem `minOutputTokens: 2048`: um pedido com limite menor sai para a Anthropic com 2048, um pedido com limite maior fica como está. A reserva de cota usa o limite que de fato vai ao provedor, e o custo cobrado é o uso que a Anthropic devolve, raciocínio incluído |
 | Resposta | Pode começar com blocos `thinking`. O texto é lido só dos blocos do tipo `text`, no caminho comum e no streaming |
+| Prefill | Um turno `assistant` no fim dá 400 nesse modelo. O adaptador fecha o diálogo com um turno `user` (`.`), como já faz quando a conversa não começa por `user` |
 
 Efeito colateral do piso: no `claude-sonnet-5-6`, o `max_tokens` do cliente deixa de ser um teto exato do texto. A resposta tende a ser curta com effort `low`, mas pode passar do limite pedido.
 

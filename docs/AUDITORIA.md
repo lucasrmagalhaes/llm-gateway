@@ -182,6 +182,7 @@ Além do catálogo:
 
 - O adaptador Anthropic lê o texto pelo tipo do bloco (`type === "text"`). A resposta pode abrir com blocos `thinking`. No streaming ele guarda o tipo de cada bloco pelo `index` de `content_block_start` e só emite os deltas de blocos `text`.
 - Para os modelos `claude-opus-5-6` e `claude-sonnet-5-6`, o adaptador limpa o corpo antes de enviar: tira `temperature`, `top_p` e `top_k` e troca qualquer `thinking` que não seja `adaptive` por `{"type": "adaptive"}`. Vale também para entradas de `GATEWAY_CATALOG_FILE`. O cliente não tinha caminho para mandar `thinking` (campos desconhecidos do corpo não são repassados), mas mandava `temperature`, que agora é descartada nesses modelos mesmo se a entrada do catálogo esquecer `acceptsTemperature: false`.
+- Nesses modelos, um turno `assistant` no fim (prefill) dá 400, e um 400 para a cadeia de fallback. O adaptador acrescenta um turno `user` com `.` quando o diálogo termina em `assistant`.
 - O `claude-haiku-5-5` segue como alternativa em `catalog.haiku.example.json`.
 
 **Não verificado:** nenhuma chamada com chave real. Os testes usam respostas simuladas.

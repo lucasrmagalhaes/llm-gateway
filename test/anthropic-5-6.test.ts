@@ -141,6 +141,46 @@ describe("Claude 5.6: thinking sempre ligado", () => {
     expect(body).not.toHaveProperty("top_k");
   });
 
+  it("nao manda prefill de assistant ao 5.6, mas mantem no haiku", async () => {
+    const bodies: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    const fetchImpl: FetchImpl = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return anthropicReply();
+    };
+    const provider = createAnthropicProvider({ apiKey: "k", fetchImpl });
+    const messages = [
+      { role: "user" as const, content: "oi" },
+      { role: "assistant" as const, content: "Comeco da resposta" },
+    ];
+    for (const model of ["claude-sonnet-5-6", "claude-haiku-5-5"]) {
+      await provider.complete({ model, messages, maxTokens: 2048, timeoutMs: 1000 });
+    }
+    expect(bodies[0]?.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
+    expect(bodies[0]?.messages.at(-2)?.content).toBe("Comeco da resposta");
+    expect(bodies[1]?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("a reserva de cota usa o piso de saida do 5.6", async () => {
+    // Sem o piso, 256 tokens a US$ 10 por milhao reservariam ~US$ 0,0026 e caberiam no orcamento de US$ 0,01.
+    // Com o piso de 2048 a reserva passa de US$ 0,02 e o pedido e recusado antes de chamar a Anthropic.
+    const upstreams = fakeUpstreams({ anthropic: () => anthropicReply() });
+    const app = track(
+      await createApp(
+        { ANTHROPIC_API_KEY: "a", GATEWAY_KEYS: "sk-curta:ana:0.01:10" },
+        { fetchImpl: upstreams.fetchImpl },
+      ),
+    );
+    const response = await postChat(
+      app,
+      { model: "claude-sonnet-5-6", max_tokens: 256, messages: [{ role: "user", content: "oi" }] },
+      { "x-gateway-fallback": "off" },
+      "sk-curta",
+    );
+    expect(response.statusCode).toBe(429);
+    expect(response.json().error.code).toBe("budget_exceeded");
+    expect(upstreams.calls).toHaveLength(0);
+  });
+
   it("catalog.haiku.example.json reativa o haiku com thinking desligado e o poe no auto", async () => {
     const catalog = loadCatalog("catalog.haiku.example.json");
     expect(catalog.get("auto")?.fallbacks).toContain("claude-haiku-5-5");

@@ -59,6 +59,11 @@ export function sanitizeAnthropicBody(body: Record<string, unknown>): Record<str
 
 function anthropicRequest(apiKey: string, call: ProviderCall, stream: boolean) {
   const split = splitAnthropicMessages(call.messages);
+  // Nos modelos de thinking sempre ligado, um turno assistant no fim (prefill) dá 400. Como 400 não
+  // é repetível, o erro também pararia a cadeia de fallback. Fecha o diálogo com um turno user.
+  if (hasAlwaysOnThinking(call.model) && split.messages.at(-1)?.role === "assistant") {
+    split.messages.push({ role: "user", content: "." });
+  }
   return {
     url: ANTHROPIC_URL,
     headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
