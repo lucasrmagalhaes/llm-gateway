@@ -658,6 +658,48 @@ describe("telemetria", () => {
     expect(h.spans()).toHaveLength(2);
   });
 
+  it("o uso de uma tentativa cancelada depois de recebe-lo entra nos contadores sem error.type", async () => {
+    // Uma resposta sem texto: o primeiro evento do provedor já é o final, com o uso. O cliente sai
+    // antes de o stream ser lido, e a tentativa termina cancelada depois de ter recebido o uso.
+    let upstreamCalled: () => void = () => undefined;
+    const called = new Promise<void>((resolve) => {
+      upstreamCalled = resolve;
+    });
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      upstreamCalled();
+      await new Promise((resolve) => init?.signal?.addEventListener("abort", resolve, { once: true }));
+      return sseResponse(openAiSse([]));
+    };
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl });
+    const client = rawChat(await listen(app));
+    client.end(JSON.stringify(ask("gpt-6-luna", "oi", { stream: true })));
+    await called;
+    client.destroy();
+
+    await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(2);
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.attributes).toMatchObject({
+      "error.type": "client_closed",
+      "gateway.attempt.outcome": "cancelled",
+      "gen_ai.usage.input_tokens": 10,
+      "gen_ai.usage.output_tokens": 5,
+    });
+    const exported = await h.metrics();
+    // A convenção pede o uso também das operações que falharam, e os contadores dela não têm error.type.
+    for (const name of ["gen_ai.client.inference.usage.input_tokens", "gen_ai.client.inference.usage.output_tokens"]) {
+      const usage = points(exported, name);
+      expect(usage).toHaveLength(1);
+      expect(usage[0]?.attributes["error.type"]).toBeUndefined();
+      expect(usage[0]?.attributes).toMatchObject({ "gen_ai.provider.name": "openai", "gen_ai.token.modality": "text" });
+    }
+    expect(counted(exported, "gen_ai.client.inference.usage.input_tokens")).toBe(10);
+    expect(counted(exported, "gen_ai.client.inference.usage.output_tokens")).toBe(5);
+    // A duração e os histogramas de tokens continuam com error.type, como na convenção.
+    for (const name of ["gen_ai.client.inference.duration", "gen_ai.client.inference.operation.input_tokens"]) {
+      expect(points(exported, name)[0]?.attributes["error.type"]).toBe("client_closed");
+    }
+  });
+
   it("cliente que desiste no meio do envio do corpo fecha o span do pedido", async () => {
     const { app, h } = await setup();
     const port = await listen(app);

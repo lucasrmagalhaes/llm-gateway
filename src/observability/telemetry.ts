@@ -716,25 +716,24 @@ class AttemptSpan implements AttemptTracker {
 
   private recordMetrics(outcome: string, errorType: string | undefined): void {
     const { instruments } = this.core;
-    // As duas métricas de pedaço da convenção não têm error.type. As outras têm, quando houve erro.
-    const chunkAttributes: Attributes = { ...this.metricAttributes };
-    if (this.responseModel) chunkAttributes["gen_ai.response.model"] = this.responseModel;
-    const attributes: Attributes = { ...chunkAttributes };
+    // Na convenção, as métricas de pedaço e os contadores de uso não têm error.type. A duração e os
+    // histogramas de tokens por operação têm, quando houve erro.
+    const withoutErrorType: Attributes = { ...this.metricAttributes };
+    if (this.responseModel) withoutErrorType["gen_ai.response.model"] = this.responseModel;
+    const attributes: Attributes = { ...withoutErrorType };
     if (errorType !== undefined) attributes["error.type"] = errorType;
     // As métricas de uso só levam o que o provedor informou: a estimativa do gateway vale 0 no
-    // histograma e fica fora do contador, como pede a convenção sem a contagem do provedor.
+    // histograma e fica fora do contador, como pede a convenção sem a contagem do provedor. O
+    // contador soma também o uso de uma tentativa que falhou depois de recebê-lo.
     const outputTokens = this.outputEstimated ? undefined : this.outputTokens;
     instruments.inferenceDuration.record((performance.now() - this.started) / 1000, attributes);
     instruments.inputTokens.record(this.inputTokens ?? 0, attributes);
     instruments.outputTokens.record(outputTokens ?? 0, attributes);
-    if (this.inputTokens) {
-      instruments.usageInputTokens.add(this.inputTokens, { ...attributes, "gen_ai.token.modality": "text" });
-    }
-    if (outputTokens) {
-      instruments.usageOutputTokens.add(outputTokens, { ...attributes, "gen_ai.token.modality": "text" });
-    }
-    if (this.firstChunk !== undefined) instruments.timeToFirstChunk.record(this.firstChunk, chunkAttributes);
-    for (const gap of this.chunkGaps) instruments.timePerOutputChunk.record(gap, chunkAttributes);
+    const usage: Attributes = { ...withoutErrorType, "gen_ai.token.modality": "text" };
+    if (this.inputTokens) instruments.usageInputTokens.add(this.inputTokens, usage);
+    if (outputTokens) instruments.usageOutputTokens.add(outputTokens, usage);
+    if (this.firstChunk !== undefined) instruments.timeToFirstChunk.record(this.firstChunk, withoutErrorType);
+    for (const gap of this.chunkGaps) instruments.timePerOutputChunk.record(gap, withoutErrorType);
     const attemptAttributes: Attributes = {
       "gen_ai.provider.name": this.metricAttributes["gen_ai.provider.name"],
       "gateway.model.id": this.model.id,
