@@ -21,6 +21,7 @@ import { GatewayError, ProviderError } from "../src/errors.js";
 import {
   FetchOtlpSpanExporter,
   langfuseTransform,
+  retryAfterMs,
   stripContent,
   TransformingSpanExporter,
 } from "../src/observability/exporters.js";
@@ -492,6 +493,81 @@ describe("exportadores", () => {
     await transformed.shutdown();
     const closed = await exportOnce(sampleSpans());
     expect(closed.code).toBe(ExportResultCode.FAILED);
+  });
+
+  it("tenta de novo em 429, 502, 503 e 504, com Retry-After, e desiste no resto", async () => {
+    let script: Array<{ status: number; headers?: Record<string, string> }> = [];
+    const calls: number[] = [];
+    const fetchImpl: typeof fetch = async () => {
+      const next = script.shift() ?? { status: 200 };
+      calls.push(next.status);
+      return new Response("{}", { status: next.status, headers: next.headers });
+    };
+    const exporter = new FetchOtlpSpanExporter({
+      url: "http://destino/v1/traces",
+      headers: {},
+      fetchImpl,
+      retryDelayMs: 1,
+    });
+    const exportOnce = () => new Promise<ExportResult>((resolve) => exporter.export(sampleSpans(), resolve));
+
+    script = [{ status: 503 }, { status: 429, headers: { "retry-after": "0" } }, { status: 200 }];
+    expect((await exportOnce()).code).toBe(ExportResultCode.SUCCESS);
+    expect(calls.splice(0)).toEqual([503, 429, 200]);
+
+    // Duas novas tentativas, no máximo.
+    script = [{ status: 502 }, { status: 504 }, { status: 503 }, { status: 200 }];
+    const exhausted = await exportOnce();
+    expect(exhausted.code).toBe(ExportResultCode.FAILED);
+    expect(exhausted.error?.message).toContain("HTTP 503");
+    expect(calls.splice(0)).toEqual([502, 504, 503]);
+
+    // Um erro que não passa com o tempo não se repete.
+    script = [{ status: 401 }, { status: 200 }];
+    expect((await exportOnce()).error?.message).toContain("HTTP 401");
+    expect(calls.splice(0)).toEqual([401]);
+  });
+
+  it("nao espera alem do prazo do lote, nem por um destino travado", async () => {
+    // Retry-After maior que o prazo: desiste na hora, sem esperar.
+    const limited = new FetchOtlpSpanExporter({
+      url: "http://destino/v1/traces",
+      headers: {},
+      timeoutMs: 1_000,
+      fetchImpl: async () => new Response("{}", { status: 429, headers: { "retry-after": "120" } }),
+    });
+    let started = performance.now();
+    const rateLimited = await new Promise<ExportResult>((resolve) => limited.export(sampleSpans(), resolve));
+    expect(rateLimited.error?.message).toContain("HTTP 429");
+    expect(performance.now() - started).toBeLessThan(500);
+
+    // Destino que aceita a conexão e não responde: o envio é cortado no prazo, e o shutdown termina.
+    const hanging = new FetchOtlpSpanExporter({
+      url: "http://destino/v1/traces",
+      headers: {},
+      timeoutMs: 50,
+      fetchImpl: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    });
+    started = performance.now();
+    const pending = new Promise<ExportResult>((resolve) => hanging.export(sampleSpans(), resolve));
+    await hanging.shutdown();
+    const result = await pending;
+    expect(result.code).toBe(ExportResultCode.FAILED);
+    expect(result.error?.name).toBe("TimeoutError");
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("le Retry-After em segundos ou como data HTTP", () => {
+    const now = Date.parse("2026-12-24T12:00:00Z");
+    expect(retryAfterMs("3", now)).toBe(3_000);
+    expect(retryAfterMs("Thu, 24 Dec 2026 12:00:05 GMT", now)).toBe(5_000);
+    expect(retryAfterMs("Thu, 24 Dec 2026 11:00:00 GMT", now)).toBe(0);
+    expect(retryAfterMs(null, now)).toBeUndefined();
+    expect(retryAfterMs("-1", now)).toBeUndefined();
+    expect(retryAfterMs("depois", now)).toBeUndefined();
   });
 });
 
