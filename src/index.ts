@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { type AppConfig, loadConfig } from "./config.js";
-import { startTracing } from "./observability/otel.js";
+import { startTelemetry } from "./observability/otel.js";
 
 /** Erro de configuração é do operador: uma linha clara vale mais que um stack trace. */
 function exitWithConfigError(error: unknown): never {
@@ -16,7 +16,8 @@ try {
   exitWithConfigError(error);
 }
 
-const tracing = await startTracing(config.otelServiceName, config.otelEndpoint);
+// Antes do app: os provedores globais do OpenTelemetry precisam existir quando a telemetria é montada.
+const telemetry = await startTelemetry(config);
 
 let app: FastifyInstance;
 try {
@@ -27,7 +28,7 @@ try {
 
 const shutdown = async () => {
   await app.close();
-  await tracing.shutdown();
+  await telemetry.shutdown();
   process.exit(0);
 };
 

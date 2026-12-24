@@ -688,6 +688,9 @@ function publishLangfuse(
   messages: ChatMessage[],
   outcome: Outcome,
 ): Promise<void> {
+  // Com LANGFUSE_EXPORT=otlp os traces chegam ao Langfuse pelo OpenTelemetry. Mandar também pela
+  // ingestão duplicaria cada pedido.
+  if (deps.config.langfuseExport !== "ingestion") return Promise.resolve();
   if (!deps.config.langfusePublicKey || !deps.config.langfuseSecretKey) return Promise.resolve();
   const sendContent = deps.config.langfuseSendContent;
   const batch = buildLangfuseBatch({
