@@ -136,3 +136,15 @@ export function streamError(provider: string, message: string): ProviderError {
     errorType: "stream_error",
   });
 }
+
+/**
+ * JSON de um evento SSE. A mensagem do erro do JSON.parse repete o começo do texto, que é a saída do
+ * modelo antes dos guardrails, e ela iria ao cliente no quadro de erro. Aqui a mensagem é só do gateway.
+ */
+export function parseSseJson(provider: string, data: string): unknown {
+  try {
+    return JSON.parse(data);
+  } catch {
+    throw streamError(provider, `O provedor ${provider} mandou um evento de stream que nao e JSON.`);
+  }
+}

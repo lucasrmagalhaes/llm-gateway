@@ -1,6 +1,6 @@
 import type { CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
 import { asRecord, extractMessage, type FetchImpl, postJson, serverOf } from "./http.js";
-import { postSse, StreamTally, streamError } from "./sse.js";
+import { parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function createOpenAIProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
@@ -70,7 +70,7 @@ export async function* streamOpenAICompatible(options: {
   });
   for await (const message of messages) {
     if (message.data === "[DONE]") break;
-    const chunk = asRecord(JSON.parse(message.data));
+    const chunk = asRecord(parseSseJson(provider, message.data));
     if (chunk.error) throw streamError(provider, extractMessage(chunk));
     if (typeof chunk.model === "string") tally.upstreamModel = chunk.model;
     // A Groq manda o uso em x_groq.usage. A OpenAI manda em usage.

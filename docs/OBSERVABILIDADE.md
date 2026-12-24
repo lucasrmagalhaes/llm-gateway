@@ -101,7 +101,7 @@ Nome `POST /v1/chat/completions`, tipo SERVER, como na convenção HTTP. Nasce a
 | `gateway.error.code` | `budget_exceeded`, `client_closed`, `upstream_stream_error` | erro com código do gateway, cliente que desistiu ou stream interrompido |
 | `error.type` | `503`, `upstream_stream_error`, `client_closed` | erro do servidor, stream interrompido ou cliente que desistiu |
 
-Status: 4xx deixa o status sem erro, como pede a convenção HTTP para o lado do servidor, e o motivo fica em `gateway.error.code`. 5xx e o provedor que interrompe o stream depois do primeiro pedaço marcam erro, com `error.type` e a exceção registrada. Sucesso fica sem status (UNSET).
+Status: 4xx deixa o status sem erro, como pede a convenção HTTP para o lado do servidor, e o motivo fica em `gateway.error.code`. 5xx e o provedor que interrompe o stream depois do primeiro pedaço marcam erro, com `error.type` e um evento `exception`. Sucesso fica sem status (UNSET). A descrição do status e o evento de exceção levam só um texto montado pelo gateway, com a classe do erro, o provedor e o código (`Erro do gateway: providers_unavailable.`, `Falha no provedor openai: 401.`), sem a mensagem original nem o stack. Veja [privacidade](#privacidade).
 
 **Cliente que desiste.** Fechar a conexão não é falha do gateway, em nenhum momento do pedido. O span do pedido e o da tentativa cancelada ficam sem status de erro (UNSET), e o motivo vai sempre em `error.type=client_closed`, no span e em `http.server.request.duration`, e em `gateway.error.code=client_closed`. O `http.response.status_code` é o que o gateway chegou a decidir:
 
@@ -132,7 +132,7 @@ Nome `chat {modelo enviado ao provedor}`, tipo CLIENT para uma API remota. Um po
 | `gateway.attempt.outcome` | `ok`, `error`, `cancelled`, `skipped_circuit_open` | sempre |
 | `error.type` | `503`, `429`, `timeout`, `network_error`, `stream_error`, `client_closed`, `circuit_open` | a tentativa não terminou bem |
 
-`error.type` traz o status HTTP do provedor quando houve resposta, e um nome curto quando não houve (`timeout`, `network_error`, `empty_response`, `stream_error`). Cliente que fecha a conexão no meio do stream deixa a tentativa como `cancelled`, com `error.type=client_closed` e sem status de erro, como o [pedido](#span-do-pedido).
+`error.type` traz o status HTTP do provedor quando houve resposta, e um nome curto quando não houve (`timeout`, `network_error`, `empty_response`, `stream_error` para um erro no meio do stream ou um evento que não é JSON). Cliente que fecha a conexão no meio do stream deixa a tentativa como `cancelled`, com `error.type=client_closed` e sem status de erro, como o [pedido](#span-do-pedido).
 
 ### Compatibilidade com o span antigo
 
@@ -211,7 +211,8 @@ O padrão continua `ingestion` para não mudar o comportamento de quem já usa, 
 - **Nenhum texto de prompt ou resposta sai por padrão**, em nenhum destino.
 - **Conteúdo só com opção explícita, por destino.** O collector recebe `gen_ai.input.messages` e `gen_ai.output.messages` só com `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` ou `SPAN_AND_EVENT`. O Langfuse, só com `LANGFUSE_SEND_CONTENT=true`. Uma opção não liga a outra: os spans guardam o texto quando algum destino pode recebê-lo, e o exportador de cada destino tira o texto antes de serializar quando ele não pode.
 - **O texto gravado passa pelos guardrails.** A entrada é a mesma, já redigida, que vai ao provedor. A saída passa pela mesma inspeção que a resposta ao cliente: no modo `redact` sai redigida, no modo `block` sai a mensagem de bloqueio. Com `GUARDRAIL_MODE=off` não há redação, e o texto vai como foi escrito.
-- **Sempre enviados quando a telemetria está ligada:** o usuário da chave (`user.id`, o nome definido em `GATEWAY_KEYS`), o modelo, o provedor, tokens, custo, o user agent, o id do pedido e as mensagens de erro dos provedores no status dos spans. Nunca enviados: a chave de API, os outros cabeçalhos, a query string e o IP do cliente.
+- **Sempre enviados quando a telemetria está ligada:** o usuário da chave (`user.id`, o nome definido em `GATEWAY_KEYS`), o modelo, o provedor, tokens, custo, o user agent e o id do pedido. Nunca enviados: a chave de API, os outros cabeçalhos, a query string e o IP do cliente.
+- **Erros sem texto livre.** A mensagem de um provedor às vezes repete trecho do pedido ou da chave (a do 401 da OpenAI mostra um pedaço dela), e o status de um span vai a todos os destinos, sem a regra de conteúdo. Por isso o status e o evento de exceção dos spans levam só a descrição montada pelo gateway, com a classe do erro, o provedor e o código. A mensagem inteira continua na resposta ao cliente e, nos erros internos, no log do gateway, ligada ao span por `gateway.request.id`. Um evento de stream que não é JSON vira `stream_error` com uma mensagem do gateway, sem o trecho do evento.
 - **Formato do conteúdo.** A convenção v0.1.0 pede `gen_ai.input.messages` estruturado, mas a API JavaScript 1.9 do OpenTelemetry só aceita atributos primitivos. O valor vai como string JSON no formato da convenção (`[{"role":"user","parts":[{"type":"text","content":"..."}]}]`), que é o que o Langfuse lê.
 
 ## Exemplo local com Docker

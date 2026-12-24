@@ -1,6 +1,6 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
 import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
-import { postSse, StreamTally, streamError } from "./sse.js";
+import { parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function splitAnthropicMessages(messages: ChatMessage[]): {
   system: string;
@@ -91,7 +91,7 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
   const messages = postSse({ ...anthropicRequest(apiKey, call, true), fetchImpl, signal: call.signal });
   const blockTypes = new Map<number, string>();
   for await (const message of messages) {
-    const event = asRecord(JSON.parse(message.data));
+    const event = asRecord(parseSseJson("anthropic", message.data));
     if (event.type === "message_start") {
       const start = asRecord(event.message);
       if (typeof start.model === "string") tally.upstreamModel = start.model;

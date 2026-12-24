@@ -94,6 +94,24 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Classe do erro, para `exception.type`. */
+export function exceptionName(error: unknown): string {
+  return error instanceof Error && error.name ? error.name.slice(0, 64) : "_OTHER";
+}
+
+/**
+ * Descrição de um erro para o status e o evento de exceção dos spans, montada só com o que o gateway
+ * controla: a classe do erro, o provedor e o código. O status vai a todos os destinos, sem a regra de
+ * conteúdo, e a mensagem original pode trazer o que não deveria sair: a de um provedor às vezes repete
+ * trecho do pedido ou da chave (o 401 da OpenAI mostra um pedaço dela). A mensagem inteira continua na
+ * resposta ao cliente e, nos erros internos, no log do gateway.
+ */
+export function errorSummary(error: unknown): string {
+  if (error instanceof ProviderError) return `Falha no provedor ${error.provider}: ${error.errorType}.`;
+  if (error instanceof GatewayError) return `Erro do gateway: ${error.code}.`;
+  return `Erro interno: ${exceptionName(error)}.`;
+}
+
 /**
  * `gen_ai.input.messages` no formato da convenção: uma parte de texto por mensagem, na ordem enviada
  * ao modelo. A convenção atual pede valor estruturado, mas a API JavaScript 1.9 do OpenTelemetry só

@@ -1,6 +1,6 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
 import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
-import { postSse, StreamTally, streamError } from "./sse.js";
+import { parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function toGeminiBody(
   messages: ChatMessage[],
@@ -55,7 +55,7 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
   const tally = new StreamTally(call.model);
   const messages = postSse({ ...geminiRequest(apiKey, call, "streamGenerateContent"), fetchImpl, signal: call.signal });
   for await (const message of messages) {
-    const chunk = asRecord(JSON.parse(message.data));
+    const chunk = asRecord(parseSseJson("gemini", message.data));
     if (chunk.error) throw streamError("gemini", String(asRecord(chunk.error).message ?? ""));
     const usage = asRecord(chunk.usageMetadata);
     if (typeof usage.promptTokenCount === "number") tally.promptTokens = usage.promptTokenCount;

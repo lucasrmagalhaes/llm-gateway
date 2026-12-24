@@ -38,7 +38,8 @@ import {
   CHAT_OPERATION,
   CHAT_ROUTE,
   CIRCUIT_VALUES,
-  errorMessage,
+  errorSummary,
+  exceptionName,
   GENAI_DURATION_BUCKETS,
   GENAI_SCHEMA_URL,
   GENAI_TOKEN_BUCKETS,
@@ -298,10 +299,10 @@ interface ErrorInfo {
   /** `error.type`, no span e em `http.server.request.duration`. */
   type: string;
   /**
-   * Falha do gateway ou do provedor: marca o span como erro e registra a exceção. O cliente que
-   * desistiu não tem, e o span fica sem status de erro.
+   * Falha do gateway ou do provedor: marca o span como erro e registra a exceção, as duas com a
+   * descrição de `errorSummary`. O cliente que desistiu não tem, e o span fica sem status de erro.
    */
-  failure?: { message: string; cause?: unknown };
+  failure?: { cause?: unknown };
 }
 
 class RecordingTrace implements RequestTrace {
@@ -471,14 +472,13 @@ class RecordingTrace implements RequestTrace {
     });
     // A resposta já era 200: o status HTTP fica, e o motivo vai em error.type e gateway.error.code.
     attributes["gateway.error.code"] = stream.reason;
-    const failure = stream.reason === CLIENT_CLOSED ? undefined : { message: errorMessage(cause), cause };
+    const failure = stream.reason === CLIENT_CLOSED ? undefined : { cause };
     this.close(200, attributes, { type: stream.reason, failure });
   }
 
   fail(error: unknown): void {
     if (!(error instanceof GatewayError)) {
-      const failure = { message: errorMessage(error), cause: error };
-      this.close(500, {}, { type: attemptErrorType(error), failure });
+      this.close(500, {}, { type: attemptErrorType(error), failure: { cause: error } });
       return;
     }
     const attributes: Attributes = { "gateway.error.code": error.code };
@@ -488,7 +488,7 @@ class RecordingTrace implements RequestTrace {
     let info: ErrorInfo | undefined;
     if (error.code === CLIENT_CLOSED) info = { type: CLIENT_CLOSED };
     else if (error.statusCode >= 500) {
-      info = { type: String(error.statusCode), failure: { message: error.message, cause: error } };
+      info = { type: String(error.statusCode), failure: { cause: error } };
     }
     this.close(error.statusCode, attributes, info);
   }
@@ -500,9 +500,7 @@ class RecordingTrace implements RequestTrace {
   }
 
   finish(statusCode: number): void {
-    const info =
-      statusCode >= 500 ? { type: String(statusCode), failure: { message: `HTTP ${statusCode}` } } : undefined;
-    this.close(statusCode, {}, info);
+    this.close(statusCode, {}, statusCode >= 500 ? { type: String(statusCode), failure: {} } : undefined);
   }
 
   private recordRequest(
@@ -536,11 +534,14 @@ class RecordingTrace implements RequestTrace {
     span.setAttribute("http.response.status_code", statusCode);
     const failure = error?.failure;
     if (error) span.setAttribute("error.type", error.type);
-    if (failure) {
-      span.setStatus({ code: SpanStatusCode.ERROR, message: failure.message });
-      if (failure.cause !== undefined) {
-        span.recordException(failure.cause instanceof Error ? failure.cause : String(failure.cause));
-      }
+    if (failure?.cause === undefined) {
+      // O motivo de um 5xx sem exceção, como o do corpo JSON inválido, está no próprio código HTTP.
+      if (failure) span.setStatus({ code: SpanStatusCode.ERROR });
+    } else {
+      // Nem a mensagem original nem o stack: podem trazer texto do provedor ou do pedido.
+      const description = errorSummary(failure.cause);
+      span.setStatus({ code: SpanStatusCode.ERROR, message: description });
+      span.recordException({ name: exceptionName(failure.cause), message: description });
     }
     span.end();
     const metricAttributes: Attributes = {
@@ -665,7 +666,7 @@ class AttemptSpan implements AttemptTracker {
     if (errorType !== undefined) span.setAttribute("error.type", errorType);
     // A chamada cancelada porque o cliente saiu não falhou: fica sem status de erro, como o pedido.
     if (errorType !== undefined && outcome !== "cancelled") {
-      span.setStatus({ code: SpanStatusCode.ERROR, message: errorMessage(error) });
+      span.setStatus({ code: SpanStatusCode.ERROR, message: errorSummary(error) });
     }
     span.end();
   }

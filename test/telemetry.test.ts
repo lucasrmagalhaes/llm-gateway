@@ -104,6 +104,11 @@ function rawChat(port: number, headers: Record<string, string> = {}): http.Clien
   return client;
 }
 
+/** Tudo que um span leva de texto: atributos, status e eventos. */
+function spanText(spans: ReadableSpan[]): string {
+  return JSON.stringify(spans.map((span) => [span.attributes, span.status, span.events]));
+}
+
 const isServer = (span: ReadableSpan) => span.kind === SpanKind.SERVER;
 const named = (name: string) => (span: ReadableSpan) => span.name === name;
 const ask = (model: string, content = "oi", extra: Record<string, unknown> = {}) => ({
@@ -419,8 +424,56 @@ describe("telemetria", () => {
     const attempt = only(h.spans(), named("chat gpt-6-luna"));
     expect(attempt.status.code).toBe(SpanStatusCode.ERROR);
     expect(attempt.attributes).toMatchObject({ "error.type": "stream_error", "gateway.attempt.outcome": "error" });
+    // A mensagem do provedor vai ao cliente no quadro de erro, e não aos spans.
+    expect(server.status.message).toBe("Falha no provedor openai: stream_error.");
+    expect(spanText(h.spans())).not.toContain("sobrecarga");
     const exported = await h.metrics();
     expect(points(exported, "http.server.request.duration")[0]?.attributes["error.type"]).toBe("upstream_stream_error");
+  });
+
+  it("status e excecao dos spans levam so a descricao do gateway, sem a mensagem do provedor", async () => {
+    const leaked = "Incorrect API key provided: sk-proj-****wxyz. Fale com ana@example.com";
+    const upstreams = fakeUpstreams({ openai: () => upstreamError(401, leaked) });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl });
+    const response = await postChat(app, ask("gpt-6-luna"), { "x-gateway-fallback": "off" });
+    expect(response.statusCode).toBe(503);
+    // O cliente continua recebendo a mensagem inteira, na resposta.
+    expect(response.json().error.message).toContain("Incorrect API key");
+
+    const server = only(h.spans(), isServer);
+    const description = "Erro do gateway: providers_unavailable.";
+    expect(server.status).toEqual({ code: SpanStatusCode.ERROR, message: description });
+    expect(server.events.map((event) => event.attributes)).toEqual([
+      { "exception.type": "GatewayError", "exception.message": description },
+    ]);
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.status).toEqual({ code: SpanStatusCode.ERROR, message: "Falha no provedor openai: 401." });
+    const text = spanText(h.spans());
+    expect(text).not.toContain("sk-proj");
+    expect(text).not.toContain("Incorrect API key");
+    expect(text).not.toContain("ana@example.com");
+  });
+
+  it("evento de stream que nao e JSON nao repete o trecho ao cliente nem aos spans", async () => {
+    const upstreams = fakeUpstreams({
+      openai: () =>
+        sseResponse([
+          sseData({ model: "upstream", choices: [{ delta: { content: "comeco da resposta " } }] }),
+          "data: meu cpf e 529.982.247-25\n\n",
+        ]),
+    });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl });
+    const response = await postChat(app, ask("gpt-6-luna", "oi", { stream: true }));
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain("upstream_stream_error");
+    expect(response.body).toContain("nao e JSON");
+    expect(response.body).not.toContain("meu cpf");
+
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.attributes["error.type"]).toBe("stream_error");
+    const server = only(h.spans(), isServer);
+    expect(server.status.message).toBe("Falha no provedor openai: stream_error.");
+    expect(spanText(h.spans())).not.toContain("meu cpf");
   });
 
   it("cliente que fecha a conexao no meio do stream encerra os spans como cancelados", async () => {
