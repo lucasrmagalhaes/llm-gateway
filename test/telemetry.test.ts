@@ -1,0 +1,549 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { metrics, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import {
+  AggregationTemporality,
+  type DataPoint,
+  type Histogram,
+  InMemoryMetricExporter,
+  MeterProvider,
+  PeriodicExportingMetricReader,
+  type ResourceMetrics,
+} from "@opentelemetry/sdk-metrics";
+import {
+  BasicTracerProvider,
+  InMemorySpanExporter,
+  type ReadableSpan,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-node";
+import type { FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+import { CONTENT_ATTRIBUTES } from "../src/observability/semconv.js";
+import { Telemetry } from "../src/observability/telemetry.js";
+import {
+  createApp,
+  DEMO_KEY,
+  fakeUpstreams,
+  geminiReply,
+  openAiSse,
+  postChat,
+  sseData,
+  sseResponse,
+  upstreamError,
+} from "./helpers/app.js";
+
+/** Telemetria ligada a exportadores em memória: nada sai do processo. */
+function harness(captureContent = false) {
+  const spanExporter = new InMemorySpanExporter();
+  const tracerProvider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] });
+  const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+  const reader = new PeriodicExportingMetricReader({ exporter: metricExporter, exportIntervalMillis: 3_600_000 });
+  const meterProvider = new MeterProvider({ readers: [reader] });
+  const telemetry = new Telemetry({
+    tracerProvider,
+    meterProvider,
+    propagator: new W3CTraceContextPropagator(),
+    captureContent,
+  });
+  return {
+    telemetry,
+    spans: () => spanExporter.getFinishedSpans(),
+    async metrics(): Promise<ResourceMetrics[]> {
+      await reader.forceFlush();
+      return metricExporter.getMetrics();
+    },
+    async shutdown() {
+      await meterProvider.shutdown();
+      await tracerProvider.shutdown();
+    },
+  };
+}
+
+type Harness = ReturnType<typeof harness>;
+
+function points(exported: ResourceMetrics[], name: string): DataPoint<unknown>[] {
+  const metric = exported
+    .at(-1)
+    ?.scopeMetrics.flatMap((scope) => scope.metrics)
+    .find((candidate) => candidate.descriptor.name === name);
+  return (metric?.dataPoints ?? []) as DataPoint<unknown>[];
+}
+
+function counted(exported: ResourceMetrics[], name: string): number {
+  return points(exported, name).reduce((sum, point) => sum + (point.value as number), 0);
+}
+
+function histogramCount(exported: ResourceMetrics[], name: string): number {
+  return points(exported, name).reduce((sum, point) => sum + (point.value as Histogram).count, 0);
+}
+
+function only(spans: ReadableSpan[], predicate: (span: ReadableSpan) => boolean): ReadableSpan {
+  const found = spans.filter(predicate);
+  expect(found).toHaveLength(1);
+  return found[0] as ReadableSpan;
+}
+
+const isServer = (span: ReadableSpan) => span.kind === SpanKind.SERVER;
+const named = (name: string) => (span: ReadableSpan) => span.name === name;
+const ask = (model: string, content = "oi", extra: Record<string, unknown> = {}) => ({
+  model,
+  messages: [{ role: "user", content }],
+  ...extra,
+});
+
+describe("telemetria", () => {
+  const apps: FastifyInstance[] = [];
+  const harnesses: Harness[] = [];
+  async function setup(
+    env: Record<string, string> = {},
+    options: { fetchImpl?: typeof fetch; capture?: boolean } = {},
+  ) {
+    const h = harness(options.capture);
+    harnesses.push(h);
+    const app = await createApp(env, { fetchImpl: options.fetchImpl, telemetry: h.telemetry });
+    apps.push(app);
+    return { app, h };
+  }
+  afterEach(async () => {
+    await Promise.all(apps.splice(0).map((app) => app.close()));
+    await Promise.all(harnesses.splice(0).map((h) => h.shutdown()));
+  });
+
+  it("cria o span do servidor e um span filho gen_ai por tentativa", async () => {
+    const { app, h } = await setup();
+    const response = await postChat(app, ask("mock"), { "user-agent": "teste/1.0", "x-request-id": "pedido-123" });
+    expect(response.statusCode).toBe(200);
+
+    const spans = h.spans();
+    expect(spans).toHaveLength(2);
+    const server = only(spans, isServer);
+    expect(server.name).toBe("POST /v1/chat/completions");
+    expect(server.status.code).toBe(SpanStatusCode.UNSET);
+    expect(server.attributes).toMatchObject({
+      "http.request.method": "POST",
+      "http.route": "/v1/chat/completions",
+      "http.response.status_code": 200,
+      "url.path": "/v1/chat/completions",
+      "url.scheme": "http",
+      "user_agent.original": "teste/1.0",
+      "gen_ai.operation.name": "chat",
+      "gen_ai.request.model": "mock",
+      "gen_ai.provider.name": "mock",
+      "gen_ai.response.finish_reasons": ["stop"],
+      "user.id": "lucas",
+      "gateway.cache": "miss",
+      "gateway.fallback": false,
+      "gateway.attempts": ["mock:ok"],
+      // Atributos do span antigo (chat.completion), mantidos por compatibilidade.
+      "gen_ai.system": "mock",
+      "gen_ai.response.model": "mock",
+    });
+    expect(server.attributes["gateway.request.id"]).toBe("pedido-123");
+
+    const attempt = only(spans, named("chat mock-1"));
+    expect(attempt.kind).toBe(SpanKind.INTERNAL);
+    expect(attempt.parentSpanContext?.spanId).toBe(server.spanContext().spanId);
+    expect(attempt.spanContext().traceId).toBe(server.spanContext().traceId);
+    expect(attempt.attributes).toMatchObject({
+      "gen_ai.operation.name": "chat",
+      "gen_ai.provider.name": "mock",
+      "gen_ai.request.model": "mock-1",
+      "gen_ai.request.max_tokens": 256,
+      "gen_ai.request.temperature": 0,
+      "gen_ai.response.model": "mock-1",
+      "gen_ai.response.finish_reasons": ["stop"],
+      "gateway.model.id": "mock",
+      "gateway.attempt.outcome": "ok",
+    });
+    expect(attempt.attributes["gen_ai.usage.input_tokens"]).toBeGreaterThan(0);
+    expect(attempt.attributes["gen_ai.usage.output_tokens"]).toBeGreaterThan(0);
+    // O mock roda no próprio processo: não há servidor remoto.
+    expect(attempt.attributes["server.address"]).toBeUndefined();
+    expect(attempt.attributes["gen_ai.request.stream"]).toBeUndefined();
+    // Sem opção explícita, nenhum texto de prompt ou resposta vai para os spans.
+    for (const span of spans) {
+      for (const key of CONTENT_ATTRIBUTES) expect(span.attributes[key]).toBeUndefined();
+    }
+
+    const exported = await h.metrics();
+    expect(histogramCount(exported, "gen_ai.client.inference.duration")).toBe(1);
+    expect(points(exported, "gen_ai.client.inference.duration")[0]?.attributes).toMatchObject({
+      "gen_ai.operation.name": "chat",
+      "gen_ai.provider.name": "mock",
+      "gen_ai.request.model": "mock-1",
+      "gen_ai.response.model": "mock-1",
+    });
+    expect(histogramCount(exported, "gen_ai.client.inference.operation.input_tokens")).toBe(1);
+    expect(counted(exported, "gen_ai.client.inference.usage.input_tokens")).toBe(
+      attempt.attributes["gen_ai.usage.input_tokens"],
+    );
+    expect(points(exported, "gen_ai.client.inference.usage.output_tokens")[0]?.attributes).toMatchObject({
+      "gen_ai.token.modality": "text",
+    });
+    expect(points(exported, "http.server.request.duration")[0]?.attributes).toMatchObject({
+      "http.request.method": "POST",
+      "http.route": "/v1/chat/completions",
+      "http.response.status_code": 200,
+    });
+    expect(points(exported, "llm_gateway.provider.attempts")[0]?.attributes).toMatchObject({
+      "gateway.attempt.outcome": "ok",
+    });
+  });
+
+  it("continua o trace de quem chamou pelo cabecalho traceparent", async () => {
+    const { app, h } = await setup();
+    const traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+    const parentId = "00f067aa0ba902b7";
+    await postChat(app, ask("mock"), { traceparent: `00-${traceId}-${parentId}-01` });
+    const server = only(h.spans(), isServer);
+    expect(server.spanContext().traceId).toBe(traceId);
+    expect(server.parentSpanContext?.spanId).toBe(parentId);
+    expect(server.parentSpanContext?.isRemote).toBe(true);
+    const attempt = only(h.spans(), named("chat mock-1"));
+    expect(attempt.spanContext().traceId).toBe(traceId);
+  });
+
+  it("registra cada tentativa do fallback, com erro, servidor e provedor da convencao", async () => {
+    const upstreams = fakeUpstreams({ openai: () => upstreamError(503), gemini: () => geminiReply("do gemini") });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl });
+    const response = await postChat(app, ask("gpt-6-luna"));
+    expect(response.json().gateway.fellback).toBe(true);
+
+    const spans = h.spans();
+    const server = only(spans, isServer);
+    expect(server.attributes).toMatchObject({
+      "gateway.fallback": true,
+      "gateway.attempts": ["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"],
+      "gen_ai.provider.name": "gcp.gemini",
+      "gen_ai.system": "gemini",
+    });
+
+    const failed = only(spans, named("chat gpt-6-luna"));
+    expect(failed.kind).toBe(SpanKind.CLIENT);
+    expect(failed.parentSpanContext?.spanId).toBe(server.spanContext().spanId);
+    expect(failed.status.code).toBe(SpanStatusCode.ERROR);
+    expect(failed.attributes).toMatchObject({
+      "gen_ai.provider.name": "openai",
+      "server.address": "api.openai.com",
+      "server.port": 443,
+      "error.type": "503",
+      "gateway.attempt.outcome": "error",
+    });
+    expect(failed.attributes["gen_ai.usage.input_tokens"]).toBeUndefined();
+
+    const served = only(spans, named("chat gemini-3.5-flash-lite"));
+    expect(served.kind).toBe(SpanKind.CLIENT);
+    expect(served.status.code).toBe(SpanStatusCode.UNSET);
+    expect(served.attributes).toMatchObject({
+      "gen_ai.provider.name": "gcp.gemini",
+      "server.address": "generativelanguage.googleapis.com",
+      "server.port": 443,
+      "gen_ai.usage.input_tokens": 10,
+      "gen_ai.usage.output_tokens": 5,
+      "gateway.attempt.outcome": "ok",
+    });
+    expect(served.attributes["gateway.cost_usd"]).toBeGreaterThan(0);
+
+    const exported = await h.metrics();
+    expect(points(exported, "llm_gateway.fallbacks")).toEqual([
+      expect.objectContaining({
+        value: 1,
+        attributes: { "gen_ai.request.model": "gpt-6-luna", "gateway.model.id": "gemini-3.5-flash-lite" },
+      }),
+    ]);
+    const durations = points(exported, "gen_ai.client.inference.duration");
+    expect(durations.map((point) => point.attributes["error.type"]).sort()).toEqual(["503", undefined]);
+    // A tentativa que falhou também entra no histograma de tokens, com zero.
+    expect(histogramCount(exported, "gen_ai.client.inference.operation.input_tokens")).toBe(2);
+    expect(counted(exported, "gen_ai.client.inference.usage.input_tokens")).toBe(10);
+    const outcomes = points(exported, "llm_gateway.provider.attempts").map(
+      (point) => point.attributes["gateway.attempt.outcome"],
+    );
+    expect(outcomes.sort()).toEqual(["error", "ok"]);
+    expect(counted(exported, "llm_gateway.cost.usd")).toBeGreaterThan(0);
+  });
+
+  it("mostra o provedor pulado pelo disjuntor aberto e publica o estado do circuito", async () => {
+    const upstreams = fakeUpstreams({ openai: () => upstreamError(503), gemini: () => geminiReply("ok") });
+    const { app, h } = await setup(
+      { OPENAI_API_KEY: "a", GEMINI_API_KEY: "b", CIRCUIT_FAILURE_THRESHOLD: "1" },
+      { fetchImpl: upstreams.fetchImpl },
+    );
+    await postChat(app, ask("gpt-6-luna", "primeiro"));
+    await postChat(app, ask("gpt-6-luna", "segundo"));
+    expect(upstreams.calls.filter((call) => call.upstream === "openai")).toHaveLength(1);
+
+    const skipped = only(h.spans(), (span) => span.attributes["gateway.attempt.outcome"] === "skipped_circuit_open");
+    expect(skipped.name).toBe("chat gpt-6-luna");
+    expect(skipped.kind).toBe(SpanKind.INTERNAL);
+    expect(skipped.status.code).toBe(SpanStatusCode.ERROR);
+    expect(skipped.attributes["error.type"]).toBe("circuit_open");
+    const servers = h.spans().filter(isServer);
+    expect(skipped.parentSpanContext?.spanId).toBe(servers[1]?.spanContext().spanId);
+
+    const exported = await h.metrics();
+    const circuits = points(exported, "llm_gateway.circuit.state");
+    expect(circuits).toContainEqual(
+      expect.objectContaining({ value: 2, attributes: { "gen_ai.provider.name": "openai" } }),
+    );
+    expect(circuits).toContainEqual(
+      expect.objectContaining({ value: 0, attributes: { "gen_ai.provider.name": "gcp.gemini" } }),
+    );
+    // O pulo não é uma inferência: entra só no contador de tentativas.
+    expect(histogramCount(exported, "gen_ai.client.inference.duration")).toBe(3);
+    expect(
+      points(exported, "llm_gateway.provider.attempts").find(
+        (point) => point.attributes["gateway.attempt.outcome"] === "skipped_circuit_open",
+      )?.value,
+    ).toBe(1);
+  });
+
+  it("marca a resposta do cache com gen_ai.response.cached e sem tokens de uso", async () => {
+    const { app, h } = await setup();
+    await postChat(app, ask("mock", "pergunta repetida"));
+    const second = await postChat(app, ask("mock", "pergunta repetida"));
+    expect(second.headers["x-gateway-cache"]).toBe("exact");
+
+    const servers = h.spans().filter(isServer);
+    expect(servers).toHaveLength(2);
+    const hitServer = servers[1] as ReadableSpan;
+    expect(hitServer.attributes).toMatchObject({ "gateway.cache": "exact", "gen_ai.response.cached": true });
+    const children = h.spans().filter((span) => span.parentSpanContext?.spanId === hitServer.spanContext().spanId);
+    expect(children).toHaveLength(1);
+    const cached = children[0] as ReadableSpan;
+    expect(cached.name).toBe("chat mock");
+    expect(cached.kind).toBe(SpanKind.INTERNAL);
+    expect(cached.attributes).toMatchObject({
+      "gen_ai.response.cached": true,
+      "gen_ai.provider.name": "mock",
+      "gen_ai.request.model": "mock",
+      "gen_ai.response.model": "mock-1",
+      "gateway.cache": "exact",
+    });
+    expect(cached.attributes["gen_ai.usage.input_tokens"]).toBeUndefined();
+
+    const exported = await h.metrics();
+    const lookups = points(exported, "llm_gateway.cache.lookups").map((point) => [
+      point.attributes["gateway.cache"],
+      point.value,
+    ]);
+    expect(lookups.sort()).toEqual([
+      ["exact", 1],
+      ["miss", 1],
+    ]);
+    const cachedDuration = points(exported, "gen_ai.client.inference.duration").find(
+      (point) => point.attributes["gen_ai.response.cached"] === true,
+    );
+    expect((cachedDuration?.value as Histogram | undefined)?.count).toBe(1);
+    expect(counted(exported, "llm_gateway.cost.saved.usd")).toBeGreaterThan(0);
+  });
+
+  it("no streaming, o span da tentativa vai ate o fim do stream e mede o primeiro pedaco", async () => {
+    const upstreams = fakeUpstreams({ openai: () => sseResponse(openAiSse(["Ola", ", mundo", "!"])) });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl });
+    const response = await postChat(app, ask("gpt-6-luna", "oi", { stream: true }));
+    expect(response.statusCode).toBe(200);
+
+    const spans = h.spans();
+    const server = only(spans, isServer);
+    expect(server.attributes).toMatchObject({
+      "gateway.stream": true,
+      "gen_ai.request.stream": true,
+      "http.response.status_code": 200,
+      "gen_ai.usage.input_tokens": 10,
+      "gen_ai.usage.output_tokens": 5,
+    });
+    expect(server.attributes["gateway.stream.ttft_ms"]).toBeGreaterThanOrEqual(0);
+    expect(server.attributes["gen_ai.response.time_to_first_chunk"]).toBeGreaterThanOrEqual(0);
+
+    const attempt = only(spans, named("chat gpt-6-luna"));
+    expect(attempt.attributes).toMatchObject({
+      "gen_ai.request.stream": true,
+      "gen_ai.response.model": "upstream",
+      "gen_ai.response.finish_reasons": ["stop"],
+      "gen_ai.usage.input_tokens": 10,
+      "gen_ai.usage.output_tokens": 5,
+      "gateway.attempt.outcome": "ok",
+    });
+    expect(attempt.attributes["gen_ai.response.time_to_first_chunk"]).toBeGreaterThanOrEqual(0);
+    // A tentativa termina com o stream, antes do span do servidor.
+    const end = (span: ReadableSpan) => span.endTime[0] * 1e9 + span.endTime[1];
+    expect(end(attempt)).toBeLessThanOrEqual(end(server));
+
+    const exported = await h.metrics();
+    expect(histogramCount(exported, "gen_ai.client.inference.time_to_first_chunk")).toBe(1);
+    // Três deltas: o primeiro mede o tempo até o primeiro pedaço, os outros dois o intervalo entre pedaços.
+    expect(histogramCount(exported, "gen_ai.client.inference.time_per_output_chunk")).toBe(2);
+  });
+
+  it("stream que falha no meio fecha os dois spans com erro", async () => {
+    const upstreams = fakeUpstreams({
+      openai: () =>
+        sseResponse([
+          sseData({ choices: [{ delta: { content: "comeco " } }] }),
+          sseData({ error: { message: "sobrecarga no meio do stream" } }),
+        ]),
+    });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl });
+    const response = await postChat(app, ask("gpt-6-luna", "oi", { stream: true }));
+    expect(response.statusCode).toBe(200);
+
+    const server = only(h.spans(), isServer);
+    expect(server.status.code).toBe(SpanStatusCode.ERROR);
+    expect(server.attributes).toMatchObject({
+      "http.response.status_code": 200,
+      "error.type": "upstream_stream_error",
+    });
+    expect(server.events.map((event) => event.name)).toContain("exception");
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.status.code).toBe(SpanStatusCode.ERROR);
+    expect(attempt.attributes).toMatchObject({ "error.type": "stream_error", "gateway.attempt.outcome": "error" });
+    const exported = await h.metrics();
+    expect(points(exported, "http.server.request.duration")[0]?.attributes["error.type"]).toBe("upstream_stream_error");
+  });
+
+  it("cliente que fecha a conexao no meio do stream encerra os spans como cancelados", async () => {
+    const fetchImpl: typeof fetch = async (_input, init) =>
+      sseResponse([sseData({ choices: [{ delta: { content: "texto que o cliente chegou a ver " } }] })], {
+        hangAfter: true,
+        signal: init?.signal,
+      });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a", GUARDRAIL_MODE: "off" }, { fetchImpl });
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const { port } = app.server.address() as AddressInfo;
+    const client = http.request({
+      host: "127.0.0.1",
+      port,
+      path: "/v1/chat/completions",
+      method: "POST",
+      headers: { authorization: `Bearer ${DEMO_KEY}`, "content-type": "application/json" },
+    });
+    client.end(JSON.stringify(ask("gpt-6-luna", "oi", { stream: true })));
+    await new Promise<void>((resolve) => {
+      client.on("response", (response) => {
+        response.on("data", (chunk: Buffer) => {
+          if (chunk.toString("utf8").includes("chegou a ver")) resolve();
+        });
+      });
+    });
+    client.destroy();
+
+    await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(2);
+    const server = only(h.spans(), isServer);
+    expect(server.attributes["error.type"]).toBe("client_closed");
+    const attempt = only(h.spans(), named("chat gpt-6-luna"));
+    expect(attempt.attributes).toMatchObject({ "error.type": "client_closed", "gateway.attempt.outcome": "cancelled" });
+  });
+
+  it("erro do cliente fica sem status de erro, e erro do gateway marca o span", async () => {
+    const { app, h } = await setup();
+    const unknown = await postChat(app, ask("modelo-que-nao-existe"));
+    expect(unknown.statusCode).toBe(400);
+    const missingKey = await app.inject({ method: "POST", url: "/v1/chat/completions", payload: ask("mock") });
+    expect(missingKey.statusCode).toBe(401);
+    const unavailable = await postChat(app, ask("mock-fail"), { "x-gateway-fallback": "off" });
+    expect(unavailable.statusCode).toBe(503);
+    const brokenJson = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${DEMO_KEY}`, "content-type": "application/json" },
+      payload: "{nao e json",
+    });
+
+    const servers = h.spans().filter(isServer);
+    expect(servers.map((span) => span.attributes["http.response.status_code"])).toEqual([
+      400,
+      401,
+      503,
+      brokenJson.statusCode,
+    ]);
+    const [badModel, noKey, down] = servers as [ReadableSpan, ReadableSpan, ReadableSpan];
+    expect(badModel.status.code).toBe(SpanStatusCode.UNSET);
+    expect(badModel.attributes).toMatchObject({
+      "gateway.error.code": "unknown_model",
+      "gen_ai.request.model": "modelo-que-nao-existe",
+    });
+    expect(badModel.attributes["error.type"]).toBeUndefined();
+    expect(noKey.attributes["gateway.error.code"]).toBe("missing_api_key");
+    expect(down.status.code).toBe(SpanStatusCode.ERROR);
+    expect(down.attributes).toMatchObject({
+      "error.type": "503",
+      "gateway.error.code": "providers_unavailable",
+      "gateway.attempts": ["mock-fail:error"],
+    });
+    expect(down.events.map((event) => event.name)).toEqual(["exception"]);
+    const failedAttempt = only(h.spans(), named("chat mock-fail"));
+    expect(failedAttempt.attributes["error.type"]).toBe("503");
+
+    const exported = await h.metrics();
+    expect(histogramCount(exported, "http.server.request.duration")).toBe(4);
+  });
+
+  it("com captura ligada, grava prompt e resposta ja redigidos pelos guardrails", async () => {
+    const { app, h } = await setup({}, { capture: true });
+    await postChat(app, ask("mock", "meu email e ana@example.com"));
+    await postChat(app, ask("mock", "meu email e ana@example.com"));
+    const attempt = only(h.spans(), named("chat mock-1"));
+    const input = String(attempt.attributes["gen_ai.input.messages"]);
+    const output = String(attempt.attributes["gen_ai.output.messages"]);
+    expect(JSON.parse(input)).toEqual([{ role: "user", parts: [{ type: "text", content: "meu email e [email]" }] }]);
+    expect(JSON.parse(output)[0]).toMatchObject({ role: "assistant" });
+    expect(output).toContain("[email]");
+    const cached = only(h.spans(), (span) => span.attributes["gen_ai.response.cached"] === true && !isServer(span));
+    expect(String(cached.attributes["gen_ai.output.messages"])).toContain("[email]");
+    for (const span of h.spans()) expect(JSON.stringify(span.attributes)).not.toContain("ana@example.com");
+  });
+});
+
+describe("telemetria desligada", () => {
+  afterEach(() => {
+    trace.disable();
+    metrics.disable();
+  });
+
+  it("so liga com algum destino configurado", () => {
+    expect(Telemetry.fromConfig(loadConfig({})).enabled).toBe(false);
+    // Só as chaves do Langfuse mantêm o envio antigo, pela API de ingestão, sem o SDK.
+    const keys = { LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" };
+    expect(Telemetry.fromConfig(loadConfig(keys)).enabled).toBe(false);
+    expect(Telemetry.fromConfig(loadConfig({ ...keys, LANGFUSE_EXPORT: "otlp" })).enabled).toBe(true);
+    expect(
+      Telemetry.fromConfig(loadConfig({ ...keys, LANGFUSE_EXPORT: "otlp", OTEL_SDK_DISABLED: "true" })).enabled,
+    ).toBe(false);
+    expect(Telemetry.fromConfig(loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" })).enabled).toBe(
+      true,
+    );
+    expect(
+      Telemetry.fromConfig(loadConfig({ OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://collector:4318/v1/metrics" }))
+        .enabled,
+    ).toBe(true);
+  });
+
+  it("sem configuracao, nenhum span nem metrica chega aos provedores globais", async () => {
+    const spanExporter = new InMemorySpanExporter();
+    const tracerProvider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] });
+    trace.setGlobalTracerProvider(tracerProvider);
+    const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const reader = new PeriodicExportingMetricReader({ exporter: metricExporter, exportIntervalMillis: 3_600_000 });
+    const meterProvider = new MeterProvider({ readers: [reader] });
+    metrics.setGlobalMeterProvider(meterProvider);
+
+    const app = await createApp();
+    try {
+      const response = await postChat(app, ask("mock"));
+      expect(response.statusCode).toBe(200);
+      const streamed = await postChat(app, ask("mock", "stream", { stream: true }));
+      expect(streamed.statusCode).toBe(200);
+      await reader.forceFlush();
+      expect(spanExporter.getFinishedSpans()).toHaveLength(0);
+      const exported = metricExporter.getMetrics().flatMap((resource) => resource.scopeMetrics);
+      expect(exported.flatMap((scope) => scope.metrics)).toHaveLength(0);
+    } finally {
+      await app.close();
+      await meterProvider.shutdown();
+      await tracerProvider.shutdown();
+    }
+  });
+});

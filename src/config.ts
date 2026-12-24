@@ -32,6 +32,8 @@ export interface AppConfig {
   /** URL OTLP/HTTP das métricas. Vazio quando a exportação de métricas está desligada. */
   otelMetricsEndpoint: string;
   otelServiceName: string;
+  /** OTEL_SDK_DISABLED=true: nenhum sinal sai pelo SDK, nem o OTLP do Langfuse. */
+  otelSdkDisabled: boolean;
   otelMetricExportIntervalMs: number;
   /** OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT. Só SPAN_ONLY e SPAN_AND_EVENT põem texto nos spans. */
   otelCaptureContent: CaptureContent;
@@ -371,6 +373,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     otelTracesEndpoint: otlpSignalUrl(env, "traces"),
     otelMetricsEndpoint: otlpSignalUrl(env, "metrics"),
     otelServiceName: read(env, "OTEL_SERVICE_NAME", "llm-gateway"),
+    otelSdkDisabled: otelFlag(env, "OTEL_SDK_DISABLED"),
     otelMetricExportIntervalMs: parseMetricInterval(env.OTEL_METRIC_EXPORT_INTERVAL),
     otelCaptureContent: parseCaptureContent(env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT),
     otelLogLevel: parseOtelLogLevel(env.OTEL_LOG_LEVEL),
