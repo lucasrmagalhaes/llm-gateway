@@ -4,6 +4,7 @@ O que o gateway aceita e devolve, campo por campo. As respostas completas de cad
 
 - [Rotas](#rotas)
 - [Corpo do pedido de chat](#corpo-do-pedido-de-chat)
+- [Ferramentas](#ferramentas)
 - [Cabeçalhos do pedido](#cabeçalhos-do-pedido)
 - [Resposta](#resposta)
 - [Streaming](#streaming)
@@ -33,16 +34,44 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | --- | --- | --- |
 | `model` | texto | Obrigatório. Um id de `GET /v1/models`. O id `auto` escolhe o primeiro provedor configurado e saudável |
 | `messages` | lista | Obrigatório. De 1 a 100 mensagens. No total, até 32 000 caracteres |
-| `messages[].role` | texto | `system`, `developer`, `user` ou `assistant`. `developer` é tratado como `system` |
-| `messages[].content` | texto ou lista de partes | Numa lista de partes, só o campo `text` de cada parte é usado. Mensagem sem texto é recusada |
+| `messages[].role` | texto | `system`, `developer`, `user`, `assistant` ou `tool`. `developer` é tratado como `system` |
+| `messages[].content` | texto ou lista de partes | Numa lista de partes, só o campo `text` de cada parte é usado. Mensagem sem texto é recusada, exceto `tool` e `assistant` com `tool_calls` |
+| `messages[].tool_calls` | lista | Só em `assistant`. As chamadas que o modelo fez, como vieram na resposta |
+| `messages[].tool_call_id` | texto | Obrigatório em `tool`. O `id` da chamada respondida |
 | `temperature` | número | Opcional, de 0 a 2. Padrão 0 |
 | `max_tokens` | inteiro | Opcional, de 1 a 8192. Padrão `DEFAULT_MAX_TOKENS` (256). Um modelo com `minOutputTokens` no catálogo recebe pelo menos esse valor: no `claude-sonnet-5-6`, 2048, porque o thinking conta no limite |
 | `max_completion_tokens` | inteiro | Nome atual do mesmo limite. Se vierem os dois, vale este |
 | `stream` | booleano | Opcional. `true` devolve Server-Sent Events |
 | `n` | inteiro | Só 1 é aceito |
-| `tools`, `functions` | qualquer | Recusados com 400 |
+| `tools` | lista | Opcional. De 1 a 128 ferramentas `type: "function"`, com nomes diferentes. Nome com letras, dígitos, `_` e `-`, até 64 caracteres |
+| `tool_choice` | texto ou objeto | Só com `tools`. `auto`, `none`, `required` ou `{"type":"function","function":{"name":"..."}}` |
+| `parallel_tool_calls` | booleano | Só com `tools`. `false` limita a uma chamada por resposta |
+| `response_format` | objeto | `text`, `json_object` ou `json_schema` |
+| `top_p` | número | De 0 a 1 |
+| `stop` | texto ou lista | Até 4 sequências |
+| `seed` | inteiro | |
+| `user`, `stream_options` | texto, objeto | Aceitos sem efeito. O uso de tokens já vem sempre no último pedaço do stream |
 
-**Campos ignorados.** Qualquer outro campo do formato da OpenAI (`top_p`, `stop`, `response_format`, `seed`, `user` e os demais) é aceito e **não é repassado** ao provedor. O pedido não falha, mas o campo não tem efeito. Partes de conteúdo que não são texto, como imagens, também são descartadas.
+**Nada é descartado em silêncio.** Um campo que o modelo pedido não aceita dá 400 `unsupported_parameter`, com o nome do campo e do modelo, sem chamar o provedor. A lista por provedor, que inclui `temperature` na Anthropic e no Gemini, está em [FERRAMENTAS.md](FERRAMENTAS.md#o-que-cada-provedor-não-aceita). Um modelo de reserva que não aceita o campo é pulado, e `auto` usa o primeiro que aceita tudo.
+
+Um campo que o gateway não conhece também dá 400. Campos `null` e os valores que não mudam nada (`n: 1`, `frequency_penalty: 0`, `presence_penalty: 0`, `logprobs: false`, `store: false`) são aceitos.
+
+A exceção são as partes de conteúdo que não são texto, como imagens: elas ainda são descartadas sem aviso.
+
+## Ferramentas
+
+O ciclo é o da OpenAI, igual para os quatro provedores:
+
+1. O pedido leva `tools`. A resposta vem com `finish_reason: "tool_calls"` e `message.tool_calls`. `content` é `null` se o modelo não escreveu texto.
+2. O cliente executa cada chamada e manda a conversa de novo, com a mensagem do assistente e uma mensagem `role: "tool"` para cada `tool_call_id`.
+3. O modelo responde com texto ou pede outra ferramenta.
+
+- **Histórico.** Cada chamada precisa de um resultado logo depois dela, e não há resultado sem chamada. Fora disso, a resposta é 400 `invalid_tool_history`.
+- **Argumentos.** `function.arguments` é texto e pode não ser JSON válido, porque quem escreve é o modelo. O gateway entrega como veio e não guarda essa resposta no cache.
+- **Dados pessoais.** Com `GUARDRAIL_MODE=redact`, a ferramenta recebe `[email]` no lugar do endereço. No modo `block`, uma chamada com dado sensível é retida e a resposta termina com `content_filter`.
+- **Cache.** Ferramentas, `tool_choice` e os outros parâmetros entram na chave do cache exato. O semântico não é usado com `tools`.
+
+A tradução para cada provedor está em [FERRAMENTAS.md](FERRAMENTAS.md), e um exemplo completo em [EXEMPLOS.md](EXEMPLOS.md#ferramentas).
 
 ## Cabeçalhos do pedido
 
@@ -70,7 +99,7 @@ O corpo segue o formato `chat.completion` da OpenAI, com um objeto a mais, `gate
 | `cache` | `miss`, `exact` ou `semantic` |
 | `semantic_score` | Semelhança do acerto semântico, ou `null` |
 | `fellback` | `true` se a resposta não veio de onde o cliente pediu |
-| `attempts` | Uma entrada por modelo da cadeia, no formato `modelo:desfecho`. Desfechos: `ok`, `error`, `skipped_unconfigured`, `skipped_circuit_open` |
+| `attempts` | Uma entrada por modelo da cadeia, no formato `modelo:desfecho`. Desfechos: `ok`, `error`, `skipped_unconfigured`, `skipped_circuit_open`, `skipped_unsupported` |
 | `cost_usd` | Custo estimado cobrado da chave. Zero em acerto de cache |
 | `cost_saved_usd` | O que o acerto de cache evitou |
 | `latency_ms` | Tempo dentro do gateway |
@@ -90,7 +119,7 @@ Cabeçalhos da resposta:
 Com `stream: true` a resposta é `text/event-stream`. Cada evento é uma linha `data:` com um `chat.completion.chunk`:
 
 1. Um pedaço com `delta.role` igual a `assistant`.
-2. Zero ou mais pedaços com `delta.content`.
+2. Zero ou mais pedaços com `delta.content` ou `delta.tool_calls`. O primeiro de cada chamada traz `index`, `id` e `function.name`. Os seguintes, com o mesmo `index`, trazem fragmentos de `function.arguments` para juntar. Com a redação ligada, cada chamada sai inteira num pedaço só, depois do texto.
 3. Um pedaço final com `delta` vazio, `finish_reason`, `usage` e o objeto `gateway`.
 4. `data: [DONE]`.
 
@@ -104,7 +133,8 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | --- | --- | --- | --- |
 | 400 | `validation_error` | `invalid_request_error` | Corpo fora do formato: campo obrigatório ausente, tipo errado, valor fora da faixa |
 | 400 | `empty_message` | `invalid_request_error` | Mensagem sem texto |
-| 400 | `tools_unsupported` | `invalid_request_error` | O pedido traz `tools` ou `functions` |
+| 400 | `unsupported_parameter` | `invalid_request_error` | O modelo pedido, ou o gateway, não aceita um campo do pedido |
+| 400 | `invalid_tool_history` | `invalid_request_error` | Chamada de ferramenta sem resultado, ou resultado sem chamada |
 | 400 | `n_unsupported` | `invalid_request_error` | `n` diferente de 1 |
 | 400 | `unknown_model` | `invalid_request_error` | O `model` não está no catálogo |
 | 400 | `fallback_required` | `invalid_request_error` | `x-gateway-fallback: off` com o modelo `auto` |

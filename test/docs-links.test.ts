@@ -60,8 +60,9 @@ describe("docs/API.md", () => {
     const codes = new Set<string>();
     for (const file of sourceFiles("src")) {
       const source = readFileSync(file, "utf8");
-      // O código é o último argumento do construtor de GatewayError e o campo code dos erros montados à mão.
-      for (const match of source.matchAll(/new GatewayError\([\s\S]*?"([a-z_]+)",?\s*\)/g)) codes.add(match[1] ?? "");
+      // O código é o último argumento de GatewayError e de badRequest, e o campo code dos erros montados à mão.
+      for (const match of source.matchAll(/(?:new GatewayError|badRequest)\([\s\S]*?"([a-z_]+)",?\s*\)/g))
+        codes.add(match[1] ?? "");
       for (const match of source.matchAll(/code: "([a-z_]+)"/g)) codes.add(match[1] ?? "");
       for (const match of source.matchAll(/"(missing_api_key|invalid_api_key)"/g)) codes.add(match[1] ?? "");
     }

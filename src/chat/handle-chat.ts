@@ -3,7 +3,14 @@ import type { CacheHit, CacheLookup, ResponseCache } from "../cache/cache.js";
 import type { Catalog } from "../catalog.js";
 import type { AppConfig } from "../config.js";
 import { GatewayError } from "../errors.js";
-import { addCounts, type Guardrails, type RedactionCounts, StreamRedactor } from "../guardrails/guardrails.js";
+import {
+  addCounts,
+  type Guardrails,
+  isJson,
+  type RedactionCounts,
+  StreamRedactor,
+  WITHHELD,
+} from "../guardrails/guardrails.js";
 import type { Metrics } from "../metrics/metrics.js";
 import { buildLangfuseBatch, sendLangfuse } from "../observability/langfuse.js";
 import { type InterruptedStream, NOOP_TRACE, type RequestTrace } from "../observability/telemetry.js";
@@ -11,6 +18,7 @@ import type { FetchImpl } from "../providers/http.js";
 import type { BudgetService, Reservation } from "../quota/budget.js";
 import type { BreakerRegistry, Clock } from "../routing/circuit-breaker.js";
 import {
+  assertSupported,
   completeWithFallback,
   effectiveMaxTokens,
   type RouteOptions,
@@ -25,17 +33,22 @@ import type {
   CatalogModel,
   ChatMessage,
   CompletionResult,
+  FinishReason,
+  GenerationOptions,
   Provider,
   StreamEvent,
+  ToolCall,
 } from "../types.js";
 import { costNano, nanoToUsd } from "../util/money.js";
-import { estimatePromptTokens } from "../util/tokens.js";
+import { estimatePromptTokens, outputChars } from "../util/tokens.js";
+import type { SignatureStore } from "./signatures.js";
 
 export interface ChatRequest {
   model: string;
   messages: ChatMessage[];
   temperature?: number;
   maxTokens?: number;
+  options: GenerationOptions;
 }
 
 export interface ChatHeaders {
@@ -60,6 +73,7 @@ export interface ChatDeps {
   cache: ResponseCache;
   budget: BudgetService;
   guardrails: Guardrails;
+  signatures: SignatureStore;
   metrics: Metrics;
   providers: Map<string, Provider>;
   breakers: BreakerRegistry;
@@ -115,20 +129,18 @@ function cacheFlags(header: string | undefined, config: AppConfig): { allowExact
 
 /**
  * Reserva pelo modelo mais caro da cadeia, porque ainda não se sabe qual vai atender.
- * Só conta os modelos cujo provedor está configurado, que são os que o router vai tentar.
+ * Só conta os modelos que o router vai tentar: com provedor configurado e que aceitam o pedido.
  * Se nenhum estiver, usa a cadeia inteira. Usa o limite que de fato vai ao provedor, com o piso
  * de minOutputTokens.
  */
-function estimateUsd(
-  chain: CatalogModel[],
-  providers: Map<string, Provider>,
-  messages: ChatMessage[],
-  maxTokens: number,
-): number {
-  const promptTokens = estimatePromptTokens(messages);
-  const configured = chain.filter((model) => providers.get(model.provider)?.isConfigured());
+function estimateUsd({ chain, providers, messages, maxTokens, options, requestedOptions }: RouteOptions): number {
+  const promptTokens = estimatePromptTokens(messages, options.tools);
+  const eligible = chain.filter((model) => {
+    const provider = providers.get(model.provider);
+    return provider?.isConfigured() && !provider.unsupported(model, requestedOptions);
+  });
   return Math.max(
-    ...(configured.length > 0 ? configured : chain).map(
+    ...(eligible.length > 0 ? eligible : chain).map(
       (model) =>
         (promptTokens * model.inputPerMillion + effectiveMaxTokens(model, maxTokens) * model.outputPerMillion) /
         1_000_000,
@@ -145,6 +157,7 @@ async function prepare(
   apiKey: ApiKey,
   request: ChatRequest,
   headers: ChatHeaders,
+  stream: boolean,
   trace: RequestTrace,
 ): Promise<Prepared> {
   const rpm = await deps.budget.assertRpm(apiKey);
@@ -164,35 +177,66 @@ async function prepare(
       "providers_unavailable",
     );
   }
+  const { options } = request;
+  const route: RouteOptions = {
+    requested,
+    chain,
+    messages: await deps.signatures.recall(apiKey.id, inspected.messages),
+    temperature,
+    maxTokens,
+    options,
+    requestedOptions: { ...options, temperature: request.temperature, stream },
+    providers: deps.providers,
+    breakers: deps.breakers,
+    timeoutMs: deps.config.providerTimeoutMs,
+    // O texto que a telemetria grava passa pelos mesmos guardrails de saída da resposta.
+    observer: trace.attempts((text) => deps.guardrails.inspectOutput(text).content),
+    onObserverError: deps.onObservationError,
+  };
+  assertSupported(route);
+  // Duas perguntas parecidas pedem a mesma ferramenta com argumentos diferentes. Só a igualdade serve aqui.
+  const allowSemantic = flags.allowSemantic && !options.tools;
   return {
     rpm,
     messages: inspected.messages,
     redactions: inspected.redactions,
     redactionTypes: inspected.byType,
-    cacheEnabled: flags.allowExact || flags.allowSemantic,
+    cacheEnabled: flags.allowExact || allowSemantic,
     lookup: {
       tenantId: apiKey.id,
       modelId: requested.id,
       temperature,
       maxTokens,
       messages: inspected.messages,
+      options,
       allowExact: flags.allowExact,
-      allowSemantic: flags.allowSemantic,
+      allowSemantic,
     },
-    route: {
-      requested,
-      chain,
-      messages: inspected.messages,
-      temperature,
-      maxTokens,
-      providers: deps.providers,
-      breakers: deps.breakers,
-      timeoutMs: deps.config.providerTimeoutMs,
-      // O texto que a telemetria grava passa pelos mesmos guardrails de saída da resposta.
-      observer: trace.attempts((text) => deps.guardrails.inspectOutput(text).content),
-      onObserverError: deps.onObservationError,
-    },
+    route,
   };
+}
+
+/**
+ * O que fica fora do cache: resposta de reserva, resposta barrada pelo provedor e chamada com JSON inválido,
+ * que repetiria o erro do modelo até a entrada vencer.
+ */
+function isCacheable(result: CompletionResult, fellback: boolean): boolean {
+  if (fellback || result.finishReason === "content_filter") return false;
+  return (result.toolCalls ?? []).every((call) => isJson(call.arguments));
+}
+
+interface VisibleOutput {
+  toolCalls: ToolCall[];
+  finishReason: FinishReason;
+  withheld: boolean;
+  redactions: number;
+  byType: RedactionCounts;
+}
+
+/** As chamadas que o cliente pode ver. Uma resposta barrada pelo provedor não deve ser executada. */
+function visibleToolCalls(guardrails: Guardrails, calls: ToolCall[], finishReason: FinishReason): VisibleOutput {
+  const { withheld, ...output } = guardrails.inspectToolCalls(finishReason === "content_filter" ? [] : calls);
+  return { ...output, withheld, finishReason: withheld ? "content_filter" : finishReason };
 }
 
 async function lookupCache(deps: ChatDeps, trace: RequestTrace, prepared: Prepared): Promise<CacheHit | null> {
@@ -281,7 +325,7 @@ export async function handleChat(
   const started = performance.now();
   let redactions = 0;
   try {
-    const prepared = await prepare(deps, apiKey, request, headers, trace);
+    const prepared = await prepare(deps, apiKey, request, headers, false, trace);
     redactions = prepared.redactions;
 
     const hit = prepared.cacheEnabled ? await lookupCache(deps, trace, prepared) : null;
@@ -290,19 +334,23 @@ export async function handleChat(
       outcome = hitOutcome(hit, prepared, started);
     } else {
       const { route } = prepared;
-      const reservation = await deps.budget.reserve(
-        apiKey,
-        estimateUsd(route.chain, deps.providers, prepared.messages, route.maxTokens),
-      );
+      const reservation = await deps.budget.reserve(apiKey, estimateUsd(route));
       try {
         const routed = await completeWithFallback(route);
         const output = deps.guardrails.inspectOutput(routed.result.content);
-        redactions += output.redactions;
+        const tools = visibleToolCalls(deps.guardrails, routed.result.toolCalls ?? [], routed.result.finishReason);
+        redactions += output.redactions + tools.redactions;
         const redactionTypes = addCounts({ ...prepared.redactionTypes }, output.byType);
-        const result: CompletionResult = { ...routed.result, content: output.content };
+        addCounts(redactionTypes, tools.byType);
+        const result: CompletionResult = {
+          ...routed.result,
+          content: tools.withheld ? WITHHELD : output.content,
+          toolCalls: tools.toolCalls.length > 0 ? tools.toolCalls : undefined,
+          finishReason: tools.finishReason,
+        };
         const actualNano = modelCostNano(routed.model, result.promptTokens, result.completionTokens);
         await deps.budget.adjust(reservation, nanoToUsd(actualNano));
-        if (!routed.fellback && prepared.cacheEnabled) {
+        if (prepared.cacheEnabled && isCacheable(result, routed.fellback)) {
           await deps.cache.save(prepared.lookup, routed.model, result);
         }
         outcome = {
@@ -323,6 +371,7 @@ export async function handleChat(
       }
     }
 
+    await deps.signatures.remember(apiKey.id, outcome.result.toolCalls);
     recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
     const body = {
       id: `chatcmpl-${randomUUID()}`,
@@ -332,7 +381,7 @@ export async function handleChat(
       choices: [
         {
           index: 0,
-          message: { role: "assistant", content: outcome.result.content },
+          message: assistantMessage(outcome.result),
           finish_reason: outcome.result.finishReason,
         },
       ],
@@ -373,19 +422,21 @@ export async function handleChatStream(
   const started = performance.now();
   let redactions = 0;
   try {
-    const prepared = await prepare(deps, apiKey, request, headers, trace);
+    const prepared = await prepare(deps, apiKey, request, headers, true, trace);
     redactions = prepared.redactions;
     const chunk = chunkFactory();
 
     const hit = prepared.cacheEnabled ? await lookupCache(deps, trace, prepared) : null;
     if (hit) {
       const outcome = hitOutcome(hit, prepared, started);
+      await deps.signatures.remember(apiKey.id, outcome.result.toolCalls);
       recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
       return {
         headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
         frames: (async function* cachedFrames() {
           yield chunk(outcome.servedModel, { role: "assistant", content: "" });
-          yield chunk(outcome.servedModel, { content: outcome.result.content });
+          if (outcome.result.content) yield chunk(outcome.servedModel, { content: outcome.result.content });
+          for (const frame of toolCallFrames(chunk, outcome.servedModel, outcome.result.toolCalls)) yield frame;
           yield finalChunk(chunk, request, outcome);
           yield DONE_FRAME;
         })(),
@@ -393,10 +444,7 @@ export async function handleChatStream(
     }
 
     const { route } = prepared;
-    const reservation = await deps.budget.reserve(
-      apiKey,
-      estimateUsd(route.chain, deps.providers, prepared.messages, route.maxTokens),
-    );
+    const reservation = await deps.budget.reserve(apiKey, estimateUsd(route));
     let routed: StreamRoute;
     try {
       routed = await streamWithFallback({ ...route, signal: disconnect });
@@ -444,6 +492,8 @@ interface LiveContext {
 class LiveStream {
   /** Texto bruto do provedor, base da estimativa de custo de um stream interrompido. */
   private raw = "";
+  /** Chamadas como o modelo escreveu, com os argumentos juntados dos fragmentos. */
+  private readonly toolCalls: ToolCall[] = [];
   private redactions: number;
   private readonly redactionTypes: RedactionCounts;
   private started = false;
@@ -479,8 +529,8 @@ class LiveStream {
       await routed.events.return(undefined);
       partialNano = modelCostNano(
         routed.model,
-        estimatePromptTokens(prepared.messages),
-        Math.ceil(this.raw.length / 4),
+        estimatePromptTokens(prepared.messages, prepared.route.options.tools),
+        this.partialTokens(),
       );
       await deps.budget.adjust(reservation, nanoToUsd(partialNano));
       deps.metrics.record({
@@ -495,8 +545,8 @@ class LiveStream {
         redactionTypes: this.redactionTypes,
         attempts: routed.attempts,
         model: routed.model.id,
-        promptTokens: estimatePromptTokens(prepared.messages),
-        completionTokens: Math.ceil(this.raw.length / 4),
+        promptTokens: estimatePromptTokens(prepared.messages, prepared.route.options.tools),
+        completionTokens: this.partialTokens(),
         ttftMs: this.context.ttftMs,
       });
     } finally {
@@ -514,6 +564,23 @@ class LiveStream {
         cause,
       );
     }
+  }
+
+  /** Zero quando nada foi gerado, porque aí o provedor não cobra saída. */
+  private partialTokens(): number {
+    return Math.ceil(outputChars(this.raw, this.toolCalls) / 4);
+  }
+
+  /** Junta o pedaço à chamada e devolve o delta no formato da OpenAI. */
+  private collectTool(event: Extract<StreamEvent, { type: "tool_start" | "tool_arguments" }>): Record<string, unknown> {
+    if (event.type === "tool_start") {
+      const { index, id, name, signature } = event;
+      this.toolCalls[index] = { id, name, arguments: "", ...(signature ? { signature } : {}) };
+      return { tool_calls: [{ index, id, type: "function", function: { name, arguments: "" } }] };
+    }
+    const call = this.toolCalls[event.index];
+    if (call) call.arguments += event.text;
+    return { tool_calls: [{ index: event.index, function: { arguments: event.text } }] };
   }
 
   async *frames(): AsyncGenerator<string> {
@@ -536,8 +603,12 @@ class LiveStream {
           done = event;
           continue;
         }
-        // O gateway ainda recusa tools no pedido, então nenhum provedor emite chamada aqui.
-        if (event.type !== "delta") continue;
+        if (event.type !== "delta") {
+          // Um dado pessoal pode estar partido entre fragmentos, e só dá para trocá-lo com o JSON inteiro.
+          const delta = this.collectTool(event);
+          if (mode === "off") yield chunk(model.id, delta);
+          continue;
+        }
         this.raw += event.text;
         const visible = mode === "block" ? "" : redactor ? redactor.push(event.text) : event.text;
         if (visible) {
@@ -546,12 +617,16 @@ class LiveStream {
         }
       }
 
+      const tools = visibleToolCalls(deps.guardrails, this.toolCalls, done?.finishReason ?? "stop");
+      this.redactions += tools.redactions;
+      addCounts(this.redactionTypes, tools.byType);
+
       let tail = "";
       if (mode === "block") {
         const output = deps.guardrails.inspectOutput(this.raw);
         this.redactions += output.redactions;
         addCounts(this.redactionTypes, output.byType);
-        tail = output.content;
+        tail = tools.withheld ? WITHHELD : output.content;
       } else if (redactor) {
         tail = redactor.flush();
         this.redactions += redactor.redactions;
@@ -561,18 +636,22 @@ class LiveStream {
         content += tail;
         yield chunk(model.id, { content: tail });
       }
+      // As assinaturas precisam estar guardadas antes de o cliente poder responder à chamada.
+      await deps.signatures.remember(apiKey.id, tools.toolCalls);
+      if (mode !== "off") yield* toolCallFrames(chunk, model.id, tools.toolCalls);
 
       const result: CompletionResult = {
         content,
-        finishReason: done?.finishReason ?? "stop",
-        promptTokens: done?.promptTokens ?? estimatePromptTokens(prepared.messages),
-        completionTokens: done?.completionTokens ?? Math.max(1, Math.ceil(this.raw.length / 4)),
+        toolCalls: tools.toolCalls.length > 0 ? tools.toolCalls : undefined,
+        finishReason: tools.finishReason,
+        promptTokens: done?.promptTokens ?? estimatePromptTokens(prepared.messages, prepared.route.options.tools),
+        completionTokens: done?.completionTokens ?? this.partialTokens(),
         provider: routed.provider,
         upstreamModel: done?.upstreamModel ?? model.upstreamModel,
       };
       const actualNano = modelCostNano(model, result.promptTokens, result.completionTokens);
       await deps.budget.adjust(reservation, nanoToUsd(actualNano));
-      if (!routed.fellback && prepared.cacheEnabled) {
+      if (prepared.cacheEnabled && isCacheable(result, routed.fellback)) {
         await deps.cache.save(prepared.lookup, model, result);
       }
       const outcome: Outcome = {
@@ -651,6 +730,21 @@ function finalChunk(chunk: ChunkFactory, request: ChatRequest, outcome: Outcome)
   );
 }
 
+function openAIToolCall({ id, name, arguments: args }: ToolCall): Record<string, unknown> {
+  return { id, type: "function", function: { name, arguments: args } };
+}
+
+/** content é null quando só há chamadas, como na OpenAI. */
+function assistantMessage({ content, toolCalls }: CompletionResult): Record<string, unknown> {
+  if (!toolCalls) return { role: "assistant", content };
+  return { role: "assistant", content: content || null, tool_calls: toolCalls.map(openAIToolCall) };
+}
+
+/** Chamadas já completas, um pedaço para cada. */
+function* toolCallFrames(chunk: ChunkFactory, model: string, calls: ToolCall[] = []): Generator<string> {
+  for (const [index, call] of calls.entries()) yield chunk(model, { tool_calls: [{ index, ...openAIToolCall(call) }] });
+}
+
 function baseHeaders(provider: string, cache: CacheKind, rpm: RateInfo): Record<string, string> {
   return {
     "x-gateway-provider": provider,
@@ -687,6 +781,11 @@ function gatewayBody(request: ChatRequest, outcome: Outcome): Record<string, unk
   };
 }
 
+/** O texto da resposta, ou a mensagem inteira em JSON quando há chamadas. */
+function observedOutput(result: CompletionResult): string {
+  return result.toolCalls ? JSON.stringify(assistantMessage(result)) : result.content;
+}
+
 function publishLangfuse(
   deps: ChatDeps,
   apiKey: ApiKey,
@@ -712,7 +811,7 @@ function publishLangfuse(
     completionTokens: outcome.result.completionTokens,
     costUsd: nanoToUsd(outcome.costNano),
     messages: sendContent ? messages : undefined,
-    output: sendContent ? outcome.result.content : undefined,
+    output: sendContent ? observedOutput(outcome.result) : undefined,
   });
   return sendLangfuse({
     baseUrl: deps.config.langfuseBaseUrl,

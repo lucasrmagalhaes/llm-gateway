@@ -18,7 +18,7 @@ import {
 import type { CacheHit } from "../cache/cache.js";
 import { GatewayError } from "../errors.js";
 import type { CircuitState } from "../routing/circuit-breaker.js";
-import type { AttemptObserver, AttemptTracker } from "../routing/router.js";
+import type { AttemptObserver, AttemptTracker, SkippedOutcome } from "../routing/router.js";
 import type {
   Attempt,
   CacheKind,
@@ -429,14 +429,15 @@ class RecordingTrace implements RequestTrace {
     };
   }
 
-  private skipped(model: CatalogModel, outcome: "skipped_unconfigured" | "skipped_circuit_open"): void {
+  private skipped(model: CatalogModel, outcome: SkippedOutcome): void {
     const provider = genAiProviderName(model.provider);
     this.core.instruments.attempts.add(1, {
       "gen_ai.provider.name": provider,
       "gateway.model.id": model.id,
       "gateway.attempt.outcome": outcome,
     });
-    // Provedor sem chave é configuração, não acontecimento do pedido: só entra na métrica.
+    // Provedor sem chave é configuração, e modelo que não aceita um parâmetro é característica dele.
+    // Nenhum dos dois é falha do pedido: só entram na métrica.
     if (outcome !== "skipped_circuit_open") return;
     const attributes: Attributes = {
       "gen_ai.operation.name": CHAT_OPERATION,

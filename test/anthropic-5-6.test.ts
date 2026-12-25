@@ -87,19 +87,34 @@ describe("Claude 5.6: thinking sempre ligado", () => {
     expect(effectiveMaxTokens(mock, 256)).toBe(256);
   });
 
-  it("o cliente nao consegue mandar thinking, temperature nem amostragem ao 5.6", async () => {
+  it.each([
+    ["temperature", { temperature: 1.5 }],
+    ["top_p", { top_p: 0.5 }],
+    ["top_k", { top_k: 3 }],
+    ["thinking", { thinking: { type: "disabled" } }],
+    ["output_config", { output_config: { effort: "max" } }],
+    ["reasoning_effort", { reasoning_effort: "none" }],
+  ])("recusa %s pedido ao 5.6 sem chamar a Anthropic", async (param, extra) => {
     const upstreams = fakeUpstreams({ anthropic: () => anthropicReply("ok") });
     const app = track(await createApp({ ANTHROPIC_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
     const response = await postChat(app, {
       model: "claude-sonnet-5-6",
       messages: [{ role: "user", content: "oi" }],
-      temperature: 1.5,
-      top_p: 0.5,
-      top_k: 3,
+      ...extra,
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().error.code).toBe("unsupported_parameter");
+    expect(response.json().error.message).toContain(param);
+    expect(upstreams.calls).toHaveLength(0);
+  });
+
+  it("manda ao 5.6 so os campos do catalogo, com o piso de saida", async () => {
+    const upstreams = fakeUpstreams({ anthropic: () => anthropicReply("ok") });
+    const app = track(await createApp({ ANTHROPIC_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
+    const response = await postChat(app, {
+      model: "claude-sonnet-5-6",
+      messages: [{ role: "user", content: "oi" }],
       max_tokens: 100,
-      thinking: { type: "disabled" },
-      output_config: { effort: "max" },
-      reasoning_effort: "none",
     });
     expect(response.statusCode).toBe(200);
     expect(response.json().choices[0].message.content).toBe("ok");
@@ -113,7 +128,7 @@ describe("Claude 5.6: thinking sempre ligado", () => {
     for (const field of ["temperature", "top_p", "top_k", "reasoning_effort"]) expect(body).not.toHaveProperty(field);
   });
 
-  it("uma entrada de GATEWAY_CATALOG_FILE com thinking desligado e temperature nao chega a Anthropic assim", async () => {
+  it("uma entrada de GATEWAY_CATALOG_FILE com thinking desligado e top_k nao chega a Anthropic assim", async () => {
     const file = catalogFile([
       {
         id: "claude-sonnet-5-6",
@@ -132,7 +147,6 @@ describe("Claude 5.6: thinking sempre ligado", () => {
     const response = await postChat(app, {
       model: "claude-sonnet-5-6",
       messages: [{ role: "user", content: "oi" }],
-      temperature: 0.7,
     });
     expect(response.statusCode).toBe(200);
     const body = upstreams.calls[0]?.body ?? {};
@@ -280,7 +294,6 @@ describe("Claude 5.6: thinking sempre ligado", () => {
     const response = await postChat(app, {
       model: "claude-haiku-5-5",
       messages: [{ role: "user", content: "oi" }],
-      temperature: 0.7,
     });
     expect(response.statusCode).toBe(200);
     const body = upstreams.calls[0]?.body ?? {};

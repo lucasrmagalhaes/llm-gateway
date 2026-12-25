@@ -5,8 +5,10 @@ import type {
   CatalogModel,
   ChatMessage,
   CompletionResult,
+  GenerationOptions,
   Provider,
   ProviderCall,
+  RequestedOptions,
   StreamEvent,
 } from "../types.js";
 import type { BreakerRegistry } from "./circuit-breaker.js";
@@ -89,13 +91,16 @@ function isFallback(requested: CatalogModel, served: CatalogModel, attempts: Att
   return attempts.some((attempt) => attempt.outcome === "error" || attempt.outcome === "skipped_circuit_open");
 }
 
+/** Motivos para pular um modelo sem chamar o provedor. */
+export type SkippedOutcome = Extract<Attempt["outcome"], `skipped_${string}`>;
+
 /**
  * Quem acompanha as tentativas, como a telemetria. O roteador só avisa o que aconteceu, sem saber
  * de spans nem de métricas.
  */
 export interface AttemptObserver {
   /** Modelo pulado sem chamada ao provedor. */
-  skipped(model: CatalogModel, outcome: "skipped_unconfigured" | "skipped_circuit_open"): void;
+  skipped(model: CatalogModel, outcome: SkippedOutcome): void;
   /** Chamada prestes a sair. Cada acompanhamento devolvido recebe exatamente um `end`. */
   start(attempt: { model: CatalogModel; provider: Provider; call: ProviderCall; stream: boolean }): AttemptTracker;
 }
@@ -115,6 +120,10 @@ export interface RouteOptions {
   messages: ChatMessage[];
   temperature: number;
   maxTokens: number;
+  /** Parâmetros opcionais, na forma que vai para o adaptador. */
+  options: GenerationOptions;
+  /** O que o cliente pediu de forma explícita. Um modelo que não aceita algum destes não é usado. */
+  requestedOptions: RequestedOptions;
   providers: Map<string, Provider>;
   breakers: BreakerRegistry;
   timeoutMs: number;
@@ -126,6 +135,25 @@ export interface RouteOptions {
 /** Limite de saída que vai ao provedor: o do pedido, ou o piso do modelo se for maior. */
 export function effectiveMaxTokens(model: CatalogModel, requested: number): number {
   return Math.max(requested, model.minOutputTokens ?? 0);
+}
+
+/**
+ * Recusa o pedido quando o modelo pedido não aceita algum parâmetro. Com o modelo auto, só quando
+ * nenhum da cadeia aceita. Os modelos de reserva que não aceitam são pulados depois, em runChain.
+ */
+export function assertSupported(options: RouteOptions): void {
+  const candidates = options.requested.provider === "virtual" ? options.chain : [options.requested];
+  const rejected = candidates.map((model) =>
+    options.providers.get(model.provider)?.unsupported(model, options.requestedOptions),
+  );
+  const [param] = rejected;
+  if (!param || !rejected.every(Boolean)) return;
+  throw new GatewayError(
+    400,
+    `O modelo ${options.requested.id} nao aceita o parametro ${param} neste pedido.`,
+    "invalid_request_error",
+    "unsupported_parameter",
+  );
 }
 
 function asProviderError(error: unknown, provider: string): ProviderError {
@@ -211,6 +239,12 @@ async function runChain<T>(
       continue;
     }
 
+    if (provider.unsupported(model, options.requestedOptions)) {
+      attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_unsupported", latencyMs: 0 });
+      observer?.skipped(model, "skipped_unsupported");
+      continue;
+    }
+
     const breaker = options.breakers.get(model.provider);
     if (!breaker.canRequest()) {
       attempts.push({ provider: model.provider, modelId: model.id, outcome: "skipped_circuit_open", latencyMs: 0 });
@@ -219,6 +253,7 @@ async function runChain<T>(
     }
 
     const call: ProviderCall = {
+      ...options.options,
       model: model.upstreamModel,
       messages: options.messages,
       temperature: model.acceptsTemperature === false ? undefined : options.temperature,

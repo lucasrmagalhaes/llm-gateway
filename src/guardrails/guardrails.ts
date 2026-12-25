@@ -1,5 +1,5 @@
 import { GatewayError } from "../errors.js";
-import type { ChatMessage } from "../types.js";
+import type { ChatMessage, ToolCall } from "../types.js";
 
 export type GuardrailMode = "off" | "redact" | "block";
 
@@ -154,6 +154,35 @@ export function redactSensitive(input: string): { text: string; count: number; b
   return { text, count, byType };
 }
 
+/**
+ * Redação de um texto que pode ser JSON: argumentos de ferramenta e o resultado dela.
+ * Troca valor por valor, porque um cartão escrito como número viraria `{"cartao":[cartao]}`, que não é JSON.
+ * Percorre o texto em vez de usar JSON.parse para não perder dígitos de números longos nem mudar a formatação.
+ */
+export function redactJson(input: string): { text: string; count: number; byType: RedactionCounts } {
+  if (!isJson(input)) return redactSensitive(input);
+  let count = 0;
+  const byType: RedactionCounts = {};
+  const text = input.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, (token) => {
+    const value = token.startsWith('"') ? (JSON.parse(token) as string) : token;
+    const result = redactSensitive(value);
+    if (result.count === 0) return token;
+    count += result.count;
+    addCounts(byType, result.byType);
+    return JSON.stringify(result.text);
+  });
+  return { text, count, byType };
+}
+
+export function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const LEET: Record<string, string> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t" };
 
 /**
@@ -218,6 +247,9 @@ export class StreamRedactor {
   }
 }
 
+/** Texto que substitui uma resposta retida no modo block. */
+export const WITHHELD = "A resposta foi retida porque continha dado sensivel.";
+
 export class Guardrails {
   constructor(
     readonly mode: GuardrailMode,
@@ -225,7 +257,9 @@ export class Guardrails {
   ) {}
 
   inspectInput(messages: ChatMessage[]): InputInspection {
-    const joined = messages.map((message) => message.content).join("\n");
+    const joined = messages
+      .flatMap((message) => [message.content, ...(message.toolCalls ?? []).map((call) => call.arguments)])
+      .join("\n");
     if (joined.length > this.maxChars) {
       throw new GatewayError(
         400,
@@ -241,9 +275,23 @@ export class Guardrails {
       throw new GatewayError(400, injection, "invalid_request_error", "guardrail_blocked");
     }
 
+    let redactions = 0;
+    const byType: RedactionCounts = {};
+    const clean = (result: { text: string; count: number; byType: RedactionCounts }) => {
+      redactions += result.count;
+      addCounts(byType, result.byType);
+      return result.text;
+    };
+    const next = messages.map((message): ChatMessage => {
+      if (message.role === "tool") return { ...message, content: clean(redactJson(message.content)) };
+      const content = clean(redactSensitive(message.content));
+      if (!message.toolCalls) return { ...message, content };
+      const toolCalls = message.toolCalls.map((call) => ({ ...call, arguments: clean(redactJson(call.arguments)) }));
+      return { ...message, content, toolCalls };
+    });
+
     if (this.mode === "block") {
-      const redacted = redactSensitive(joined);
-      if (redacted.count > 0) {
+      if (redactions > 0) {
         throw new GatewayError(
           400,
           "O pedido contem dado sensivel (email, CPF, CNPJ, telefone, cartao ou segredo) e o modo block recusou o envio.",
@@ -253,15 +301,6 @@ export class Guardrails {
       }
       return { messages, redactions: 0, byType: {} };
     }
-
-    let redactions = 0;
-    const byType: RedactionCounts = {};
-    const next = messages.map((message) => {
-      const result = redactSensitive(message.content);
-      redactions += result.count;
-      addCounts(byType, result.byType);
-      return { role: message.role, content: result.text };
-    });
     return { messages: next, redactions, byType };
   }
 
@@ -269,12 +308,28 @@ export class Guardrails {
     if (this.mode === "off") return { content, redactions: 0, byType: {} };
     const result = redactSensitive(content);
     if (this.mode === "block" && result.count > 0) {
-      return {
-        content: "A resposta foi retida porque continha dado sensivel.",
-        redactions: result.count,
-        byType: result.byType,
-      };
+      return { content: WITHHELD, redactions: result.count, byType: result.byType };
     }
     return { content: result.text, redactions: result.count, byType: result.byType };
+  }
+
+  /** Argumentos que o modelo escreveu. No modo block, um dado sensível em qualquer chamada retém todas. */
+  inspectToolCalls(calls: ToolCall[]): {
+    toolCalls: ToolCall[];
+    withheld: boolean;
+    redactions: number;
+    byType: RedactionCounts;
+  } {
+    if (this.mode === "off") return { toolCalls: calls, withheld: false, redactions: 0, byType: {} };
+    let redactions = 0;
+    const byType: RedactionCounts = {};
+    const toolCalls = calls.map((call) => {
+      const result = redactJson(call.arguments);
+      redactions += result.count;
+      addCounts(byType, result.byType);
+      return { ...call, arguments: result.text };
+    });
+    const withheld = this.mode === "block" && redactions > 0;
+    return { toolCalls: withheld ? [] : toolCalls, withheld, redactions, byType };
   }
 }

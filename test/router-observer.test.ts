@@ -76,6 +76,8 @@ function route(observer: AttemptObserver, providers = [provider("a"), provider("
     messages: [{ role: "user", content: "oi" }],
     temperature: 0,
     maxTokens: 16,
+    options: {},
+    requestedOptions: { stream: false },
     providers: new Map(providers.map((item) => [item.name, item])),
     breakers,
     timeoutMs: 1000,
