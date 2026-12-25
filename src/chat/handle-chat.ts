@@ -41,8 +41,8 @@ import type {
 } from "../types.js";
 import { costNano, nanoToUsd } from "../util/money.js";
 import { estimatePromptTokens, outputChars } from "../util/tokens.js";
+import type { CallStateStore } from "./call-state.js";
 import { Broadcast, type InFlight, SharedStream } from "./in-flight.js";
-import type { SignatureStore } from "./signatures.js";
 
 export interface ChatRequest {
   model: string;
@@ -74,7 +74,7 @@ export interface ChatDeps {
   cache: ResponseCache;
   budget: BudgetService;
   guardrails: Guardrails;
-  signatures: SignatureStore;
+  callState: CallStateStore;
   /** Pedidos iguais em andamento, separados porque um stream não serve quem quer a resposta inteira. */
   completions: InFlight<Promise<Outcome>>;
   streams: InFlight<SharedStream<OpenedStream>>;
@@ -187,7 +187,7 @@ async function prepare(
   const route: RouteOptions = {
     requested,
     chain,
-    messages: await deps.signatures.recall(apiKey.id, inspected.messages),
+    messages: await deps.callState.recall(apiKey.id, inspected.messages),
     temperature,
     maxTokens,
     options,
@@ -441,7 +441,7 @@ export async function handleChat(
     const shared = await flight;
     const outcome = leader ? shared : followerOutcome(shared, prepared, started);
 
-    await deps.signatures.remember(apiKey.id, outcome.result.toolCalls);
+    await deps.callState.remember(apiKey.id, outcome.result.toolCalls);
     recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
     const body = {
       id: `chatcmpl-${randomUUID()}`,
@@ -510,7 +510,7 @@ export async function handleChatStream(
 
     if ("hit" in opened) {
       const outcome = hitOutcome(opened.hit, prepared, started);
-      await deps.signatures.remember(apiKey.id, outcome.result.toolCalls);
+      await deps.callState.remember(apiKey.id, outcome.result.toolCalls);
       recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
       return {
         headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
@@ -739,8 +739,8 @@ class LiveStream {
   /** Junta o pedaço à chamada e devolve o delta no formato da OpenAI. */
   private collectTool(event: Extract<StreamEvent, { type: "tool_start" | "tool_arguments" }>): Record<string, unknown> {
     if (event.type === "tool_start") {
-      const { index, id, name, signature } = event;
-      this.toolCalls[index] = { id, name, arguments: "", ...(signature ? { signature } : {}) };
+      const { index, id, name, state } = event;
+      this.toolCalls[index] = { id, name, arguments: "", ...(state ? { state } : {}) };
       return { tool_calls: [{ index, id, type: "function", function: { name, arguments: "" } }] };
     }
     const call = this.toolCalls[event.index];
@@ -796,8 +796,8 @@ class LiveStream {
       content += tail;
       publish({ content: tail });
     }
-    // As assinaturas precisam estar guardadas antes de o cliente poder responder à chamada.
-    await deps.signatures.remember(apiKey.id, tools.toolCalls);
+    // O estado das chamadas precisa estar guardado antes de o cliente poder responder à chamada.
+    await deps.callState.remember(apiKey.id, tools.toolCalls);
     if (mode !== "off") for (const delta of toolCallDeltas(tools.toolCalls)) publish(delta);
 
     const result: CompletionResult = {

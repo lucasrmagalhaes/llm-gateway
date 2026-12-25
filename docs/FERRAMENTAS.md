@@ -2,7 +2,7 @@
 
 > **Estado: implementado**, testado só com provedores simulados. Nenhuma linha desta tabela foi confirmada com uma chave real.
 
-O cliente fala sempre o formato Chat Completions da OpenAI. Cada adaptador traduz na ida e na volta. A documentação foi consultada em 2026-12-23, e a da DeepSeek em 2026-12-25, sem nenhuma chamada a modelo. O que ela não diz está em [O que não foi confirmado](#o-que-não-foi-confirmado).
+O cliente fala sempre o formato Chat Completions da OpenAI. Cada adaptador traduz na ida e na volta. A documentação foi consultada em 2026-12-23, e as da DeepSeek e do Claude Sonnet 5.6 em 2026-12-25, sem nenhuma chamada a modelo. O que ela não diz está em [O que não foi confirmado](#o-que-não-foi-confirmado).
 
 - [Resumo](#resumo)
 - [Definição da ferramenta](#definição-da-ferramenta)
@@ -22,7 +22,7 @@ As colunas valem para a API e o modelo padrão do catálogo:
 | Provedor | API | Modelo |
 | --- | --- | --- |
 | OpenAI | Chat Completions | `gpt-6-luna`, com `reasoning_effort: "none"` |
-| Anthropic | Messages, versão `2023-06-01` | `claude-haiku-5-5`, com `thinking` desligado |
+| Anthropic | Messages, versão `2023-06-01` | `claude-sonnet-5-6`, com `thinking` sempre ligado, e `claude-haiku-5-5`, com `thinking` desligado |
 | Gemini | `generateContent`, v1beta | `gemini-3.5-flash-lite` |
 | Groq | Chat Completions compatível | `openai/gpt-oss-120b`, com `reasoning_effort: "low"` |
 | DeepSeek | Chat Completions compatível | `deepseek-flash`, com `thinking` desligado |
@@ -38,7 +38,7 @@ As colunas valem para a API e o modelo padrão do catálogo:
 | Argumentos da chamada | texto JSON | objeto | objeto | texto JSON | texto JSON |
 | Resultado | mensagem `tool` | bloco `tool_result` em mensagem `user` | parte `functionResponse` em mensagem `user` | mensagem `tool` | mensagem `tool` |
 | Argumentos no stream | em fragmentos | em fragmentos | inteiros | inteiros ou em fragmentos | em fragmentos |
-| Particularidade | só aceita ferramentas sem raciocínio | recusa resultado fora de ordem | exige assinatura em cada etapa | responde 400 quando o modelo erra a chamada | só aceita ferramentas aqui sem raciocínio |
+| Particularidade | só aceita ferramentas sem raciocínio | recusa resultado fora de ordem; o Sonnet 5.6 quer o raciocínio de volta | exige assinatura em cada etapa | responde 400 quando o modelo erra a chamada | só aceita ferramentas aqui sem raciocínio |
 
 ## Definição da ferramenta
 
@@ -67,7 +67,7 @@ Limites que o gateway confere antes de chamar o provedor, para o mesmo pedido se
 | função nomeada | `{ type: "tool", name }` | `mode: "ANY"` e `allowedFunctionNames: [name]` | igual | igual |
 
 - `tool_choice` sem `tools`, ou com um nome que não está em `tools`, é recusado pelo gateway.
-- **Anthropic:** `any` e `tool` dão 400 nos modelos Fable e Mythos 5.1 e 5.2, e em Opus e Sonnet 5.5 e 5.6. O Haiku 5.5 aceita.
+- **Anthropic:** `any` e `tool` dão 400 nos modelos Fable e Mythos 5.1 e 5.2, e em Opus e Sonnet 5.5 e 5.6. O gateway recusa antes, com `unsupported_parameter`. O Haiku 5.5 aceita.
 - **DeepSeek:** `required` e função nomeada dão 400 com o raciocínio ligado. Desligado, como no catálogo, valem as quatro formas.
 - **Groq:** se o modelo não cumprir a escolha, a resposta é 400. Isso inclui `"none"` quando ele tenta chamar mesmo assim.
 
@@ -91,7 +91,7 @@ A chamada, na mensagem do assistente:
 | `function.name` | `name` | `name` | igual | igual |
 | `function.arguments` (texto) | `input` (objeto) | `args` (objeto) | igual | igual |
 | `content: null` | sem bloco de texto, porque texto vazio é inválido | sem parte de texto | igual | igual |
-| sem equivalente | sem equivalente | `thoughtSignature` na primeira chamada de cada etapa | sem equivalente | `reasoning_content`, só com raciocínio ligado |
+| sem equivalente | blocos `thinking` e `redacted_thinking`, no começo da mensagem, quando o modelo raciocina | `thoughtSignature` na primeira chamada de cada etapa | sem equivalente | `reasoning_content`, só com raciocínio ligado |
 
 O resultado, enviado pelo cliente:
 
@@ -175,7 +175,7 @@ delta: {}, finish_reason: "tool_calls"
 4. Valores neutros não são erro: `n: 1`, `parallel_tool_calls: true`, `response_format: { type: "text" }` e campos `null`.
 5. Um campo que o gateway não conhece também dá 400. As exceções são `user`, que não muda a resposta, e `stream_options`, porque o uso de tokens já vem sempre no último pedaço.
 
-**Isto mudou o que funcionava.** Um cliente que manda `temperature` para `claude-haiku-5-5` recebia 200 e o valor era descartado. Agora recebe 400. No Gemini acontece o mesmo. Quem não manda `temperature` não é afetado.
+**Isto mudou o que funcionava.** Um cliente que manda `temperature` para `claude-sonnet-5-6` ou `claude-haiku-5-5` recebia 200 e o valor era descartado. Agora recebe 400. No Gemini acontece o mesmo. Quem não manda `temperature` não é afetado.
 
 ### Assinatura do Gemini
 
@@ -192,6 +192,21 @@ O Google usa um campo extra, `extra_content`. Medi com o SDK oficial `openai` 7.
 Por isso o gateway guarda a assinatura no store (Redis ou memória), por cliente e `id` da chamada, com prazo de validade. O cliente não precisa fazer nada.
 
 Quando não há assinatura guardada, vai o valor que o Google documenta para histórico vindo de outro modelo, `skip_thought_signature_validator`. É o caso do fallback no meio da conversa. O Google desaconselha esse uso como rotina.
+
+### Raciocínio do Claude Sonnet 5.6
+
+O Sonnet 5.6 raciocina sempre, e os blocos `thinking` e `redacted_thinking` de uma chamada devem voltar com o resultado dela, sem nenhuma mudança. Sem eles não há erro, mas o modelo perde o raciocínio que levou à chamada. O gateway os guarda do mesmo jeito que a assinatura do Gemini, e eles nunca vão ao cliente.
+
+Há uma condição. Nos modelos 5.6, um bloco só vale se `system`, `tools` e as mensagens anteriores forem os mesmos de quando ele foi escrito. Se algo mudou, a resposta é 400. Por isso cada bloco é guardado com uma impressão digital do que o precedia:
+
+| Situação | O que o gateway manda |
+| --- | --- |
+| Nada mudou antes da chamada | os blocos, no começo da mensagem |
+| O cliente mudou o `system`, uma ferramenta ou uma mensagem anterior | a conversa sem esses blocos |
+| Um bloco anterior não foi achado (prazo vencido, outra instância sem Redis) | a conversa sem ele e sem os seguintes, porque a sequência não pode ter buraco |
+| A chamada veio de outro provedor | a conversa sem blocos |
+
+Um `system` com a data ou a hora muda a cada pedido, e nesse caso o raciocínio nunca volta. Para aproveitá-lo, deixe o `system` fixo.
 
 ### Fallback no meio da conversa
 
@@ -234,6 +249,7 @@ A documentação não responde a estes pontos. A última coluna é o que o adapt
 | OpenAI | `finish_reason` com função forçada: `stop` ou `tool_calls` | decide pela presença de chamadas |
 | OpenAI | `top_p` e `seed` no `gpt-6-luna` | repassa; uma recusa volta como `upstream_rejected` |
 | Anthropic | tamanho máximo do `id` e quantidade máxima de ferramentas | repassa a recusa |
+| Anthropic | se o raciocínio continua válido quando a redação troca um argumento da própria chamada | a documentação só cita o que vem antes do bloco, então envia; uma recusa volta como `upstream_rejected` |
 | Gemini | se o `gemini-3.5-flash-lite` exige a assinatura; a página fala em "Gemini 3" | trata como exigida |
 | Gemini | em que pedaço do stream vem a assinatura | lê em qualquer parte, inclusive de texto vazio |
 | Gemini | se a assinatura continua válida quando a redação troca um argumento | envia assim mesmo; uma recusa volta como `upstream_rejected` |
@@ -259,7 +275,7 @@ O teste de contrato opcional com chave real, primeiro item do roadmap, é o que 
 As páginas da OpenAI, da Groq, da DeepSeek e do Gemini foram lidas por uma ferramenta que devolve cópias e trechos, e não a página original. As do Gemini eram cópias do começo de novembro de 2026. A especificação da OpenAI, a descrição da API do Gemini, os SDKs e as páginas da Anthropic foram lidos direto.
 
 - **OpenAI:** [especificação da API](https://github.com/openai/openai-openapi), [function calling](https://developers.openai.com/api/docs/guides/function-calling), [gpt-6-luna](https://developers.openai.com/api/docs/models/gpt-6-luna), [migração para Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses), [lista de implantação](https://developers.openai.com/api/docs/guides/deployment-checklist)
-- **Anthropic:** [definir ferramentas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [tratar chamadas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls), [uso paralelo](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [motivos de parada](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons), [limites de strict](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models), [parâmetros por modelo](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration)
+- **Anthropic:** [definir ferramentas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [tratar chamadas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls), [uso paralelo](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [motivos de parada](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons), [limites de strict](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models), [parâmetros por modelo](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration), [raciocínio com ferramentas](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use), [blocos de raciocínio](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks), [conferência do que vem antes](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks), [migração para o Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide)
 - **Gemini:** [function calling no generateContent](https://ai.google.dev/gemini-api/docs/generate-content/function-calling), [assinaturas](https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures), [novidades do 3.6 Flash e do 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.6), [saída estruturada](https://ai.google.dev/gemini-api/docs/generate-content/structured-output), [descrição da API](https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta)
 - **Groq:** [ferramentas locais](https://console.groq.com/docs/tool-use/local-tool-calling), [modelos e paralelismo](https://console.groq.com/docs/tool-use/overview), [referência da API](https://console.groq.com/docs/api-reference), [compatibilidade com a OpenAI](https://console.groq.com/docs/openai), [saída estruturada](https://console.groq.com/docs/structured-outputs)
 - **DeepSeek:** [ferramentas](https://api-docs.deepseek.com/guides/tool_calls/), [referência da API](https://api-docs.deepseek.com/api/create-chat-completion/), [raciocínio](https://api-docs.deepseek.com/guides/thinking_mode/)

@@ -4,9 +4,9 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { ResponseCache } from "./cache/cache.js";
 import { HashingEmbedder } from "./cache/embeddings.js";
 import { loadCatalog } from "./catalog.js";
+import { CallStateStore } from "./chat/call-state.js";
 import { type ChatDeps, handleChat, handleChatStream } from "./chat/handle-chat.js";
 import { InFlight } from "./chat/in-flight.js";
-import { SignatureStore } from "./chat/signatures.js";
 import { type AppConfig, authenticate, configWarnings, DEMO_KEY, loadConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
 import { Guardrails } from "./guardrails/guardrails.js";
@@ -120,7 +120,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     cache,
     budget,
     guardrails,
-    signatures: new SignatureStore(store),
+    callState: new CallStateStore(store),
     completions: new InFlight(),
     streams: new InFlight(),
     metrics,

@@ -25,7 +25,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 | [19](#19-telemetria-só-com-destino-configurado) | Telemetria só com destino configurado | Um SDK registrado de fora não recebe os spans do gateway |
 | [20](#20-langfuse-por-otlp-como-opção-com-exportador-próprio) | Langfuse por OTLP como opção, com exportador próprio | Autenticação e tradução seguem a documentação, sem teste contra um Langfuse real |
 | [21](#21-parâmetro-sem-suporte-é-erro) | Parâmetro sem suporte é erro | Cliente que mandava `temperature` ao Claude recebe 400 |
-| [22](#22-a-assinatura-do-gemini-fica-no-gateway) | A assinatura do Gemini fica no gateway | Mais um estado no store |
+| [22](#22-o-estado-das-chamadas-fica-no-gateway) | O estado das chamadas fica no gateway | Mais um estado no store |
 | [23](#23-redação-nos-valores-do-json-dos-argumentos) | Redação nos valores do JSON dos argumentos | Argumentos saem de uma vez no streaming |
 | [24](#24-pedidos-idênticos-em-voo-dividem-a-chamada) | Pedidos idênticos em voo dividem a chamada | Uma falha chega a todos os que esperavam |
 
@@ -135,7 +135,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Contexto.** O gateway usa uma fatia pequena de cada API: um pedido de chat, com e sem streaming e com ferramentas.
 
-**Decisão.** Cinco adaptadores escritos sobre `fetch`, o maior com 280 linhas, e um leitor de SSE próprio. O `fetch` é um parâmetro, o que torna os testes diretos.
+**Decisão.** Cinco adaptadores escritos sobre `fetch`, o maior com cerca de 360 linhas, e um leitor de SSE próprio. O `fetch` é um parâmetro, o que torna os testes diretos.
 
 **Alternativa descartada.** Os SDKs oficiais. Seriam três dependências grandes, cada uma com sua política de retry e de timeout, que o gateway precisaria desligar para o fallback e o disjuntor funcionarem como descrito.
 
@@ -229,15 +229,15 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Custo.** Quebra clientes que funcionavam por acaso: o `claude-sonnet-5-6`, o `claude-haiku-5-5` e o `gemini-3.5-flash-lite` não aceitam `temperature`, e um pedido com ela passou de 200 a 400. Um campo novo da OpenAI também dá 400 até alguém o acrescentar aqui.
 
-## 22. A assinatura do Gemini fica no gateway
+## 22. O estado das chamadas fica no gateway
 
-**Contexto.** O Gemini 3 manda uma `thoughtSignature` com a chamada de ferramenta e a exige de volta com o resultado. O formato da OpenAI não tem onde levá-la.
+**Contexto.** O Gemini 3 manda uma `thoughtSignature` com a chamada de ferramenta e a exige de volta com o resultado. O Claude Sonnet 5.6 manda blocos de raciocínio e os espera de volta. O formato da OpenAI não tem onde levar nenhum dos dois.
 
-**Decisão.** Guardar no store por 24 horas, por cliente e id da chamada, e recolocar quando a conversa volta. Sem assinatura guardada, vai o valor substituto que o Google documenta.
+**Decisão.** Guardar no store por 24 horas, por cliente e id da chamada, e recolocar quando a conversa volta. Sem assinatura guardada, vai o valor substituto que o Google documenta. O raciocínio só volta se o que veio antes dele não mudou, porque a Anthropic responde 400 quando mudou. Sem ele, a conversa segue.
 
-**Alternativa descartada.** Mandar a assinatura ao cliente em `extra_content`, como faz o Google. Medi com o SDK oficial 7.69.0: `create()` e `stream()` devolvem o campo, mas `runTools()` o descarta, e o ciclo automático quebraria.
+**Alternativa descartada.** Mandar esses dados ao cliente em `extra_content`, como faz o Google. Medi com o SDK oficial 7.69.0: `create()` e `stream()` devolvem o campo, mas `runTools()` o descarta, e o ciclo automático quebraria.
 
-**Custo.** Com várias instâncias e sem Redis, a conversa que cai em outra instância usa o valor substituto, que o Google desaconselha como rotina.
+**Custo.** Com várias instâncias e sem Redis, a conversa que cai em outra instância usa o valor substituto, que o Google desaconselha como rotina, e o Claude perde o raciocínio da etapa anterior. Um `system` que muda a cada pedido, com a hora por exemplo, tem o mesmo efeito.
 
 ## 23. Redação nos valores do JSON dos argumentos
 

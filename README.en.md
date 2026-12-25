@@ -22,7 +22,7 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 659, with no external network, covering 97.4% of statements and 91.5% of branches |
+| Tests | 701, with no external network, covering 97.5% of statements and 91.7% of branches |
 | Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming, and completes the tool cycle on the five simulated providers |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
@@ -263,6 +263,7 @@ console.log(await runner.finalContent());
 - **Fallback mid-conversation.** The history is translated from scratch on every request. A call made by OpenAI can have its result answered by Anthropic.
 - **An unsupported parameter returns 400.** The error names the field and the model, and no provider is called. A fallback model that does not accept the field is skipped.
 - **Gemini signature.** Gemini requires back a piece of data the OpenAI format has no place for. The gateway stores it and puts it back on its own.
+- **Sonnet 5.6 reasoning.** The reasoning blocks of a call go back to the model with its result, also through the gateway. If the client changes `system`, the tools or the history midway, they are left out, because Anthropic would return 400.
 - **Invalid JSON from the model** reaches the client as is, and is not cached.
 - **Personal data.** In `redact` mode, the tool receives `[email]` instead of the address. To receive the real data, use `GUARDRAIL_MODE=off`.
 
@@ -411,16 +412,16 @@ The load test measures the request path: throughput, latency and cost with and w
 npm run load
 ```
 
-Measured on 12/04/2026 on a shared Linux VM with 8 Intel Xeon vCPUs, 16 GB of RAM and Node v22.20.0. In-memory store, mock provider with a fixed 30 ms per call, semantic cache on, autocannon 9.0.0 with 20 connections. The full report is in `benchmark/latest.json`.
+Measured on 12/25/2026 on a shared Linux VM with 4 Intel Xeon vCPUs, 16 GB of RAM and Node v22.24.0. In-memory store, mock provider with a fixed 30 ms per call, semantic cache on, autocannon 9.0.0 with 20 connections. The full report is in `benchmark/latest.json`.
 
 The load has 600 requests: 240 exact repeats (40%), 120 reorderings (20%), 220 new questions and the first 20 occurrences of the repeated set. The first 20 go out sequentially and the other 580 in a burst. Each phase starts with an empty cache.
 
 | Phase | Cache hits | p50 | p95 | Estimated cost | Wrong cache answers |
 | --- | --- | --- | --- | --- | --- |
-| No cache | 0 of 600 | 30.26 ms | 31.03 ms | 0.016781 USD | 0 |
-| With cache | 360 of 600 (60%) | 0.13 ms | 30.53 ms | 0.006203 USD | 0 |
+| No cache | 0 of 600 | 30.53 ms | 31.44 ms | 0.016781 USD | 0 |
+| With cache | 360 of 600 (60%) | 0.34 ms | 32.46 ms | 0.006203 USD | 0 |
 
-Latency measured inside the gateway, nearest-rank percentile over the 600 requests. On the client side, in the burst of 580 requests, autocannon recorded 604 requests per second without the cache and 1289 with it. The load test does not use streaming.
+Latency measured inside the gateway, nearest-rank percentile over the 600 requests. On the client side, in the burst of 580 requests, autocannon recorded 569 requests per second without the cache and 1137 with it. The load test does not use streaming or tools.
 
 How to read it:
 
@@ -494,6 +495,7 @@ Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skippe
 | `temperature`, `top_p`, `top_k` | Never sent to the model. If the client sends them, the response is a 400 `unsupported_parameter`. Only `temperature: 1`, the default, is accepted |
 | Output limit | Thinking counts toward `max_tokens`. With the default of 256, reasoning could use up the limit before the text. So the entry has `minOutputTokens: 2048`: a request with a lower limit goes to Anthropic with 2048, a request with a higher limit stays as is. The quota reservation uses the limit actually sent to the provider, and the charged cost is the usage Anthropic returns, reasoning included |
 | Response | It may start with `thinking` blocks. The text is read only from blocks of type `text`, in the plain path and in streaming |
+| Tools | `tool_choice` only with `auto` and `none`. `required` and a named function return 400 `unsupported_parameter`, because the model cannot be forced to call |
 | Prefill | A trailing `assistant` turn returns 400 on this model. The adapter closes the dialog with a `user` turn (`.`), as it already does when the conversation does not start with `user` |
 
 Side effect of the floor: on `claude-sonnet-5-6`, the client's `max_tokens` is no longer an exact cap on the text. Answers tend to be short at `low` effort, but can exceed the requested limit.
@@ -537,7 +539,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9095 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 659 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 701 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode
@@ -598,7 +600,7 @@ src/
   catalog.ts           models, prices and fallback chains
   chat/handle-chat.ts  the request path, with and without streaming
   chat/in-flight.ts    joining of identical in-flight requests
-  chat/signatures.ts   Gemini signatures between one step and the next
+  chat/call-state.ts   Gemini signature and Anthropic reasoning between one step and the next
   routing/             fallback chain and circuit breaker
   cache/               exact cache, semantic cache and embedder
   quota/               per-minute limit and daily budget

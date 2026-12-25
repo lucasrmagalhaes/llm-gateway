@@ -1,13 +1,19 @@
 export type Role = "system" | "user" | "assistant" | "tool";
 
+/** Dado opaco que um provedor manda com uma chamada e quer de volta com o resultado. Os outros o ignoram. */
+export interface ProviderState {
+  provider: string;
+  value: string;
+}
+
 /** Chamada de ferramenta pedida pelo modelo, no vocabulário do gateway. */
 export interface ToolCall {
   id: string;
   name: string;
   /** Texto JSON, como na OpenAI. Vem do modelo, então pode ser inválido. */
   arguments: string;
-  /** Assinatura opaca do Gemini, que precisa voltar com a chamada. Os outros provedores ignoram. */
-  signature?: string;
+  /** Assinatura do Gemini ou raciocínio da Anthropic. Nunca vai ao cliente. */
+  state?: ProviderState;
 }
 
 export interface ChatMessage {
@@ -117,7 +123,7 @@ export interface ProviderCall extends GenerationOptions {
 export type StreamEvent =
   | { type: "delta"; text: string }
   /** Começo de uma chamada. `index` conta só as chamadas, a partir de 0. */
-  | { type: "tool_start"; index: number; id: string; name: string; signature?: string }
+  | { type: "tool_start"; index: number; id: string; name: string; state?: ProviderState }
   /** Fragmento dos argumentos. Juntar os fragmentos de um mesmo índice dá o texto inteiro. */
   | { type: "tool_arguments"; index: number; text: string }
   | {
