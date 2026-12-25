@@ -12,9 +12,9 @@ import type {
   ToolCall,
   ToolChoice,
 } from "../types.js";
-import { estimateOutputTokens } from "../util/tokens.js";
-import { asRecord, type FetchImpl, postJson, safeJson } from "./http.js";
-import { finishWithTools, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
+import { outputChars } from "../util/tokens.js";
+import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
+import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
 import { firstRejected } from "./support.js";
 
 type AnthropicBlock =
@@ -138,10 +138,11 @@ function anthropicOptions(call: ProviderCall): Record<string, unknown> {
 
 function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
   const { temperature, toolChoice, responseFormat } = options;
+  const noSampling = model.acceptsTemperature === false || hasAlwaysOnThinking(model.upstreamModel);
   const forcesTool = toolChoice === "required" || typeof toolChoice === "object";
   return firstRejected([
     // 1 é o padrão da API, então não mandar o campo dá no mesmo.
-    ["temperature", temperature !== undefined && temperature !== 1 && model.acceptsTemperature === false],
+    ["temperature", temperature !== undefined && temperature !== 1 && noSampling],
     ["top_p", options.topP !== undefined],
     ["seed", options.seed !== undefined],
     // json_schema sem schema equivale a json_object, que a Anthropic não tem.
@@ -167,12 +168,50 @@ function finishReason(value: unknown): FinishReason {
 
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
+/**
+ * Modelos em que o thinking adaptativo fica sempre ligado (Claude Opus 5.6 e Sonnet 5.6).
+ * Neles `thinking: {type: "disabled"}`, `{type: "between_tools"}` e `budget_tokens` dão 400, e
+ * `temperature`, `top_p` e `top_k` podem dar 400.
+ */
+export function hasAlwaysOnThinking(model: string): boolean {
+  return /^claude-(opus|sonnet)-5-6\b/.test(model);
+}
+
+const SAMPLING_FIELDS = ["temperature", "top_p", "top_k"] as const;
+
+/**
+ * Última barreira antes da Anthropic. Vale para qualquer origem dos campos: catálogo padrão,
+ * GATEWAY_CATALOG_FILE ou temperature vinda do cliente. Nos modelos de thinking sempre ligado,
+ * tira os campos de amostragem e troca qualquer thinking que não seja adaptativo por
+ * `{type: "adaptive"}`, sem budget_tokens.
+ */
+export function sanitizeAnthropicBody(body: Record<string, unknown>): Record<string, unknown> {
+  if (typeof body.model !== "string" || !hasAlwaysOnThinking(body.model)) return body;
+  const clean: Record<string, unknown> = { ...body };
+  for (const field of SAMPLING_FIELDS) delete clean[field];
+  if (clean.thinking !== undefined) {
+    const thinking = asRecord(clean.thinking);
+    if (thinking.type === "adaptive") {
+      const { budget_tokens: _ignored, ...rest } = thinking;
+      clean.thinking = rest;
+    } else {
+      clean.thinking = { type: "adaptive" };
+    }
+  }
+  return clean;
+}
+
 function anthropicRequest(apiKey: string, call: ProviderCall, stream: boolean) {
   const split = splitAnthropicMessages(call.messages);
+  // Nos modelos de thinking sempre ligado, um turno assistant no fim (prefill) dá 400. Como 400 não
+  // é repetível, o erro também pararia a cadeia de fallback. Fecha o diálogo com um turno user.
+  if (hasAlwaysOnThinking(call.model) && split.messages.at(-1)?.role === "assistant") {
+    split.messages.push({ role: "user", content: "." });
+  }
   return {
     url: ANTHROPIC_URL,
     headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: {
+    body: sanitizeAnthropicBody({
       ...call.upstreamParams,
       model: call.model,
       max_tokens: call.maxTokens,
@@ -181,39 +220,47 @@ function anthropicRequest(apiKey: string, call: ProviderCall, stream: boolean) {
       messages: split.messages,
       stream: stream || undefined,
       ...anthropicOptions(call),
-    },
+    }),
     timeoutMs: call.timeoutMs,
     provider: "anthropic",
   };
 }
 
 /**
- * Eventos da Messages API: message_start traz o uso de entrada, content_block_start abre uma chamada,
- * content_block_delta traz o texto ou um fragmento dos argumentos, e message_delta traz o motivo de parada e o uso de saída.
+ * Eventos da Messages API: message_start traz o uso de entrada, content_block_start abre um bloco de texto,
+ * de raciocínio ou de chamada, content_block_delta traz o texto ou um fragmento dos argumentos, e
+ * message_delta traz o motivo de parada e o uso de saída. Só os deltas de blocos do tipo text viram texto.
  */
 async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: StreamCall): AsyncGenerator<StreamEvent> {
   const tally = new StreamTally(call.model);
   /** Do índice do bloco, que conta também os de texto, para o índice da chamada no gateway. */
   const started = new Map<unknown, number>();
   const messages = postSse({ ...anthropicRequest(apiKey, call, true), fetchImpl, signal: call.signal });
+  const blockTypes = new Map<number, string>();
   for await (const message of messages) {
-    const event = asRecord(JSON.parse(message.data));
+    const event = asRecord(parseSseJson("anthropic", message.data));
     if (event.type === "message_start") {
       const start = asRecord(event.message);
       if (typeof start.model === "string") tally.upstreamModel = start.model;
       const usage = asRecord(start.usage);
       if (typeof usage.input_tokens === "number") tally.promptTokens = usage.input_tokens;
     } else if (event.type === "content_block_start") {
-      // O input que vem aqui é só um marcador. Os argumentos chegam em input_json_delta.
       const block = asRecord(event.content_block);
-      if (block.type === "tool_use") {
+      if (typeof event.index === "number" && typeof block.type === "string") blockTypes.set(event.index, block.type);
+      if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+        yield tally.delta(block.text);
+      } else if (block.type === "tool_use") {
+        // O input que vem aqui é só um marcador. Os argumentos chegam em input_json_delta.
         const start = tally.toolStart({ id: block.id, name: String(block.name ?? "") });
         started.set(event.index, start.index);
         yield start;
       }
     } else if (event.type === "content_block_delta") {
       const delta = asRecord(event.delta);
-      if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
+      // Sem content_block_start para o índice, vale o tipo do delta.
+      const blockType = typeof event.index === "number" ? blockTypes.get(event.index) : undefined;
+      const isText = blockType === undefined || blockType === "text";
+      if (isText && delta.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
         yield tally.delta(delta.text);
       }
       const index = started.get(event.index);
@@ -249,6 +296,7 @@ function readToolCalls(blocks: unknown[]): ToolCall[] {
 export function createAnthropicProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "anthropic",
+    server: serverOf(ANTHROPIC_URL),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
     async complete(call: ProviderCall): Promise<CompletionResult> {
@@ -258,8 +306,11 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
       });
       const body = asRecord(payload);
       const blocks = Array.isArray(body.content) ? body.content : [];
+      // A resposta pode começar com blocos thinking. O texto vem só dos blocos do tipo text.
       const text = blocks
-        .map((block) => asRecord(block).text)
+        .map((block) => asRecord(block))
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
         .filter((part): part is string => typeof part === "string")
         .join("");
       const toolCalls = readToolCalls(blocks);
@@ -269,8 +320,7 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
         finishReason: finishWithTools(finishReason(body.stop_reason), toolCalls.length > 0),
         promptTokens: typeof usage.input_tokens === "number" ? usage.input_tokens : 0,
-        completionTokens:
-          typeof usage.output_tokens === "number" ? usage.output_tokens : estimateOutputTokens(text, toolCalls),
+        ...outputTokens(usage.output_tokens, outputChars(text, toolCalls)),
         provider: "anthropic",
         upstreamModel: typeof body.model === "string" ? body.model : call.model,
       };

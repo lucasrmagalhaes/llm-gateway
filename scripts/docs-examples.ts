@@ -297,7 +297,7 @@ async function basics(): Promise<Section[]> {
     },
     {
       title: "Lista de modelos",
-      intro: "`GET /v1/models`, mostrando três dos sete modelos do catálogo padrão.",
+      intro: "`GET /v1/models`, mostrando três dos oito modelos do catálogo padrão.",
       blocks: [
         await run(app, {
           path: "/v1/models",

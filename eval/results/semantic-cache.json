@@ -1,6 +1,6 @@
 {
   "dataset": "eval/semantic-pairs.json",
-  "pairs": 90,
+  "pairs": 120,
   "embedder": {
     "name": "HashingEmbedder",
     "dimensions": 384
@@ -8,13 +8,13 @@
   "defaultThreshold": 0.82,
   "atDefault": {
     "threshold": 0.82,
-    "truePositives": 20,
-    "falsePositives": 15,
-    "falseNegatives": 20,
+    "truePositives": 33,
+    "falsePositives": 25,
+    "falseNegatives": 27,
     "trueNegatives": 35,
-    "precision": 0.5714,
-    "recall": 0.5,
-    "f1": 0.5333,
+    "precision": 0.569,
+    "recall": 0.55,
+    "f1": 0.5593,
     "byKind": {
       "reordenacao": {
         "total": 20,
@@ -40,19 +40,34 @@
         "total": 15,
         "hits": 0,
         "wrong": 0
+      },
+      "caixa-e-pontuacao": {
+        "total": 10,
+        "hits": 10,
+        "wrong": 0
+      },
+      "cortesia": {
+        "total": 10,
+        "hits": 3,
+        "wrong": 7
+      },
+      "negacao": {
+        "total": 10,
+        "hits": 10,
+        "wrong": 10
       }
     }
   },
   "sweep": [
     {
       "threshold": 0.5,
-      "truePositives": 20,
-      "falsePositives": 34,
+      "truePositives": 40,
+      "falsePositives": 44,
       "falseNegatives": 20,
       "trueNegatives": 16,
-      "precision": 0.3704,
-      "recall": 0.5,
-      "f1": 0.4255,
+      "precision": 0.4762,
+      "recall": 0.6667,
+      "f1": 0.5556,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -78,18 +93,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 10
         }
       }
     },
     {
       "threshold": 0.6,
-      "truePositives": 20,
-      "falsePositives": 33,
+      "truePositives": 40,
+      "falsePositives": 43,
       "falseNegatives": 20,
       "trueNegatives": 17,
-      "precision": 0.3774,
-      "recall": 0.5,
-      "f1": 0.4301,
+      "precision": 0.4819,
+      "recall": 0.6667,
+      "f1": 0.5594,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -115,18 +145,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 10
         }
       }
     },
     {
       "threshold": 0.7,
-      "truePositives": 20,
-      "falsePositives": 24,
+      "truePositives": 40,
+      "falsePositives": 34,
       "falseNegatives": 20,
       "trueNegatives": 26,
-      "precision": 0.4545,
-      "recall": 0.5,
-      "f1": 0.4762,
+      "precision": 0.5405,
+      "recall": 0.6667,
+      "f1": 0.597,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -152,18 +197,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 10
         }
       }
     },
     {
       "threshold": 0.75,
-      "truePositives": 20,
-      "falsePositives": 20,
-      "falseNegatives": 20,
+      "truePositives": 37,
+      "falsePositives": 30,
+      "falseNegatives": 23,
       "trueNegatives": 30,
-      "precision": 0.5,
-      "recall": 0.5,
-      "f1": 0.5,
+      "precision": 0.5522,
+      "recall": 0.6167,
+      "f1": 0.5827,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -189,18 +249,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 7,
+          "wrong": 3
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 10
         }
       }
     },
     {
       "threshold": 0.8,
-      "truePositives": 20,
-      "falsePositives": 16,
-      "falseNegatives": 20,
+      "truePositives": 35,
+      "falsePositives": 26,
+      "falseNegatives": 25,
       "trueNegatives": 34,
-      "precision": 0.5556,
-      "recall": 0.5,
-      "f1": 0.5263,
+      "precision": 0.5738,
+      "recall": 0.5833,
+      "f1": 0.5785,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -226,18 +301,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 5,
+          "wrong": 5
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 10
         }
       }
     },
     {
       "threshold": 0.82,
-      "truePositives": 20,
-      "falsePositives": 15,
-      "falseNegatives": 20,
+      "truePositives": 33,
+      "falsePositives": 25,
+      "falseNegatives": 27,
       "trueNegatives": 35,
-      "precision": 0.5714,
-      "recall": 0.5,
-      "f1": 0.5333,
+      "precision": 0.569,
+      "recall": 0.55,
+      "f1": 0.5593,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -263,18 +353,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 3,
+          "wrong": 7
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 10
         }
       }
     },
     {
       "threshold": 0.85,
-      "truePositives": 20,
-      "falsePositives": 13,
-      "falseNegatives": 20,
-      "trueNegatives": 37,
-      "precision": 0.6061,
-      "recall": 0.5,
-      "f1": 0.5479,
+      "truePositives": 33,
+      "falsePositives": 19,
+      "falseNegatives": 27,
+      "trueNegatives": 41,
+      "precision": 0.6346,
+      "recall": 0.55,
+      "f1": 0.5893,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -300,18 +405,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 3,
+          "wrong": 7
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 6,
+          "wrong": 6
         }
       }
     },
     {
       "threshold": 0.9,
-      "truePositives": 20,
+      "truePositives": 31,
       "falsePositives": 2,
-      "falseNegatives": 20,
-      "trueNegatives": 48,
-      "precision": 0.9091,
-      "recall": 0.5,
-      "f1": 0.6452,
+      "falseNegatives": 29,
+      "trueNegatives": 58,
+      "precision": 0.9394,
+      "recall": 0.5167,
+      "f1": 0.6667,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -337,18 +457,33 @@
           "total": 15,
           "hits": 0,
           "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 1,
+          "wrong": 9
+        },
+        "negacao": {
+          "total": 10,
+          "hits": 0,
+          "wrong": 0
         }
       }
     },
     {
       "threshold": 0.95,
-      "truePositives": 6,
+      "truePositives": 16,
       "falsePositives": 1,
-      "falseNegatives": 34,
-      "trueNegatives": 49,
-      "precision": 0.8571,
-      "recall": 0.15,
-      "f1": 0.2553,
+      "falseNegatives": 44,
+      "trueNegatives": 59,
+      "precision": 0.9412,
+      "recall": 0.2667,
+      "f1": 0.4156,
       "byKind": {
         "reordenacao": {
           "total": 20,
@@ -372,6 +507,21 @@
         },
         "sem-relacao": {
           "total": 15,
+          "hits": 0,
+          "wrong": 0
+        },
+        "caixa-e-pontuacao": {
+          "total": 10,
+          "hits": 10,
+          "wrong": 0
+        },
+        "cortesia": {
+          "total": 10,
+          "hits": 0,
+          "wrong": 10
+        },
+        "negacao": {
+          "total": 10,
           "hits": 0,
           "wrong": 0
         }
@@ -828,6 +978,156 @@
       "id": "sem-relacao-15",
       "same": false,
       "score": 0
+    },
+    {
+      "id": "caixa-e-pontuacao-01",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-02",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-03",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-04",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-05",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-06",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-07",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-08",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-09",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "caixa-e-pontuacao-10",
+      "same": true,
+      "score": 1
+    },
+    {
+      "id": "cortesia-01",
+      "same": true,
+      "score": 0.9097
+    },
+    {
+      "id": "cortesia-02",
+      "same": true,
+      "score": 0.7475
+    },
+    {
+      "id": "cortesia-03",
+      "same": true,
+      "score": 0.7389
+    },
+    {
+      "id": "cortesia-04",
+      "same": true,
+      "score": 0.7845
+    },
+    {
+      "id": "cortesia-05",
+      "same": true,
+      "score": 0.8898
+    },
+    {
+      "id": "cortesia-06",
+      "same": true,
+      "score": 0.7475
+    },
+    {
+      "id": "cortesia-07",
+      "same": true,
+      "score": 0.7638
+    },
+    {
+      "id": "cortesia-08",
+      "same": true,
+      "score": 0.8052
+    },
+    {
+      "id": "cortesia-09",
+      "same": true,
+      "score": 0.8898
+    },
+    {
+      "id": "cortesia-10",
+      "same": true,
+      "score": 0.8094
+    },
+    {
+      "id": "negacao-01",
+      "same": false,
+      "score": 0.8718
+    },
+    {
+      "id": "negacao-02",
+      "same": false,
+      "score": 0.8718
+    },
+    {
+      "id": "negacao-03",
+      "same": false,
+      "score": 0.8429
+    },
+    {
+      "id": "negacao-04",
+      "same": false,
+      "score": 0.8718
+    },
+    {
+      "id": "negacao-05",
+      "same": false,
+      "score": 0.898
+    },
+    {
+      "id": "negacao-06",
+      "same": false,
+      "score": 0.8429
+    },
+    {
+      "id": "negacao-07",
+      "same": false,
+      "score": 0.8917
+    },
+    {
+      "id": "negacao-08",
+      "same": false,
+      "score": 0.8429
+    },
+    {
+      "id": "negacao-09",
+      "same": false,
+      "score": 0.8718
+    },
+    {
+      "id": "negacao-10",
+      "same": false,
+      "score": 0.8429
     }
   ]
 }

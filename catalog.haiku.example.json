@@ -1,0 +1,30 @@
+[
+  {
+    "id": "claude-haiku-5-5",
+    "provider": "anthropic",
+    "upstreamModel": "claude-haiku-5-5",
+    "inputPerMillion": 0.1,
+    "outputPerMillion": 0.5,
+    "fallbacks": ["claude-sonnet-5-6", "gemini-3.5-flash-lite", "deepseek-flash", "mock"],
+    "description": "Reativa o Claude Haiku 5.5, que saiu do catalogo padrao. Thinking desligado: no Haiku 5.5 isso vale com effort medium, o padrao dele.",
+    "acceptsTemperature": false,
+    "upstreamParams": { "thinking": { "type": "disabled" } }
+  },
+  {
+    "id": "auto",
+    "provider": "virtual",
+    "upstreamModel": "auto",
+    "inputPerMillion": 0,
+    "outputPerMillion": 0,
+    "fallbacks": [
+      "deepseek-flash",
+      "gemini-3.5-flash-lite",
+      "gpt-oss-120b",
+      "gpt-6-luna",
+      "claude-haiku-5-5",
+      "claude-sonnet-5-6",
+      "mock"
+    ],
+    "description": "Escolhe o primeiro provedor configurado e saudavel, mock por ultimo. Haiku antes do Sonnet, por ser mais barato."
+  }
+]

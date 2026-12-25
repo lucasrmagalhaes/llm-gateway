@@ -409,10 +409,11 @@ x-ratelimit-remaining-requests: 592
     "semantic_score": null,
     "fellback": false,
     "attempts": [
+      "deepseek-flash:skipped_unconfigured",
       "gemini-3.5-flash-lite:skipped_unconfigured",
       "gpt-oss-120b:skipped_unconfigured",
       "gpt-6-luna:skipped_unconfigured",
-      "claude-haiku-5-5:skipped_unconfigured",
+      "claude-sonnet-5-6:skipped_unconfigured",
       "mock:ok"
     ],
     "cost_usd": 0.0000065,
@@ -596,7 +597,7 @@ llm_gateway_model_cost_usd_total{model="mock"} 0.0001505
 
 ### Lista de modelos
 
-`GET /v1/models`, mostrando três dos sete modelos do catálogo padrão.
+`GET /v1/models`, mostrando três dos oito modelos do catálogo padrão.
 
 ```bash
 curl -si http://localhost:8080/v1/models \
@@ -621,11 +622,12 @@ content-type: application/json; charset=utf-8
       "id": "gpt-6-luna",
       "object": "model",
       "owned_by": "openai",
-      "description": "OpenAI, com fallback para Gemini, Groq, Anthropic e mock.",
+      "description": "OpenAI, com fallback para Gemini, Groq, Anthropic, DeepSeek e mock.",
       "fallbacks": [
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
-        "claude-haiku-5-5",
+        "claude-sonnet-5-6",
+        "deepseek-flash",
         "mock"
       ]
     },
@@ -635,10 +637,11 @@ content-type: application/json; charset=utf-8
       "owned_by": "virtual",
       "description": "Escolhe o primeiro provedor configurado e saudavel, mock por ultimo.",
       "fallbacks": [
+        "deepseek-flash",
         "gemini-3.5-flash-lite",
         "gpt-oss-120b",
         "gpt-6-luna",
-        "claude-haiku-5-5",
+        "claude-sonnet-5-6",
         "mock"
       ]
     }
@@ -747,6 +750,10 @@ content-type: application/json; charset=utf-8
       "circuit": "closed"
     },
     "groq": {
+      "configured": false,
+      "circuit": "closed"
+    },
+    "deepseek": {
       "configured": false,
       "circuit": "closed"
     },

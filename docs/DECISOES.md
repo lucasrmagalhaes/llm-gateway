@@ -21,10 +21,13 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 | [15](#15-catálogo-embutido-com-sobreposição-por-arquivo) | Catálogo embutido, com sobreposição por arquivo | A tabela padrão envelhece |
 | [16](#16-dependências-injetadas-em-vez-de-mocks-de-módulo) | Dependências injetadas em vez de mocks de módulo | `buildApp` tem mais parâmetros |
 | [17](#17-números-publicados-são-recalculados-pelos-testes) | Números e exemplos publicados são recalculados pelos testes | Mudar comportamento obriga a regenerar arquivos |
-| [18](#18-parâmetro-sem-suporte-é-erro) | Parâmetro sem suporte é erro | Cliente que mandava `temperature` ao Haiku recebe 400 |
-| [19](#19-a-assinatura-do-gemini-fica-no-gateway) | A assinatura do Gemini fica no gateway | Mais um estado no store |
-| [20](#20-redação-nos-valores-do-json-dos-argumentos) | Redação nos valores do JSON dos argumentos | Argumentos saem de uma vez no streaming |
-| [21](#21-pedidos-idênticos-em-voo-dividem-a-chamada) | Pedidos idênticos em voo dividem a chamada | Uma falha chega a todos os que esperavam |
+| [18](#18-um-span-por-tentativa-filho-do-span-do-pedido) | Um span por tentativa, filho do span do pedido | Os tokens aparecem em dois spans do mesmo trace |
+| [19](#19-telemetria-só-com-destino-configurado) | Telemetria só com destino configurado | Um SDK registrado de fora não recebe os spans do gateway |
+| [20](#20-langfuse-por-otlp-como-opção-com-exportador-próprio) | Langfuse por OTLP como opção, com exportador próprio | Autenticação e tradução seguem a documentação, sem teste contra um Langfuse real |
+| [21](#21-parâmetro-sem-suporte-é-erro) | Parâmetro sem suporte é erro | Cliente que mandava `temperature` ao Claude recebe 400 |
+| [22](#22-a-assinatura-do-gemini-fica-no-gateway) | A assinatura do Gemini fica no gateway | Mais um estado no store |
+| [23](#23-redação-nos-valores-do-json-dos-argumentos) | Redação nos valores do JSON dos argumentos | Argumentos saem de uma vez no streaming |
+| [24](#24-pedidos-idênticos-em-voo-dividem-a-chamada) | Pedidos idênticos em voo dividem a chamada | Uma falha chega a todos os que esperavam |
 
 ## 1. Cache isolado por chave de API
 
@@ -186,7 +189,37 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Custo.** Uma mudança de comportamento que altere uma resposta obriga a rodar `npm run docs:examples` e revisar o diff. É o efeito desejado.
 
-## 18. Parâmetro sem suporte é erro
+## 18. Um span por tentativa, filho do span do pedido
+
+**Contexto.** Até aqui havia um span por pedido, `chat.completion`. Num pedido com fallback, a tentativa que falhou, o erro dela e o tempo que ela gastou não apareciam no trace. As convenções GenAI do OpenTelemetry descrevem a chamada a um modelo como um span CLIENT, com `gen_ai.provider.name`, `server.address` e `error.type`.
+
+**Decisão.** O pedido vira um span SERVER, `POST /v1/chat/completions`, filho do `traceparent` de quem chamou. Cada chamada a provedor vira um filho `chat {modelo}`, inclusive as que falharam, o pulo do disjuntor aberto e a resposta do cache. O roteador só avisa um observador (`AttemptObserver`) de cada tentativa e não sabe de spans. Cada chamada ao observador é isolada: um erro dentro dele vai para o log e não conta como falha do provedor, então não muda o fallback nem o disjuntor. O span do pedido mantém os atributos do span antigo, para consultas que já existiam.
+
+**Alternativa descartada.** Manter um span só e registrar as tentativas como eventos. Os eventos não têm duração nem status próprios, e os backends GenAI (Langfuse, por exemplo) não os tratam como chamadas a modelo.
+
+**Custo.** O span do pedido e o da tentativa vencedora têm `gen_ai.usage.*`, então quem soma tokens por todos os spans conta duas vezes. A documentação manda somar pelos spans de tentativa ou pelas métricas, e o envio ao Langfuse tira o uso do span do pedido.
+
+## 19. Telemetria só com destino configurado
+
+**Contexto.** O span antigo era criado em todo pedido pela API global do OpenTelemetry, que sem SDK registrado não faz nada, mas cobra a criação dos objetos. A instrumentação nova tem mais spans e métricas por pedido.
+
+**Decisão.** Sem destino configurado (collector de traces, de métricas ou Langfuse por OTLP), a telemetria é um objeto nulo: a rota não ganha hooks, nenhum span ou medida é criado e o SDK não é importado. Com destino, `startTelemetry` importa o SDK sob demanda e monta provedores só do gateway, que o `buildApp` recebe. Os provedores e o propagador não viram globais: o gateway passa o contexto de cada span e lê o `traceparent` com o próprio propagador. Só o logger de diagnóstico do OpenTelemetry (`diag`), por onde o SDK escreve as falhas de exportação, é global, porque a API não tem outro. Se o SDK falhar ao ligar, a telemetria fica desligada com um aviso, e o gateway sobe. Os testes injetam uma telemetria com exportadores em memória.
+
+**Alternativas descartadas.** Criar sempre os spans e deixar o SDK decidir. Funciona com qualquer SDK registrado de fora do gateway, mas cobra de todo pedido o custo de quem não usa. Registrar os provedores do gateway como globais, como na primeira versão. Com outro SDK já registrado, o registro falha em silêncio: os destinos do gateway param e o texto do prompt vai ao SDK externo, sem as regras de conteúdo de cada destino.
+
+**Custo.** Um SDK registrado por fora (um `--import` de instrumentação automática, por exemplo) não recebe os spans nem as métricas do gateway, e os spans dele não viram pais dos spans do gateway. O gateway avisa disso na subida. Para juntar os dois, basta apontá-los para o mesmo collector. O logger de diagnóstico do gateway, no nível de `OTEL_LOG_LEVEL`, toma o lugar do logger do SDK externo.
+
+## 20. Langfuse por OTLP como opção, com exportador próprio
+
+**Contexto.** O gateway mandava ao Langfuse um trace e uma generation por pedido pela API de ingestão. O Langfuse recebe OpenTelemetry em `/api/public/otel`, o que traz o trace inteiro, com as tentativas. O Langfuse Cloud deixou de aceitar traces pela ingestão em 16/11/2026, e o self-hosted só tem o endpoint OTLP a partir da v3.22.
+
+**Decisão.** Com `otlp`, os spans vão ao Langfuse por OTLP e a ingestão fica desligada, para nenhum pedido chegar duas vezes. O padrão `LANGFUSE_EXPORT=auto` escolhe `otlp` no Langfuse Cloud, que não aceita mais a ingestão, e com `LANGFUSE_PROJECT_ID`, e mantém a ingestão no self-hosted sem ele, que pode ser anterior à v3.22, com um aviso na subida. A autenticação é a da documentação atual do Langfuse: Bearer com a chave secreta e o id do projeto. Sem o id, o gateway usa Basic com as duas chaves e avisa na subida. O envio usa um exportador pequeno, por `fetch`, em vez do exportador OTLP padrão, e traduz os spans para os atributos do Langfuse (generation por tentativa, custo, nome do trace).
+
+**Alternativa descartada.** O `OTLPTraceExporter` padrão com os cabeçalhos do Langfuse. Ele soma os cabeçalhos de `OTEL_EXPORTER_OTLP_HEADERS`, que costumam levar a credencial do collector, e a mandaria ao Langfuse.
+
+**Custo.** Há um exportador a mais para manter. A autenticação e a tradução para os atributos do Langfuse seguem a documentação dele e não foram testadas contra um Langfuse em execução. A Basic no OTLP não aparece na documentação atual e pode ser recusada. Um self-hosted anterior à v3.22 com `LANGFUSE_PROJECT_ID` definido iria por OTLP e precisa de `LANGFUSE_EXPORT=ingestion`. No outro sentido, um self-hosted v4 sem o id do projeto fica na ingestão, que ele recusa no modo de escrita padrão sem que o envio falhe (HTTP 207): o aviso da subida aponta o id do projeto. O OTLP passa pelo SDK do OpenTelemetry, então `OTEL_SDK_DISABLED=true` o desliga junto, também com aviso.
+
+## 21. Parâmetro sem suporte é erro
 
 **Contexto.** `top_p`, `stop`, `response_format` e `seed` eram aceitos e descartados. O cliente recebia 200 e não tinha como saber que o pedido foi atendido pela metade.
 
@@ -194,9 +227,9 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Alternativa descartada.** Aceitar e avisar num cabeçalho. Quem não lê o cabeçalho continua enganado, e é justamente quem precisava do aviso.
 
-**Custo.** Quebra clientes que funcionavam por acaso: o `claude-haiku-5-5` e o `gemini-3.5-flash-lite` não aceitam `temperature`, e um pedido com ela passou de 200 a 400. Um campo novo da OpenAI também dá 400 até alguém o acrescentar aqui.
+**Custo.** Quebra clientes que funcionavam por acaso: o `claude-sonnet-5-6`, o `claude-haiku-5-5` e o `gemini-3.5-flash-lite` não aceitam `temperature`, e um pedido com ela passou de 200 a 400. Um campo novo da OpenAI também dá 400 até alguém o acrescentar aqui.
 
-## 19. A assinatura do Gemini fica no gateway
+## 22. A assinatura do Gemini fica no gateway
 
 **Contexto.** O Gemini 3 manda uma `thoughtSignature` com a chamada de ferramenta e a exige de volta com o resultado. O formato da OpenAI não tem onde levá-la.
 
@@ -206,7 +239,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Custo.** Com várias instâncias e sem Redis, a conversa que cai em outra instância usa o valor substituto, que o Google desaconselha como rotina.
 
-## 20. Redação nos valores do JSON dos argumentos
+## 23. Redação nos valores do JSON dos argumentos
 
 **Contexto.** Os argumentos de uma ferramenta são JSON em texto. Trocar um cartão por `[cartao]` direto no texto quebra o JSON quando o valor é um número.
 
@@ -216,7 +249,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Custo.** Com a redação ligada, os argumentos não chegam aos poucos. E a ferramenta recebe o marcador: `enviar_email` recebe `[email]`. Quem precisa do dado real tem que usar `GUARDRAIL_MODE=off`.
 
-## 21. Pedidos idênticos em voo dividem a chamada
+## 24. Pedidos idênticos em voo dividem a chamada
 
 **Contexto.** O cache só ajuda depois que a primeira resposta termina. Dois pedidos iguais que chegavam juntos pagavam duas vezes.
 

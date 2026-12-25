@@ -1,5 +1,5 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
-import { type FetchImpl, postJson } from "./http.js";
+import { type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
 import { firstRejected } from "./support.js";
 
@@ -17,6 +17,7 @@ function unsupported(model: CatalogModel, options: RequestedOptions): string | n
 export function createGroqProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "groq",
+    server: serverOf(options.baseUrl),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
     async complete(call: ProviderCall): Promise<CompletionResult> {
