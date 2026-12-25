@@ -146,6 +146,7 @@ describe("ferramentas no gateway", () => {
         "response_format",
         { stream: true, response_format: { type: "json_schema", json_schema: { name: "x", schema: {} } } },
       ],
+      ["deepseek-flash", "tools", { tools: [{ type: "function", function: { name: "x", strict: true } }] }],
       ["mock", "response_format", { response_format: { type: "json_object" } }],
     ])("%s recusa %s sem chamar ninguem", async (model, param, extra) => {
       const upstreams = fakeUpstreams({});

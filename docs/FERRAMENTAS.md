@@ -2,7 +2,7 @@
 
 > **Estado: implementado**, testado só com provedores simulados. Nenhuma linha desta tabela foi confirmada com uma chave real.
 
-O cliente fala sempre o formato Chat Completions da OpenAI. Cada adaptador traduz na ida e na volta. A documentação foi consultada em 2026-12-23, sem nenhuma chamada a modelo. O que ela não diz está em [O que não foi confirmado](#o-que-não-foi-confirmado).
+O cliente fala sempre o formato Chat Completions da OpenAI. Cada adaptador traduz na ida e na volta. A documentação foi consultada em 2026-12-23, e a da DeepSeek em 2026-12-25, sem nenhuma chamada a modelo. O que ela não diz está em [O que não foi confirmado](#o-que-não-foi-confirmado).
 
 - [Resumo](#resumo)
 - [Definição da ferramenta](#definição-da-ferramenta)
@@ -25,30 +25,31 @@ As colunas valem para a API e o modelo padrão do catálogo:
 | Anthropic | Messages, versão `2023-06-01` | `claude-haiku-5-5`, com `thinking` desligado |
 | Gemini | `generateContent`, v1beta | `gemini-3.5-flash-lite` |
 | Groq | Chat Completions compatível | `openai/gpt-oss-120b`, com `reasoning_effort: "low"` |
+| DeepSeek | Chat Completions compatível | `deepseek-flash`, com `thinking` desligado |
 
 ## Resumo
 
-| | OpenAI | Anthropic | Gemini | Groq |
-| --- | --- | --- | --- | --- |
-| Definição | sem mudança | `input_schema` | `functionDeclarations` | sem mudança |
-| `tool_choice` | sem mudança | `auto`, `any`, `tool`, `none` | `AUTO`, `ANY`, `NONE` | sem mudança |
-| Mais de uma chamada por resposta | sim | sim | sim | não no `gpt-oss-120b` |
-| `parallel_tool_calls: false` | sim | sim, dentro de `tool_choice` | **erro** | sim |
-| Argumentos da chamada | texto JSON | objeto | objeto | texto JSON |
-| Resultado | mensagem `tool` | bloco `tool_result` em mensagem `user` | parte `functionResponse` em mensagem `user` | mensagem `tool` |
-| Argumentos no stream | em fragmentos | em fragmentos | inteiros | inteiros ou em fragmentos |
-| Particularidade | só aceita ferramentas sem raciocínio | recusa resultado fora de ordem | exige assinatura em cada etapa | responde 400 quando o modelo erra a chamada |
+| | OpenAI | Anthropic | Gemini | Groq | DeepSeek |
+| --- | --- | --- | --- | --- | --- |
+| Definição | sem mudança | `input_schema` | `functionDeclarations` | sem mudança | sem mudança |
+| `tool_choice` | sem mudança | `auto`, `any`, `tool`, `none` | `AUTO`, `ANY`, `NONE` | sem mudança | sem mudança |
+| Mais de uma chamada por resposta | sim | sim | sim | não no `gpt-oss-120b` | sim, segundo o esquema da resposta |
+| `parallel_tool_calls: false` | sim | sim, dentro de `tool_choice` | **erro** | sim | **erro** |
+| Argumentos da chamada | texto JSON | objeto | objeto | texto JSON | texto JSON |
+| Resultado | mensagem `tool` | bloco `tool_result` em mensagem `user` | parte `functionResponse` em mensagem `user` | mensagem `tool` | mensagem `tool` |
+| Argumentos no stream | em fragmentos | em fragmentos | inteiros | inteiros ou em fragmentos | em fragmentos |
+| Particularidade | só aceita ferramentas sem raciocínio | recusa resultado fora de ordem | exige assinatura em cada etapa | responde 400 quando o modelo erra a chamada | só aceita ferramentas aqui sem raciocínio |
 
 ## Definição da ferramenta
 
-| OpenAI (entrada) | Anthropic | Gemini | Groq |
-| --- | --- | --- | --- |
-| `tools[].type: "function"` | some | agrupa tudo em `tools: [{ functionDeclarations: [...] }]` | igual |
-| `function.name` | `name` | `name` | igual |
-| `function.description` | `description` | `description`; sem ela, vai o nome, porque a API a marca como obrigatória | igual |
-| `function.parameters` | `input_schema` | `parametersJsonSchema`, que aceita JSON Schema | igual |
-| sem `parameters` | `{ "type": "object" }`, porque o campo é obrigatório | o campo é omitido | igual |
-| `function.strict: true` | `strict: true` na ferramenta | não há campo; usa o modo `VALIDATED`, que vale para o pedido inteiro | repassado, efeito não documentado |
+| OpenAI (entrada) | Anthropic | Gemini | Groq | DeepSeek |
+| --- | --- | --- | --- | --- |
+| `tools[].type: "function"` | some | agrupa tudo em `tools: [{ functionDeclarations: [...] }]` | igual | igual |
+| `function.name` | `name` | `name` | igual | igual |
+| `function.description` | `description` | `description`; sem ela, vai o nome, porque a API a marca como obrigatória | igual | igual |
+| `function.parameters` | `input_schema` | `parametersJsonSchema`, que aceita JSON Schema | igual | igual |
+| sem `parameters` | `{ "type": "object" }`, porque o campo é obrigatório | o campo é omitido | igual | igual |
+| `function.strict: true` | `strict: true` na ferramenta | não há campo; usa o modo `VALIDATED`, que vale para o pedido inteiro | repassado, efeito não documentado | **erro**: só existe na base beta |
 
 Limites que o gateway confere antes de chamar o provedor, para o mesmo pedido servir em toda a cadeia de reserva:
 
@@ -58,23 +59,24 @@ Limites que o gateway confere antes de chamar o provedor, para o mesmo pedido se
 
 ## tool_choice
 
-| OpenAI (entrada) | Anthropic | Gemini (`functionCallingConfig`) | Groq |
-| --- | --- | --- | --- |
-| ausente ou `"auto"` | `{ type: "auto" }` | `mode: "AUTO"`, ou `"VALIDATED"` com `strict` | igual |
-| `"none"` | `{ type: "none" }` | `mode: "NONE"` | igual |
-| `"required"` | `{ type: "any" }` | `mode: "ANY"` | igual |
-| função nomeada | `{ type: "tool", name }` | `mode: "ANY"` e `allowedFunctionNames: [name]` | igual |
+| OpenAI (entrada) | Anthropic | Gemini (`functionCallingConfig`) | Groq | DeepSeek |
+| --- | --- | --- | --- | --- |
+| ausente ou `"auto"` | `{ type: "auto" }` | `mode: "AUTO"`, ou `"VALIDATED"` com `strict` | igual | igual |
+| `"none"` | `{ type: "none" }` | `mode: "NONE"` | igual | igual |
+| `"required"` | `{ type: "any" }` | `mode: "ANY"` | igual | igual |
+| função nomeada | `{ type: "tool", name }` | `mode: "ANY"` e `allowedFunctionNames: [name]` | igual | igual |
 
 - `tool_choice` sem `tools`, ou com um nome que não está em `tools`, é recusado pelo gateway.
 - **Anthropic:** `any` e `tool` dão 400 nos modelos Fable e Mythos 5.1 e 5.2, e em Opus e Sonnet 5.5 e 5.6. O Haiku 5.5 aceita.
+- **DeepSeek:** `required` e função nomeada dão 400 com o raciocínio ligado. Desligado, como no catálogo, valem as quatro formas.
 - **Groq:** se o modelo não cumprir a escolha, a resposta é 400. Isso inclui `"none"` quando ele tenta chamar mesmo assim.
 
 ## Chamadas paralelas
 
-| OpenAI (entrada) | Anthropic | Gemini | Groq |
-| --- | --- | --- | --- |
-| ausente ou `true` | padrão do provedor | padrão do provedor | padrão do provedor |
-| `false` | `disable_parallel_tool_use: true` dentro de `tool_choice` (não vai com `none`) | **sem equivalente: erro** | `parallel_tool_calls: false` |
+| OpenAI (entrada) | Anthropic | Gemini | Groq | DeepSeek |
+| --- | --- | --- | --- | --- |
+| ausente ou `true` | padrão do provedor | padrão do provedor | padrão do provedor | padrão do provedor |
+| `false` | `disable_parallel_tool_use: true` dentro de `tool_choice` (não vai com `none`) | **sem equivalente: erro** | `parallel_tool_calls: false` | **sem equivalente: erro** |
 
 `true` permite mais de uma chamada, não obriga. Por isso não é erro no `gpt-oss-120b`, que faz uma por vez segundo a tabela da Groq.
 
@@ -82,23 +84,23 @@ Limites que o gateway confere antes de chamar o provedor, para o mesmo pedido se
 
 A chamada, na mensagem do assistente:
 
-| OpenAI | Anthropic | Gemini | Groq |
-| --- | --- | --- | --- |
-| `tool_calls[]` | bloco `tool_use` em `content` | parte `functionCall`, em mensagem `model` | igual |
-| `id` | `id`, só com letras, dígitos, `_` e `-` | `id`; se faltar, o gateway cria um | igual |
-| `function.name` | `name` | `name` | igual |
-| `function.arguments` (texto) | `input` (objeto) | `args` (objeto) | igual |
-| `content: null` | sem bloco de texto, porque texto vazio é inválido | sem parte de texto | igual |
-| sem equivalente | sem equivalente | `thoughtSignature` na primeira chamada de cada etapa | sem equivalente |
+| OpenAI | Anthropic | Gemini | Groq | DeepSeek |
+| --- | --- | --- | --- | --- |
+| `tool_calls[]` | bloco `tool_use` em `content` | parte `functionCall`, em mensagem `model` | igual | igual |
+| `id` | `id`, só com letras, dígitos, `_` e `-` | `id`; se faltar, o gateway cria um | igual | igual |
+| `function.name` | `name` | `name` | igual | igual |
+| `function.arguments` (texto) | `input` (objeto) | `args` (objeto) | igual | igual |
+| `content: null` | sem bloco de texto, porque texto vazio é inválido | sem parte de texto | igual | igual |
+| sem equivalente | sem equivalente | `thoughtSignature` na primeira chamada de cada etapa | sem equivalente | `reasoning_content`, só com raciocínio ligado |
 
 O resultado, enviado pelo cliente:
 
-| OpenAI | Anthropic | Gemini | Groq |
-| --- | --- | --- | --- |
-| mensagem `role: "tool"` | bloco `tool_result`, em mensagem `user` | parte `functionResponse`, em mensagem `user` | igual, sem o campo `name` |
-| `tool_call_id` | `tool_use_id` | `id`, mais o `name` da função, tirado da chamada | igual |
-| `content` (texto) | `content` (texto); vazio, o campo é omitido | `response: { output: texto }`, porque precisa ser objeto | igual |
-| vários resultados seguidos | todos na mesma mensagem, antes de qualquer texto | todos na mesma mensagem, na ordem das chamadas | igual |
+| OpenAI | Anthropic | Gemini | Groq | DeepSeek |
+| --- | --- | --- | --- | --- |
+| mensagem `role: "tool"` | bloco `tool_result`, em mensagem `user` | parte `functionResponse`, em mensagem `user` | igual, sem o campo `name` | igual |
+| `tool_call_id` | `tool_use_id` | `id`, mais o `name` da função, tirado da chamada | igual | igual |
+| `content` (texto) | `content` (texto); vazio, o campo é omitido | `response: { output: texto }`, porque precisa ser objeto | igual | igual |
+| vários resultados seguidos | todos na mesma mensagem, antes de qualquer texto | todos na mesma mensagem, na ordem das chamadas | igual | igual |
 
 O gateway confere o histórico: cada chamada tem um resultado logo depois, e não há resultado sem chamada. Sem essa checagem o mesmo erro teria efeitos diferentes. A Anthropic responde 400, e o Gemini devolve uma resposta vazia, sem erro.
 
@@ -117,13 +119,13 @@ delta: {}, finish_reason: "tool_calls"
 [DONE]
 ```
 
-| Momento | OpenAI | Anthropic | Gemini | Groq |
-| --- | --- | --- | --- | --- |
-| Começa a chamada | `delta.tool_calls[]` com `id` e `name` | `content_block_start` com bloco `tool_use` | parte `functionCall`, já completa | `delta.tool_calls[]` |
-| Argumentos | fragmentos de `function.arguments` | `input_json_delta.partial_json` | `args`, objeto inteiro | fragmentos ou texto inteiro |
-| Termina a chamada | próximo `index` ou `finish_reason` | `content_block_stop` | a própria parte | próximo `index` ou `finish_reason` |
-| Fim | `finish_reason`, depois `usage` | `message_delta`, depois `message_stop` | último pedaço com `finishReason` | `finish_reason` |
-| Erro no meio | objeto `error` | evento `error` | objeto `error` | objeto `error` ou texto em `x_groq.error` |
+| Momento | OpenAI | Anthropic | Gemini | Groq | DeepSeek |
+| --- | --- | --- | --- | --- | --- |
+| Começa a chamada | `delta.tool_calls[]` com `id` e `name` | `content_block_start` com bloco `tool_use` | parte `functionCall`, já completa | `delta.tool_calls[]` | `delta.tool_calls[]` |
+| Argumentos | fragmentos de `function.arguments` | `input_json_delta.partial_json` | `args`, objeto inteiro | fragmentos ou texto inteiro | fragmentos |
+| Termina a chamada | próximo `index` ou `finish_reason` | `content_block_stop` | a própria parte | próximo `index` ou `finish_reason` | próximo `index` ou `finish_reason` |
+| Fim | `finish_reason`, depois `usage` | `message_delta`, depois `message_stop` | último pedaço com `finishReason` | `finish_reason` | `finish_reason`, com `usage` no último pedaço |
+| Erro no meio | objeto `error` | evento `error` | objeto `error` | objeto `error` ou texto em `x_groq.error` | `finish_reason` de interrupção |
 
 - **Índice:** na Anthropic, `index` conta também os blocos de texto. O gateway numera as chamadas por conta própria, a partir de 0.
 - **Primeiro pedaço:** na OpenAI, `role` e a primeira chamada podem vir juntos ou separados. O leitor aceita os dois.
@@ -131,13 +133,13 @@ delta: {}, finish_reason: "tool_calls"
 
 ## Motivo de parada
 
-| `finish_reason` devolvido | OpenAI e Groq | Anthropic | Gemini |
+| `finish_reason` devolvido | OpenAI, Groq e DeepSeek | Anthropic | Gemini |
 | --- | --- | --- | --- |
 | `tool_calls` | há `tool_calls` na resposta | `tool_use` | há `functionCall`, porque não existe um motivo próprio |
 | `stop` | `stop` | `end_turn`, `stop_sequence` | `STOP` |
 | `length` | `length` | `max_tokens`, `model_context_window_exceeded` | `MAX_TOKENS` |
-| `content_filter` | `content_filter` (só OpenAI) | `refusal` | `SAFETY`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `RECITATION`, ou pedido bloqueado |
-| falha do modelo, tenta a reserva | 400 com `failed_generation` (Groq) | nenhum | `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MALFORMED_RESPONSE` |
+| `content_filter` | `content_filter` (OpenAI e DeepSeek) | `refusal` | `SAFETY`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `RECITATION`, ou pedido bloqueado |
+| falha do modelo, tenta a reserva | 400 com `failed_generation` (Groq); `insufficient_system_resource` e `aborted` (DeepSeek) | nenhum | `MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`, `MALFORMED_RESPONSE` |
 
 `length` e `content_filter` têm prioridade sobre `tool_calls`. Com `length`, a chamada pode estar cortada. Na Anthropic, uma recusa pode chegar depois de uma chamada completa, que não deve ser executada.
 
@@ -145,19 +147,20 @@ delta: {}, finish_reason: "tool_calls"
 
 "Erro" é um 400 do gateway que diz o campo e o modelo.
 
-| Parâmetro | OpenAI | Anthropic | Gemini | Groq |
-| --- | --- | --- | --- | --- |
-| `temperature` | repassa | **erro**, exceto 1 | **erro**: obsoleto, o provedor ignora | repassa |
-| `top_p` | repassa | **erro** | **erro**: obsoleto, o provedor ignora | repassa |
-| `stop` | **erro** no `gpt-6-luna`; nos demais, até 4 | `stop_sequences` | `stopSequences`, até 5 | até 4 |
-| `seed` | repassa (obsoleto) | **erro** | repassa | repassa |
-| `response_format: json_object` | repassa | **erro** | `responseMimeType: "application/json"` | repassa |
-| `response_format: json_schema` | repassa | `output_config.format` | `responseFormat.text` | repassa; **erro** com `tools` ou `stream` |
-| `parallel_tool_calls: false` | repassa | traduz | **erro** | repassa |
-| `tools` | **erro** nos modelos abaixo | traduz | traduz | repassa |
+| Parâmetro | OpenAI | Anthropic | Gemini | Groq | DeepSeek |
+| --- | --- | --- | --- | --- | --- |
+| `temperature` | repassa | **erro**, exceto 1 | **erro**: obsoleto, o provedor ignora | repassa | repassa |
+| `top_p` | repassa | **erro** | **erro**: obsoleto, o provedor ignora | repassa | **erro**, exceto 1: o provedor ignora |
+| `stop` | **erro** no `gpt-6-luna`; nos demais, até 4 | `stop_sequences` | `stopSequences`, até 5 | até 4 | repassa, até 4 no gateway |
+| `seed` | repassa (obsoleto) | **erro** | repassa | repassa | **erro**: não documentado |
+| `response_format: json_object` | repassa | **erro** | `responseMimeType: "application/json"` | repassa | repassa |
+| `response_format: json_schema` | repassa | `output_config.format` | `responseFormat.text` | repassa; **erro** com `tools` ou `stream` | **erro** |
+| `parallel_tool_calls: false` | repassa | traduz | **erro** | repassa | **erro**: não documentado |
+| `tools` | **erro** nos modelos abaixo | traduz | traduz | repassa | repassa; **erro** com `strict: true` |
 
 - **Modelos da OpenAI que só aceitam ferramentas na Responses API:** GPT-6, 6.2 e 6.3 Astra, GPT-6.1 e 6.2 Sol, e GPT-6.1 Terra. Nenhum está no catálogo padrão. O gateway não fala a Responses API.
 - **Raciocínio na OpenAI:** desde o GPT-5.4, Chat Completions só aceita ferramentas com `reasoning_effort: "none"`. O catálogo já manda esse valor para o `gpt-6-luna`.
+- **Raciocínio na DeepSeek:** vem ligado por padrão. Ligado, uma conversa com ferramentas exige devolver o `reasoning_content` de cada etapa, que o formato da OpenAI não carrega. Uma entrada do catálogo sem `thinking: { "type": "disabled" }` recusa `tools` e `temperature`.
 - **JSON com ferramentas no Haiku 5.5:** é aceito, mas a Anthropic avisa que, com `thinking` desligado, o modelo pode deixar de fazer uma chamada necessária.
 - **Conteúdo que não é texto**, como imagem, áudio e arquivo, é recusado em todos, inclusive no resultado de uma ferramenta.
 - **Recusados em todos:** `functions` e `function_call` (obsoletos), ferramentas `type: "custom"` e `tool_choice` do tipo `allowed_tools`.
@@ -197,7 +200,7 @@ O histórico é traduzido do zero para cada provedor, então a conversa pode mud
 ### JSON inválido vindo do modelo
 
 - **Na resposta:** os argumentos vão ao cliente como vieram, porque o contrato da OpenAI avisa que podem ser inválidos. Essa resposta não entra no cache.
-- **No histórico:** OpenAI e Groq recebem o texto como está. Anthropic e Gemini exigem objeto, então o texto vai dentro de `{ "INVALID_JSON": "..." }`.
+- **No histórico:** OpenAI, Groq e DeepSeek recebem o texto como está. Anthropic e Gemini exigem objeto, então o texto vai dentro de `{ "INVALID_JSON": "..." }`.
 - **Na Groq:** o 400 com `failed_generation` é falha do modelo, não do cliente. O gateway tenta a reserva, sem contar para o disjuntor. Os outros 400 encerram o pedido.
 
 ### Dados pessoais nos argumentos
@@ -213,7 +216,7 @@ Isso tem dois custos:
 
 Pontos que só apareceram ao escrever os adaptadores:
 
-- **`json_schema` fora da OpenAI e da Groq.** Só o schema é traduzido. `name` e `strict` não têm campo na Anthropic nem no Gemini. A `description` vai dentro do schema na Anthropic e não é enviada ao Gemini. Essa é a única informação que se perde sem erro. Sem `schema`, a Anthropic recusa o pedido.
+- **`json_schema` na Anthropic e no Gemini.** Só o schema é traduzido. `name` e `strict` não têm campo na Anthropic nem no Gemini. A `description` vai dentro do schema na Anthropic e não é enviada ao Gemini. Essa é a única informação que se perde sem erro. Sem `schema`, a Anthropic recusa o pedido.
 - **`strict` na Anthropic** exige `additionalProperties: false`. O gateway só acrescenta isso à ferramenta sem `parameters`. Nas outras, o schema vai como veio.
 - **`stop`** é limitado a 4 sequências para todos, inclusive o Gemini, que aceita 5. Assim o pedido serve em toda a cadeia.
 - **Gemini no stream.** As chamadas saem no fim da resposta, porque a assinatura pode vir numa parte separada. Uma assinatura solta fica com a primeira chamada.
@@ -239,6 +242,9 @@ A documentação não responde a estes pontos. A última coluna é o que o adapt
 | Groq | efeito de `strict` em ferramentas | repassa |
 | Groq | se o 400 de `tool_choice` não cumprido traz `failed_generation` | sem o campo, continua como erro do pedido |
 | Groq | `json_object` junto com `tools` | repassa |
+| DeepSeek | o que ela faz com um campo que não documenta, como `seed` | o gateway recusa antes |
+| DeepSeek | se `content` pode ser `null` na mensagem do assistente com chamadas | manda `null`, como a OpenAI |
+| DeepSeek | `json_object` junto com `tools` | repassa |
 
 Fontes oficiais que se contradizem, e o lado escolhido:
 
@@ -250,11 +256,12 @@ O teste de contrato opcional com chave real, primeiro item do roadmap, é o que 
 
 ## Fontes
 
-As páginas da OpenAI, da Groq e do Gemini foram lidas por uma ferramenta que devolve cópias e trechos, e não a página original. As do Gemini eram cópias do começo de novembro de 2026. A especificação da OpenAI, a descrição da API do Gemini, os SDKs e as páginas da Anthropic foram lidos direto.
+As páginas da OpenAI, da Groq, da DeepSeek e do Gemini foram lidas por uma ferramenta que devolve cópias e trechos, e não a página original. As do Gemini eram cópias do começo de novembro de 2026. A especificação da OpenAI, a descrição da API do Gemini, os SDKs e as páginas da Anthropic foram lidos direto.
 
 - **OpenAI:** [especificação da API](https://github.com/openai/openai-openapi), [function calling](https://developers.openai.com/api/docs/guides/function-calling), [gpt-6-luna](https://developers.openai.com/api/docs/models/gpt-6-luna), [migração para Responses](https://developers.openai.com/api/docs/guides/migrate-to-responses), [lista de implantação](https://developers.openai.com/api/docs/guides/deployment-checklist)
 - **Anthropic:** [definir ferramentas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [tratar chamadas](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls), [uso paralelo](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [motivos de parada](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons), [limites de strict](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models), [parâmetros por modelo](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration)
 - **Gemini:** [function calling no generateContent](https://ai.google.dev/gemini-api/docs/generate-content/function-calling), [assinaturas](https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures), [novidades do 3.6 Flash e do 3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/generate-content/whats-new-gemini-3.6), [saída estruturada](https://ai.google.dev/gemini-api/docs/generate-content/structured-output), [descrição da API](https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta)
 - **Groq:** [ferramentas locais](https://console.groq.com/docs/tool-use/local-tool-calling), [modelos e paralelismo](https://console.groq.com/docs/tool-use/overview), [referência da API](https://console.groq.com/docs/api-reference), [compatibilidade com a OpenAI](https://console.groq.com/docs/openai), [saída estruturada](https://console.groq.com/docs/structured-outputs)
+- **DeepSeek:** [ferramentas](https://api-docs.deepseek.com/guides/tool_calls/), [referência da API](https://api-docs.deepseek.com/api/create-chat-completion/), [raciocínio](https://api-docs.deepseek.com/guides/thinking_mode/)
 
 O guia de function calling que o Google mostra primeiro é o da Interactions API, outra API. O gateway usa `generateContent`, que o Google chama de legada, mas com suporte completo.

@@ -66,7 +66,11 @@ export function openAIBody(call: ProviderCall, maxTokensField: MaxTokensField): 
   };
 }
 
-function finishReason(value: unknown): FinishReason {
+/** Motivos da DeepSeek para uma geração que ela mesma interrompeu. A resposta está incompleta. */
+const INTERRUPTED = new Set<unknown>(["insufficient_system_resource", "aborted"]);
+
+function finishReason(provider: string, value: unknown): FinishReason {
+  if (INTERRUPTED.has(value)) throw streamError(provider, `O provedor ${provider} interrompeu a resposta: ${value}.`);
   return value === "length" || value === "content_filter" || value === "tool_calls" ? value : "stop";
 }
 
@@ -107,7 +111,7 @@ export async function* streamOpenAICompatible(options: {
     if (typeof usage.prompt_tokens === "number") tally.promptTokens = usage.prompt_tokens;
     if (typeof usage.completion_tokens === "number") tally.completionTokens = usage.completion_tokens;
     const choice = asRecord(Array.isArray(chunk.choices) ? chunk.choices[0] : undefined);
-    if (choice.finish_reason) tally.finishReason = finishReason(choice.finish_reason);
+    if (choice.finish_reason) tally.finishReason = finishReason(provider, choice.finish_reason);
     const delta = asRecord(choice.delta);
     if (typeof delta.content === "string" && delta.content.length > 0) yield tally.delta(delta.content);
     // Uma chamada pode vir inteira num pedaço ou com os argumentos em fragmentos. Quem liga as partes é o index.
@@ -152,7 +156,7 @@ export function readOpenAICompletion(payload: unknown, provider: string, fallbac
   return {
     content,
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
-    finishReason: finishWithTools(finishReason(first.finish_reason), toolCalls.length > 0),
+    finishReason: finishWithTools(finishReason(provider, first.finish_reason), toolCalls.length > 0),
     promptTokens,
     ...outputTokens(usage.completion_tokens, outputChars(content, toolCalls)),
     provider,

@@ -22,8 +22,8 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 627, with no external network, covering 97.4% of statements and 91.4% of branches |
-| Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming, and completes the tool cycle on the four simulated providers |
+| Tests | 659, with no external network, covering 97.4% of statements and 91.5% of branches |
+| Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming, and completes the tool cycle on the five simulated providers |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
 | Demo | `make demo` (Docker) or `npm run demo` (Node only), no provider key: [how](#one-command-demo) |
@@ -221,7 +221,7 @@ npm run docs:examples  # rewrites docs/EXEMPLOS.md with the current responses
 | --- | --- |
 | API | `POST /v1/chat/completions` and `GET /v1/models` in the OpenAI format. Extras go in the `gateway` object and the `x-gateway-*` headers. Errors follow the `{ error: { message, type, code } }` format |
 | Streaming | `stream: true` returns Server-Sent Events in the OpenAI format for all six providers, with quotas, cache, guardrails and fallback |
-| Tools | `tools`, `tool_choice` and `parallel_tool_calls` translated for the four providers, with and without streaming |
+| Tools | `tools`, `tool_choice` and `parallel_tool_calls` translated for the five providers, with and without streaming |
 | Parameters | `top_p`, `stop`, `seed`, `response_format` and `temperature` are passed on or rejected with `unsupported_parameter`. Nothing is silently dropped |
 | Fallback | Each model has a fallback chain. `auto` uses the first configured, healthy provider. `x-gateway-fallback: off` turns the chain off. A 400 from the provider goes back to the client without trying another one |
 | Circuit breaker | Per provider. Opens after consecutive failures (timeout, 429, 5xx), waits, lets one probe through and closes if it succeeds. 401 and 403 do not open the circuit |
@@ -266,7 +266,7 @@ console.log(await runner.finalContent());
 - **Invalid JSON from the model** reaches the client as is, and is not cached.
 - **Personal data.** In `redact` mode, the tool receives `[email]` instead of the address. To receive the real data, use `GUARDRAIL_MODE=off`.
 
-DeepSeek does not accept tools yet, so `auto` skips to the next model in the chain. The translation table, what each provider rejects and what the documentation does not confirm are in [docs/FERRAMENTAS.md](docs/FERRAMENTAS.md) (in Portuguese).
+The translation table, what each provider rejects and what the documentation does not confirm are in [docs/FERRAMENTAS.md](docs/FERRAMENTAS.md) (in Portuguese).
 
 ## Streaming
 
@@ -478,6 +478,7 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | Model | `deepseek-flash` in the gateway and upstream (served by DeepSeek-V4.1-Flash) |
 | Reference price | US$ 0.30 input and US$ 1.20 output per million tokens. That is the peak price (01:00-04:00 and 06:00-10:00 UTC, Monday to Friday); off-peak DeepSeek charges half. The gateway uses the peak price so estimates and quotas never fall below the bill |
 | Thinking | Disabled with `{"thinking": {"type": "disabled"}}`, in streaming too. When on, which is DeepSeek's default, the model ignores `temperature` and spends the output limit (256 by default) on reasoning |
+| Rejected parameters | `top_p`, which it ignores without thinking, `seed`, `parallel_tool_calls: false`, `json_schema` and tools with `strict: true` return 400 `unsupported_parameter`. With `auto`, the request goes to the next model that accepts them |
 | Position in `auto` | First option, so routing tries the cheap one first. It is also a fallback of the other models, right before the mock |
 
 Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skipped with no network call, like any other provider without a key, and skipping an unconfigured provider in `auto` does not count as a fallback.
@@ -536,7 +537,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9095 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 627 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 659 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode
@@ -550,10 +551,10 @@ What is covered:
 - **Routing with fake providers:** fallback after a 503, a 400 that does not try another provider, a 401 that does not open the breaker, the `half_open` probe, timeouts, budget refunds and production behavior.
 - **Streaming:** translation of each provider's events, events split across network chunks, fallback before the first piece, failure and timeout mid-stream, redaction of data split across pieces and client disconnects before and after the first piece.
 - **Compatibility:** the official `openai` SDK (7.69.0) does chat, streaming, model listing and receives errors in its own classes, against the local gateway with the mock.
-- **Adapter contract:** the four adapters go through the same suite (`test/helpers/adapter-contract.ts`): arguments split across pieces, two tools in the same response, invalid JSON, `tool_choice`, history and rejection of what is not supported.
+- **Adapter contract:** the five adapters go through the same suite (`test/helpers/adapter-contract.ts`): arguments split across pieces, two tools in the same response, invalid JSON, `tool_choice`, history and rejection of what is not supported.
 - **Tools:** full cycle with the official SDK on each simulated provider, fallback mid-conversation, redaction of the arguments and a client that disconnects in the middle of a call.
 - **In-flight requests:** a single call for identical requests, isolation between clients, shared failure and disconnection of one or all of them.
-- **Units:** cache, quotas, store, circuit breaker, guardrails, configuration, catalog, Prometheus-format metrics, the four provider adapters and Langfuse.
+- **Units:** cache, quotas, store, circuit breaker, guardrails, configuration, catalog, Prometheus-format metrics, the five provider adapters and Langfuse.
 - **Observability:** spans and metrics read from OpenTelemetry in-memory exporters: hierarchy, `traceparent`, fallback, open circuit breaker, cache, streaming, errors and redacted content. A fake collector on 127.0.0.1 checks the OTLP export to the collector and to Langfuse, each with its own headers and content, including with another SDK already registered in the process, which receives nothing. The tests also cover the client giving up at each point of the request, a broken SDK, which changes neither the response nor the routing, and the retries of the Langfuse export. And with no configuration, no span or metric reaches the global providers.
 - **Reproducibility:** the published evaluation numbers, the floors in `eval/floors.json`, the badges in both READMEs and every response in `docs/EXEMPLOS.md` are recomputed and compared on every run.
 - **Documentation:** links between the README and the files in `docs/` are checked, file and heading.
@@ -586,7 +587,7 @@ CI (`.github/workflows/ci.yml`) uses no secrets and has two jobs:
 4. Evaluation of response quality when fallback switches models.
 5. Images in messages, translated for each provider.
 
-Already done: function calling on the four providers, pass-through of `top_p`, `stop`, `seed` and `response_format`, and joining of identical in-flight requests.
+Already done: function calling on the five providers, pass-through of `top_p`, `stop`, `seed` and `response_format`, and joining of identical in-flight requests.
 
 ## Layout
 

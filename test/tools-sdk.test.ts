@@ -19,6 +19,7 @@ const PROVIDERS: Array<[upstream: UpstreamName, model: string, fixture: Fixture]
   ["anthropic", "claude-haiku-5-5", anthropicFixture],
   ["gemini", "gemini-3.5-flash-lite", geminiFixture],
   ["groq", "gpt-oss-120b", openAIFormat],
+  ["deepseek", "deepseek-flash", openAIFormat],
 ];
 
 const TOOLS: ChatCompletionTool[] = [
@@ -38,11 +39,17 @@ const CALLS = [
   { id: "call_b2", name: "hora_atual", arguments: "{}" },
 ];
 
-const EVERY_KEY = { OPENAI_API_KEY: "a", ANTHROPIC_API_KEY: "b", GEMINI_API_KEY: "c", GROQ_API_KEY: "d" };
+const EVERY_KEY = {
+  OPENAI_API_KEY: "a",
+  ANTHROPIC_API_KEY: "b",
+  GEMINI_API_KEY: "c",
+  GROQ_API_KEY: "d",
+  DEEPSEEK_API_KEY: "e",
+};
 
 /**
  * O cliente é o SDK oficial da OpenAI, numa conexão HTTP de verdade com o gateway.
- * Os quatro provedores são simulados no formato de cada um. Nenhuma chamada sai da máquina.
+ * Os cinco provedores são simulados no formato de cada um. Nenhuma chamada sai da máquina.
  */
 describe("ciclo de ferramenta com o SDK oficial da OpenAI", () => {
   let app: FastifyInstance | undefined;
