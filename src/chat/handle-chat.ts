@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { Span } from "@opentelemetry/api";
 import { type CacheHit, type CacheLookup, exactCacheKey, type ResponseCache } from "../cache/cache.js";
 import type { Catalog } from "../catalog.js";
 import type { AppConfig } from "../config.js";
@@ -14,13 +13,14 @@ import {
 } from "../guardrails/guardrails.js";
 import type { Metrics } from "../metrics/metrics.js";
 import { buildLangfuseBatch, sendLangfuse } from "../observability/langfuse.js";
-import { endSpan, startSpan } from "../observability/otel.js";
+import { type InterruptedStream, NOOP_TRACE, type RequestTrace } from "../observability/telemetry.js";
 import type { FetchImpl } from "../providers/http.js";
 import type { BudgetService, Reservation } from "../quota/budget.js";
 import type { BreakerRegistry, Clock } from "../routing/circuit-breaker.js";
 import {
   assertSupported,
   completeWithFallback,
+  effectiveMaxTokens,
   type RouteOptions,
   resolveChain,
   type StreamRoute,
@@ -40,7 +40,7 @@ import type {
   ToolCall,
 } from "../types.js";
 import { costNano, nanoToUsd } from "../util/money.js";
-import { estimateOutputTokens, estimatePromptTokens } from "../util/tokens.js";
+import { estimatePromptTokens, outputChars } from "../util/tokens.js";
 import { Broadcast, type InFlight, SharedStream } from "./in-flight.js";
 import type { SignatureStore } from "./signatures.js";
 
@@ -133,11 +133,24 @@ function cacheFlags(header: string | undefined, config: AppConfig): { allowExact
   };
 }
 
-/** Reserva pelo modelo mais caro da cadeia, porque ainda não se sabe qual vai atender. */
-function estimateUsd({ chain, messages, maxTokens, options }: RouteOptions): number {
+/**
+ * Reserva pelo modelo mais caro da cadeia, porque ainda não se sabe qual vai atender.
+ * Só conta os modelos que o router vai tentar: com provedor configurado e que aceitam o pedido.
+ * Se nenhum estiver, usa a cadeia inteira. Usa o limite que de fato vai ao provedor, com o piso
+ * de minOutputTokens.
+ */
+function estimateUsd({ chain, providers, messages, maxTokens, options, requestedOptions }: RouteOptions): number {
   const promptTokens = estimatePromptTokens(messages, options.tools);
+  const eligible = chain.filter((model) => {
+    const provider = providers.get(model.provider);
+    return provider?.isConfigured() && !provider.unsupported(model, requestedOptions);
+  });
   return Math.max(
-    ...chain.map((model) => (promptTokens * model.inputPerMillion + maxTokens * model.outputPerMillion) / 1_000_000),
+    ...(eligible.length > 0 ? eligible : chain).map(
+      (model) =>
+        (promptTokens * model.inputPerMillion + effectiveMaxTokens(model, maxTokens) * model.outputPerMillion) /
+        1_000_000,
+    ),
   );
 }
 
@@ -151,6 +164,7 @@ async function prepare(
   request: ChatRequest,
   headers: ChatHeaders,
   stream: boolean,
+  trace: RequestTrace,
 ): Promise<Prepared> {
   const rpm = await deps.budget.assertRpm(apiKey);
   const inspected = deps.guardrails.inspectInput(request.messages);
@@ -181,6 +195,9 @@ async function prepare(
     providers: deps.providers,
     breakers: deps.breakers,
     timeoutMs: deps.config.providerTimeoutMs,
+    // O texto que a telemetria grava passa pelos mesmos guardrails de saída da resposta.
+    observer: trace.attempts((text) => deps.guardrails.inspectOutput(text).content),
+    onObserverError: deps.onObservationError,
   };
   assertSupported(route);
   // Duas perguntas parecidas pedem a mesma ferramenta com argumentos diferentes. Só a igualdade serve aqui.
@@ -228,6 +245,13 @@ function visibleToolCalls(guardrails: Guardrails, calls: ToolCall[], finishReaso
   return { ...output, withheld, finishReason: withheld ? "content_filter" : finishReason };
 }
 
+async function lookupCache(deps: ChatDeps, trace: RequestTrace, prepared: Prepared): Promise<CacheHit | null> {
+  const started = performance.now();
+  const hit = await deps.cache.lookup(prepared.lookup);
+  trace.cacheResult(prepared.messages, hit, started);
+  return hit;
+}
+
 function hitOutcome(hit: CacheHit, prepared: Prepared, started: number): Outcome {
   return {
     result: hit.stored,
@@ -249,10 +273,10 @@ function hitOutcome(hit: CacheHit, prepared: Prepared, started: number): Outcome
   };
 }
 
-/** Métricas, atributos do span e Langfuse de um pedido atendido. */
+/** Métricas, telemetria e Langfuse de um pedido atendido. */
 function recordSuccess(
   deps: ChatDeps,
-  span: Span,
+  trace: RequestTrace,
   apiKey: ApiKey,
   request: ChatRequest,
   messages: ChatMessage[],
@@ -274,15 +298,7 @@ function recordSuccess(
     completionTokens: outcome.result.completionTokens,
     ttftMs: outcome.ttftMs,
   });
-  if (outcome.ttftMs !== undefined) span.setAttribute("gateway.stream.ttft_ms", outcome.ttftMs);
-  span.setAttribute("gateway.cache", outcome.cache);
-  span.setAttribute("gateway.fallback", outcome.fellback);
-  span.setAttribute("gateway.cost_usd", nanoToUsd(outcome.costNano));
-  span.setAttribute("gateway.cost_saved_usd", nanoToUsd(outcome.savedNano));
-  span.setAttribute("gen_ai.system", outcome.result.provider);
-  span.setAttribute("gen_ai.response.model", outcome.servedModel);
-  span.setAttribute("gen_ai.usage.input_tokens", outcome.result.promptTokens);
-  span.setAttribute("gen_ai.usage.output_tokens", outcome.result.completionTokens);
+  if (!outcome.interrupted) trace.succeed(outcome);
   void publishLangfuse(deps, apiKey, request, messages, outcome);
 }
 
@@ -356,8 +372,14 @@ function followerOutcome(shared: Outcome, prepared: Prepared, started: number): 
 }
 
 /** Procura no cache e, se não achar, chama o provedor e acerta as contas. */
-async function answer(deps: ChatDeps, apiKey: ApiKey, prepared: Prepared, started: number): Promise<Outcome> {
-  const hit = prepared.cacheEnabled ? await deps.cache.lookup(prepared.lookup) : null;
+async function answer(
+  deps: ChatDeps,
+  trace: RequestTrace,
+  apiKey: ApiKey,
+  prepared: Prepared,
+  started: number,
+): Promise<Outcome> {
+  const hit = prepared.cacheEnabled ? await lookupCache(deps, trace, prepared) : null;
   if (hit) return hitOutcome(hit, prepared, started);
 
   const { route } = prepared;
@@ -402,28 +424,25 @@ export async function handleChat(
   apiKey: ApiKey,
   request: ChatRequest,
   headers: ChatHeaders,
+  /** Telemetria do pedido. O span do servidor é fechado por quem chamou, inclusive nos erros. */
+  trace: RequestTrace = NOOP_TRACE,
 ): Promise<ChatResult> {
-  const span = startSpan("chat.completion", {
-    "gen_ai.operation.name": "chat",
-    "gen_ai.request.model": request.model,
-  });
   const started = performance.now();
   let redactions = 0;
   let follower = false;
   try {
-    const prepared = await prepare(deps, apiKey, request, headers, false);
+    const prepared = await prepare(deps, apiKey, request, headers, false, trace);
     redactions = prepared.redactions;
 
     const { flight, leader } = deps.completions.join(flightKey(prepared), (release) =>
-      answer(deps, apiKey, prepared, started).finally(release),
+      answer(deps, trace, apiKey, prepared, started).finally(release),
     );
     follower = !leader;
     const shared = await flight;
     const outcome = leader ? shared : followerOutcome(shared, prepared, started);
 
     await deps.signatures.remember(apiKey.id, outcome.result.toolCalls);
-    recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
-    endSpan(span);
+    recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
     const body = {
       id: `chatcmpl-${randomUUID()}`,
       object: "chat.completion",
@@ -450,7 +469,6 @@ export async function handleChat(
     };
   } catch (error) {
     recordRejection(deps, error, redactions, started, follower);
-    endSpan(span, error);
     throw error;
   }
 }
@@ -471,20 +489,17 @@ export async function handleChatStream(
   headers: ChatHeaders,
   /** Abortado quando o cliente fecha a conexão. A chamada ao provedor é cancelada se não houver outro cliente nela. */
   disconnect: AbortSignal,
+  /** Telemetria do pedido. Depois do primeiro pedaço, o span do servidor fecha com o fim do stream. */
+  trace: RequestTrace = NOOP_TRACE,
 ): Promise<ChatStreamResult> {
-  const span = startSpan("chat.completion", {
-    "gen_ai.operation.name": "chat",
-    "gen_ai.request.model": request.model,
-    "gateway.stream": true,
-  });
   const started = performance.now();
   let redactions = 0;
   let follower = false;
   try {
-    const prepared = await prepare(deps, apiKey, request, headers, true);
+    const prepared = await prepare(deps, apiKey, request, headers, true, trace);
     redactions = prepared.redactions;
 
-    const context = { deps, span, apiKey, request, prepared, disconnect, started };
+    const context = { deps, trace, apiKey, request, prepared, disconnect, started };
     const { flight, leader } = deps.streams.join(
       flightKey(prepared),
       (release) => new SharedStream((signal) => openStream(context, signal, release), release),
@@ -496,8 +511,7 @@ export async function handleChatStream(
     if ("hit" in opened) {
       const outcome = hitOutcome(opened.hit, prepared, started);
       await deps.signatures.remember(apiKey.id, outcome.result.toolCalls);
-      recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
-      endSpan(span);
+      recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
       return {
         headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
         frames: cachedFrames(request, outcome),
@@ -506,11 +520,10 @@ export async function handleChatStream(
     const { live } = opened;
     return {
       headers: baseHeaders(live.provider, leader ? "miss" : "coalesced", prepared.rpm),
-      frames: liveFrames(live, request, disconnect, leader ? (outcome) => outcome : followStream(context)),
+      frames: liveFrames(live, request, disconnect, leader ? (outcome) => outcome : followStream(context, live)),
     };
   } catch (error) {
     recordRejection(deps, error, redactions, started, follower);
-    endSpan(span, error);
     throw error;
   }
 }
@@ -518,7 +531,7 @@ export async function handleChatStream(
 /** Um pedido com streaming, do lado do cliente que o fez. */
 interface StreamContext {
   deps: ChatDeps;
-  span: Span;
+  trace: RequestTrace;
   apiKey: ApiKey;
   request: ChatRequest;
   prepared: Prepared;
@@ -529,7 +542,7 @@ interface StreamContext {
 async function openStream(context: StreamContext, signal: AbortSignal, release: () => void): Promise<OpenedStream> {
   const { deps, apiKey, prepared, started } = context;
   try {
-    const hit = prepared.cacheEnabled ? await deps.cache.lookup(prepared.lookup) : null;
+    const hit = prepared.cacheEnabled ? await lookupCache(deps, context.trace, prepared) : null;
     if (hit) {
       release();
       return { hit };
@@ -594,28 +607,29 @@ async function* liveFrames(
  * Registro de quem pegou carona num stream. As contas da chamada são de quem a abriu.
  * O ouvinte cobre o cliente que desiste antes de o gerador de quadros começar a rodar.
  */
-function followStream(context: StreamContext): (shared: Outcome | undefined) => Outcome | undefined {
-  const { deps, span, apiKey, request, prepared, disconnect, started } = context;
+function followStream(context: StreamContext, live: LiveStream): (shared: Outcome | undefined) => Outcome | undefined {
+  const { deps, trace, apiKey, request, prepared, disconnect, started } = context;
+  const ttftMs = Math.max(0, performance.now() - started);
   let recorded = false;
-  const settle = (shared: Outcome | undefined, cause: string): Outcome | undefined => {
+  const settle = (shared: Outcome | undefined, cause?: Error): Outcome | undefined => {
     if (recorded) return undefined;
     recorded = true;
     if (shared) {
       const outcome = followerOutcome(shared, prepared, started);
-      recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
-      endSpan(span);
+      recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
       return outcome;
     }
     recordFollowerFailure(deps, prepared.redactions, started);
-    endSpan(span, new Error(cause));
+    const stream = live.interruption(cause ? "upstream_stream_error" : "client_closed", 0);
+    trace.interrupt({ ...stream, cache: "coalesced", ttftMs, redactions: prepared.redactions }, cause ?? CLIENT_GONE);
     return undefined;
   };
-  if (disconnect.aborted) settle(undefined, CLIENT_GONE);
-  else disconnect.addEventListener("abort", () => settle(undefined, CLIENT_GONE), { once: true });
-  return (shared) => settle(shared, "stream interrompido pelo provedor");
+  if (disconnect.aborted) settle(undefined);
+  else disconnect.addEventListener("abort", () => settle(undefined), { once: true });
+  return (shared) => settle(shared, new Error("Stream interrompido pelo provedor."));
 }
 
-const CLIENT_GONE = "stream cancelado pelo cliente";
+const CLIENT_GONE = new Error("stream cancelado pelo cliente");
 
 interface LiveContext extends StreamContext {
   reservation: Reservation;
@@ -659,9 +673,7 @@ class LiveStream {
       const tail = redactor?.flush();
       if (tail) this.events.publish({ type: "delta", delta: { content: tail } });
       const message = error instanceof Error ? error.message : "Falha no stream.";
-      await this.settleInterrupted(this.context.signal.aborted ? new Error(CLIENT_GONE) : error).catch(
-        (failed: unknown) => this.context.deps.onObservationError?.(failed),
-      );
+      await this.settleInterrupted(error).catch((failed: unknown) => this.context.deps.onObservationError?.(failed));
       this.events.publish({ type: "error", message });
     } finally {
       this.events.close();
@@ -673,11 +685,14 @@ class LiveStream {
    * então a reserva é ajustada para uma estimativa do parcial em vez de ser devolvida inteira.
    */
   private async settleInterrupted(cause: unknown): Promise<void> {
-    const { deps, prepared, reservation, routed, span, started } = this.context;
+    const { deps, prepared, reservation, routed, trace, disconnect, started } = this.context;
+    // Quem abriu a chamada pode ter saído antes de o provedor falhar para os outros clientes.
+    const reason = disconnect.aborted ? "client_closed" : "upstream_stream_error";
+    let partialNano = 0;
     try {
       await routed.events.return(undefined);
       const promptTokens = estimatePromptTokens(prepared.messages, prepared.route.options.tools);
-      const partialNano = modelCostNano(routed.model, promptTokens, this.partialTokens());
+      partialNano = modelCostNano(routed.model, promptTokens, this.partialTokens());
       await deps.budget.adjust(reservation, nanoToUsd(partialNano));
       deps.metrics.record({
         ok: false,
@@ -696,13 +711,29 @@ class LiveStream {
         ttftMs: this.context.ttftMs,
       });
     } finally {
-      endSpan(span, cause);
+      trace.interrupt(this.interruption(reason, partialNano), cause);
     }
+  }
+
+  /** O que a telemetria registra de um cliente que não recebeu a resposta inteira. */
+  interruption(reason: InterruptedStream["reason"], costNano: number): InterruptedStream {
+    const { routed, ttftMs } = this.context;
+    return {
+      provider: routed.provider,
+      servedModel: routed.model.id,
+      cache: "miss",
+      fellback: routed.fellback,
+      attempts: routed.attempts,
+      costNano,
+      ttftMs,
+      redactions: this.redactions,
+      reason,
+    };
   }
 
   /** Zero quando nada foi gerado, porque aí o provedor não cobra saída. */
   private partialTokens(): number {
-    return this.raw || this.toolCalls.length > 0 ? estimateOutputTokens(this.raw, this.toolCalls) : 0;
+    return Math.ceil(outputChars(this.raw, this.toolCalls) / 4);
   }
 
   /** Junta o pedaço à chamada e devolve o delta no formato da OpenAI. */
@@ -719,7 +750,7 @@ class LiveStream {
 
   /** Lê o provedor até o fim, transmite o que o cliente pode ver e devolve o pedido já contabilizado. */
   private async relay(redactor: StreamRedactor | null): Promise<Outcome> {
-    const { deps, span, apiKey, request, prepared, reservation, routed, signal, disconnect, started } = this.context;
+    const { deps, trace, apiKey, request, prepared, reservation, routed, signal, disconnect, started } = this.context;
     const { model } = routed;
     const { mode } = deps.guardrails;
     const publish = (delta: Record<string, unknown>) => this.events.publish({ type: "delta", delta });
@@ -727,7 +758,7 @@ class LiveStream {
     let done: Extract<StreamEvent, { type: "done" }> | undefined;
 
     for await (const event of routed.events) {
-      if (signal.aborted) throw new Error(CLIENT_GONE);
+      if (signal.aborted) throw CLIENT_GONE;
       if (event.type === "done") {
         done = event;
         continue;
@@ -774,7 +805,7 @@ class LiveStream {
       toolCalls: tools.toolCalls.length > 0 ? tools.toolCalls : undefined,
       finishReason: tools.finishReason,
       promptTokens: done?.promptTokens ?? estimatePromptTokens(prepared.messages, prepared.route.options.tools),
-      completionTokens: done?.completionTokens ?? estimateOutputTokens(this.raw, this.toolCalls),
+      completionTokens: done?.completionTokens ?? this.partialTokens(),
       provider: routed.provider,
       upstreamModel: done?.upstreamModel ?? model.upstreamModel,
     };
@@ -798,8 +829,8 @@ class LiveStream {
       // Quem abriu a chamada pode ter desistido e deixado outros clientes nela.
       interrupted: disconnect.aborted,
     };
-    recordSuccess(deps, span, apiKey, request, prepared.messages, outcome);
-    endSpan(span, outcome.interrupted ? new Error(CLIENT_GONE) : undefined);
+    recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
+    if (outcome.interrupted) trace.interrupt(this.interruption("client_closed", actualNano), CLIENT_GONE);
     return outcome;
   }
 }
@@ -903,6 +934,9 @@ function publishLangfuse(
   messages: ChatMessage[],
   outcome: Outcome,
 ): Promise<void> {
+  // Com LANGFUSE_EXPORT=otlp os traces chegam ao Langfuse pelo OpenTelemetry. Mandar também pela
+  // ingestão duplicaria cada pedido.
+  if (deps.config.langfuseExport !== "ingestion") return Promise.resolve();
   if (!deps.config.langfusePublicKey || !deps.config.langfuseSecretKey) return Promise.resolve();
   const sendContent = deps.config.langfuseSendContent;
   const batch = buildLangfuseBatch({
