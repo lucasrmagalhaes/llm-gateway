@@ -5,7 +5,10 @@
     "sinonimo": "Mesma pergunta com outras palavras. Deveria acertar.",
     "troca-de-papeis": "Mesmas palavras com os papeis invertidos. O sentido muda. Nao deveria acertar.",
     "quase-igual": "Uma palavra ou numero diferente muda a resposta. Nao deveria acertar.",
-    "sem-relacao": "Assuntos diferentes. Nao deveria acertar."
+    "sem-relacao": "Assuntos diferentes. Nao deveria acertar.",
+    "caixa-e-pontuacao": "Mesma pergunta com maiusculas, acentos ou pontuacao diferentes. Deveria acertar.",
+    "cortesia": "Mesma pergunta com saudacao ou palavras de cortesia a mais. Deveria acertar.",
+    "negacao": "Mesma pergunta com uma negacao ('nao', 'sem') que inverte o sentido. Nao deveria acertar."
   },
   "pairs": [
     {
@@ -637,6 +640,216 @@
       "same": false,
       "a": "o pagamento nao foi aprovado",
       "b": "historia da imigracao italiana no sul"
+    },
+    {
+      "id": "caixa-e-pontuacao-01",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Como cancelo minha assinatura mensal?",
+      "b": "como cancelo minha assinatura mensal"
+    },
+    {
+      "id": "caixa-e-pontuacao-02",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "QUAL O PRAZO DE ENTREGA PARA PORTO ALEGRE",
+      "b": "qual o prazo de entrega para porto alegre?"
+    },
+    {
+      "id": "caixa-e-pontuacao-03",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Explique a diferença entre TCP e UDP.",
+      "b": "explique a diferenca entre tcp e udp"
+    },
+    {
+      "id": "caixa-e-pontuacao-04",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Onde encontro a segunda via do boleto?!",
+      "b": "onde encontro a segunda via do boleto"
+    },
+    {
+      "id": "caixa-e-pontuacao-05",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Quando vence a fatura do cartão?",
+      "b": "quando vence a fatura do cartao"
+    },
+    {
+      "id": "caixa-e-pontuacao-06",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Traduza este parágrafo para o Inglês.",
+      "b": "traduza este paragrafo para o ingles"
+    },
+    {
+      "id": "caixa-e-pontuacao-07",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Qual é o horário de funcionamento da loja?",
+      "b": "qual e o horario de funcionamento da loja"
+    },
+    {
+      "id": "caixa-e-pontuacao-08",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Como faço para redefinir a senha do aplicativo???",
+      "b": "como faco para redefinir a senha do aplicativo"
+    },
+    {
+      "id": "caixa-e-pontuacao-09",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Resuma o relatório trimestral de vendas.",
+      "b": "resuma o relatorio trimestral de vendas"
+    },
+    {
+      "id": "caixa-e-pontuacao-10",
+      "kind": "caixa-e-pontuacao",
+      "same": true,
+      "a": "Quanto custa o frete para São Paulo?",
+      "b": "quanto custa o frete para sao paulo"
+    },
+    {
+      "id": "cortesia-01",
+      "kind": "cortesia",
+      "same": true,
+      "a": "qual o prazo de entrega para porto alegre",
+      "b": "por favor, qual o prazo de entrega para porto alegre"
+    },
+    {
+      "id": "cortesia-02",
+      "kind": "cortesia",
+      "same": true,
+      "a": "como cancelo minha assinatura mensal",
+      "b": "oi, tudo bem? como cancelo minha assinatura mensal"
+    },
+    {
+      "id": "cortesia-03",
+      "kind": "cortesia",
+      "same": true,
+      "a": "explique a diferenca entre tcp e udp",
+      "b": "voce poderia me explicar a diferenca entre tcp e udp"
+    },
+    {
+      "id": "cortesia-04",
+      "kind": "cortesia",
+      "same": true,
+      "a": "onde encontro a segunda via do boleto",
+      "b": "bom dia, onde encontro a segunda via do boleto, obrigado"
+    },
+    {
+      "id": "cortesia-05",
+      "kind": "cortesia",
+      "same": true,
+      "a": "resuma o relatorio trimestral de vendas",
+      "b": "por gentileza, resuma o relatorio trimestral de vendas"
+    },
+    {
+      "id": "cortesia-06",
+      "kind": "cortesia",
+      "same": true,
+      "a": "quando vence a fatura do cartao",
+      "b": "me tira uma duvida: quando vence a fatura do cartao"
+    },
+    {
+      "id": "cortesia-07",
+      "kind": "cortesia",
+      "same": true,
+      "a": "como redefinir a senha do aplicativo",
+      "b": "preciso de ajuda, como redefinir a senha do aplicativo"
+    },
+    {
+      "id": "cortesia-08",
+      "kind": "cortesia",
+      "same": true,
+      "a": "quais documentos preciso para abrir conta",
+      "b": "ola, quais documentos eu preciso para abrir conta"
+    },
+    {
+      "id": "cortesia-09",
+      "kind": "cortesia",
+      "same": true,
+      "a": "traduza este paragrafo para o ingles",
+      "b": "traduza este paragrafo para o ingles, por favor"
+    },
+    {
+      "id": "cortesia-10",
+      "kind": "cortesia",
+      "same": true,
+      "a": "qual o horario de funcionamento da loja",
+      "b": "boa tarde! qual o horario de funcionamento da loja"
+    },
+    {
+      "id": "negacao-01",
+      "kind": "negacao",
+      "same": false,
+      "a": "quais alimentos posso comer na dieta",
+      "b": "quais alimentos nao posso comer na dieta"
+    },
+    {
+      "id": "negacao-02",
+      "kind": "negacao",
+      "same": false,
+      "a": "o que acontece se eu pagar a fatura em dia",
+      "b": "o que acontece se eu nao pagar a fatura em dia"
+    },
+    {
+      "id": "negacao-03",
+      "kind": "negacao",
+      "same": false,
+      "a": "quais produtos tem garantia",
+      "b": "quais produtos nao tem garantia"
+    },
+    {
+      "id": "negacao-04",
+      "kind": "negacao",
+      "same": false,
+      "a": "quais pedidos tem frete gratis",
+      "b": "quais pedidos nao tem frete gratis"
+    },
+    {
+      "id": "negacao-05",
+      "kind": "negacao",
+      "same": false,
+      "a": "quais remedios posso tomar durante a gravidez",
+      "b": "quais remedios nao posso tomar durante a gravidez"
+    },
+    {
+      "id": "negacao-06",
+      "kind": "negacao",
+      "same": false,
+      "a": "por que meu pagamento foi aprovado",
+      "b": "por que meu pagamento nao foi aprovado"
+    },
+    {
+      "id": "negacao-07",
+      "kind": "negacao",
+      "same": false,
+      "a": "quais cidades recebem entrega no mesmo dia",
+      "b": "quais cidades nao recebem entrega no mesmo dia"
+    },
+    {
+      "id": "negacao-08",
+      "kind": "negacao",
+      "same": false,
+      "a": "o que fazer quando o aplicativo abre",
+      "b": "o que fazer quando o aplicativo nao abre"
+    },
+    {
+      "id": "negacao-09",
+      "kind": "negacao",
+      "same": false,
+      "a": "quais campos do formulario sao obrigatorios",
+      "b": "quais campos do formulario nao sao obrigatorios"
+    },
+    {
+      "id": "negacao-10",
+      "kind": "negacao",
+      "same": false,
+      "a": "como pedir reembolso com nota fiscal",
+      "b": "como pedir reembolso sem nota fiscal"
     }
   ]
 }

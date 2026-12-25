@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.js";
 import { type AppConfig, loadConfig } from "./config.js";
-import { startTracing } from "./observability/otel.js";
+import { startTelemetry } from "./observability/otel.js";
 
 /** Erro de configuração é do operador: uma linha clara vale mais que um stack trace. */
 function exitWithConfigError(error: unknown): never {
@@ -16,18 +16,20 @@ try {
   exitWithConfigError(error);
 }
 
-const tracing = await startTracing(config.otelServiceName, config.otelEndpoint);
+// Sem destino configurado, volta desligada sem importar o SDK. Uma falha ao ligar vira aviso.
+const observability = await startTelemetry(config);
 
 let app: FastifyInstance;
 try {
-  app = await buildApp({ env: process.env });
+  app = await buildApp({ env: process.env, telemetry: observability.telemetry });
 } catch (error) {
   exitWithConfigError(error);
 }
+for (const warning of observability.warnings) app.log.warn(warning);
 
 const shutdown = async () => {
   await app.close();
-  await tracing.shutdown();
+  await observability.shutdown();
   process.exit(0);
 };
 
