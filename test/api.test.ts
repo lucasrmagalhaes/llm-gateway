@@ -266,6 +266,52 @@ describe("API compativel com chat completions", () => {
     expect(response.json().choices[0].message.content).toContain("primeira parte\nsegunda parte");
   });
 
+  it.each([
+    ["imagem", "user", { type: "image_url", image_url: { url: "https://example.com/a.png" } }],
+    ["audio", "user", { type: "input_audio", input_audio: { data: "AAAA", format: "wav" } }],
+    ["arquivo", "user", { type: "file", file: { file_id: "file-1" } }],
+    ["recusa do modelo", "assistant", { type: "refusal", refusal: "nao posso" }],
+  ])("recusa parte de conteudo que nao e texto: %s", async (_title, role, part) => {
+    const app = await createApp();
+    apps.push(app);
+    const messages = [
+      { role: "user", content: "oi" },
+      { role, content: [{ type: "text", text: "veja" }, part] },
+    ];
+    for (const stream of [false, true]) {
+      const response = await postChat(app, { model: "mock", stream, messages });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error).toMatchObject({ type: "invalid_request_error", code: "unsupported_parameter" });
+      expect(response.json().error.message).toContain(`messages.1.content do tipo ${part.type}`);
+    }
+  });
+
+  it("recusa imagem no resultado de uma ferramenta", async () => {
+    const app = await createApp();
+    apps.push(app);
+    const call = { id: "call_1", type: "function", function: { name: "ver_tela", arguments: "{}" } };
+    const image = { type: "image_url", image_url: { url: "https://example.com/a.png" } };
+    const response = await postChat(app, {
+      model: "mock",
+      messages: [
+        { role: "user", content: "oi" },
+        { role: "assistant", content: null, tool_calls: [call] },
+        { role: "tool", tool_call_id: "call_1", content: [image] },
+      ],
+    });
+    expect(response.json().error.code).toBe("unsupported_parameter");
+  });
+
+  it("recusa parte de texto sem o texto", async () => {
+    const app = await createApp();
+    apps.push(app);
+    const response = await postChat(app, {
+      model: "mock",
+      messages: [{ role: "user", content: [{ type: "text", text: "oi" }, { type: "text" }] }],
+    });
+    expect(response.json().error.code).toBe("validation_error");
+  });
+
   it("recusa pedido acima do limite de caracteres", async () => {
     const app = await createApp();
     apps.push(app);

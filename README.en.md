@@ -22,7 +22,7 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 621, with no external network, covering 97.4% of statements and 91.3% of branches |
+| Tests | 627, with no external network, covering 97.4% of statements and 91.4% of branches |
 | Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming, and completes the tool cycle on the four simulated providers |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
@@ -536,7 +536,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9095 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 621 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 627 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode
@@ -568,7 +568,7 @@ CI (`.github/workflows/ci.yml`) uses no secrets and has two jobs:
 - **Adapters not validated against the real APIs.** The request, response and streaming event mapping of the five providers is tested with simulated responses written from the documentation. The output format is validated with the official OpenAI SDK, but each provider's input format will only be confirmed with a real key.
 - **Catalog checked only against the documentation.** The IDs, prices and parameters of each model in `src/catalog.ts` were checked against the providers' documentation on 12/23/2026 (DeepSeek and Claude Sonnet 5.6 on 12/24/2026), without a call using a real key. OpenAI and Anthropic charge more for long prompts, and the cost estimate does not separate that tier. When a model is retired, fix the entry with `GATEWAY_CATALOG_FILE`.
 - **`n` greater than 1 returns 400.**
-- **Images are dropped without warning.** Non-text content parts do not return an error yet.
+- **Text only in messages.** Images, audio and files return 400.
 - **Tools only in the `function` format.** `custom` tools, `allowed_tools` and the OpenAI Responses API are not accepted, which leaves out the models that only do function calling through it.
 - **Streaming with redaction delays the end of the response** by up to 48 characters, and a short response comes out in a single piece. An email with more than 48 characters before the end of its domain may have its beginning released.
 - **Cost is an estimate.** It comes from the price table and the token usage reported by the provider. It does not account for discounts, provider-side caching or minimum charges.
@@ -584,7 +584,7 @@ CI (`.github/workflows/ci.yml`) uses no secrets and has two jobs:
 2. A neural embedder behind the `Embedder` interface, measured with `npm run eval:semantic`.
 3. Circuit breaker state shared in Redis.
 4. Evaluation of response quality when fallback switches models.
-5. Images in messages, translated for each provider or rejected with a clear error.
+5. Images in messages, translated for each provider.
 
 Already done: function calling on the four providers, pass-through of `top_p`, `stop`, `seed` and `response_format`, and joining of identical in-flight requests.
 

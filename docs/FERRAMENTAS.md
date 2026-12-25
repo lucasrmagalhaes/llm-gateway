@@ -159,6 +159,7 @@ delta: {}, finish_reason: "tool_calls"
 - **Modelos da OpenAI que só aceitam ferramentas na Responses API:** GPT-6, 6.2 e 6.3 Astra, GPT-6.1 e 6.2 Sol, e GPT-6.1 Terra. Nenhum está no catálogo padrão. O gateway não fala a Responses API.
 - **Raciocínio na OpenAI:** desde o GPT-5.4, Chat Completions só aceita ferramentas com `reasoning_effort: "none"`. O catálogo já manda esse valor para o `gpt-6-luna`.
 - **JSON com ferramentas no Haiku 5.5:** é aceito, mas a Anthropic avisa que, com `thinking` desligado, o modelo pode deixar de fazer uma chamada necessária.
+- **Conteúdo que não é texto**, como imagem, áudio e arquivo, é recusado em todos, inclusive no resultado de uma ferramenta.
 - **Recusados em todos:** `functions` e `function_call` (obsoletos), ferramentas `type: "custom"` e `tool_choice` do tipo `allowed_tools`.
 
 ## Regras do gateway
