@@ -42,7 +42,27 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379
       - name: Build
         run: npm run build
+      - name: Avaliações com pisos de qualidade (falha se uma métrica cair ou se o relatório estiver desatualizado)
+        run: npm run eval:check
       - name: Teste de carga curto (falha se o cache devolver a resposta errada)
         run: npm run load:ci
       - name: Dependências de produção sem vulnerabilidade alta
         run: npm audit --omit=dev --audit-level=high
+      - name: Demo sem Docker (sobe o gateway e confere seis respostas)
+        run: npm run demo
+        env:
+          DEMO_PORT: "18080"
+
+  docker:
+    # Constrói a imagem, sobe o Compose (gateway em produção e Redis) e roda a demo como smoke test.
+    # Nenhum segredo: o gateway responde pelo modelo mock com a chave de demonstração pública.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Valida o docker-compose.yml
+        run: docker compose config --quiet
+      - name: Demo com Docker Compose
+        run: bash scripts/demo.sh docker
+        env:
+          DEMO_DOWN: "1"

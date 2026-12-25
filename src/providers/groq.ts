@@ -1,10 +1,11 @@
 import type { CompletionResult, Provider, ProviderCall } from "../types.js";
-import { type FetchImpl, postJson } from "./http.js";
+import { type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
 
 export function createGroqProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "groq",
+    server: serverOf(options.baseUrl),
     isConfigured: () => options.apiKey.length > 0,
     unsupported: () => null,
     async complete(call: ProviderCall): Promise<CompletionResult> {
