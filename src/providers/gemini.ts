@@ -38,11 +38,12 @@ function toArgs(text: string): unknown {
 }
 
 function toCallParts(calls: ToolCall[]): Record<string, unknown>[] {
-  const signed = calls.some((call) => call.signature);
+  const signatures = calls.map(({ state }) => (state?.provider === "gemini" ? state.value : undefined));
+  const signed = signatures.some((signature) => signature);
   return calls.map((call, index) => ({
     functionCall: { id: call.id, name: call.name, args: toArgs(call.arguments) },
     // Em chamadas paralelas, a API só espera a assinatura na primeira.
-    thoughtSignature: signed || index > 0 ? call.signature : SKIP_SIGNATURE,
+    thoughtSignature: signed || index > 0 ? signatures[index] : SKIP_SIGNATURE,
   }));
 }
 
@@ -166,8 +167,8 @@ class GeminiReader {
    */
   toolCalls(): ToolCall[] {
     const [first, ...rest] = this.calls;
-    if (!first || !this.looseSignature || this.calls.some((call) => call.signature)) return this.calls;
-    return [{ ...first, signature: this.looseSignature }, ...rest];
+    if (!first || !this.looseSignature || this.calls.some((call) => call.state)) return this.calls;
+    return [{ ...first, state: { provider: "gemini", value: this.looseSignature } }, ...rest];
   }
 
   private readPart(part: Record<string, unknown>): string {
@@ -178,7 +179,7 @@ class GeminiReader {
         id: toolCallId(call.id),
         name: String(call.name ?? ""),
         arguments: JSON.stringify(call.args ?? {}),
-        ...(signature ? { signature } : {}),
+        ...(signature ? { state: { provider: "gemini", value: signature } } : {}),
       });
       return "";
     }

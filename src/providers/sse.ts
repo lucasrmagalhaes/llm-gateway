@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ProviderError } from "../errors.js";
-import type { FinishReason, StreamEvent } from "../types.js";
+import type { FinishReason, ProviderState, StreamEvent } from "../types.js";
 import { type FetchImpl, httpError, safeJson, toProviderError } from "./http.js";
 
 export interface SseMessage {
@@ -119,7 +119,7 @@ export class StreamTally {
     return { type: "delta", text };
   }
 
-  toolStart(call: { id?: unknown; name: string; signature?: string }): StreamEvent & { type: "tool_start" } {
+  toolStart(call: { id?: unknown; name: string; state?: ProviderState }): StreamEvent & { type: "tool_start" } {
     this.chars += call.name.length;
     const index = this.toolChars.push(0) - 1;
     return {
@@ -127,7 +127,7 @@ export class StreamTally {
       index,
       id: toolCallId(call.id),
       name: call.name,
-      ...(call.signature === undefined ? {} : { signature: call.signature }),
+      ...(call.state ? { state: call.state } : {}),
     };
   }
 

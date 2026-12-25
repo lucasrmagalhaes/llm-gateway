@@ -13,6 +13,7 @@ import type {
   ToolChoice,
 } from "../types.js";
 import { outputChars } from "../util/tokens.js";
+import { restoreThinking, savedThinking, ThinkingCollector, thinkingState } from "./anthropic-thinking.js";
 import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
 import { firstRejected } from "./support.js";
@@ -50,7 +51,8 @@ function toolInput(text: string): unknown {
   return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : { INVALID_JSON: text };
 }
 
-function toDialog(messages: ChatMessage[]): AnthropicMessage[] {
+/** `thinking` recebe o raciocínio guardado de cada mensagem com chamadas, para restoreThinking conferir. */
+function toDialog(messages: ChatMessage[], thinking: Map<unknown, string>): AnthropicMessage[] {
   const dialog: AnthropicMessage[] = [];
   /** Blocos da mensagem de resultados ainda aberta. */
   let results: AnthropicBlock[] | undefined;
@@ -78,7 +80,10 @@ function toDialog(messages: ChatMessage[]): AnthropicMessage[] {
           input: toolInput(call.arguments),
         }),
       );
-      dialog.push({ role: "assistant", content: [...textBlocks(message.content), ...calls] });
+      const turn: AnthropicMessage = { role: "assistant", content: [...textBlocks(message.content), ...calls] };
+      const saved = savedThinking(message.toolCalls);
+      if (saved) thinking.set(turn, saved);
+      dialog.push(turn);
     } else {
       dialog.push({ role: message.role === "assistant" ? "assistant" : "user", content: message.content });
     }
@@ -87,12 +92,18 @@ function toDialog(messages: ChatMessage[]): AnthropicMessage[] {
   return dialog;
 }
 
-export function splitAnthropicMessages(messages: ChatMessage[]): { system: string; messages: AnthropicMessage[] } {
+export function splitAnthropicMessages(
+  messages: ChatMessage[],
+  thinking: Map<unknown, string> = new Map(),
+): { system: string; messages: AnthropicMessage[] } {
   const system = messages
     .filter((message) => message.role === "system")
     .map((message) => message.content)
     .join("\n");
-  const dialog = toDialog(messages.filter((message) => message.role !== "system"));
+  const dialog = toDialog(
+    messages.filter((message) => message.role !== "system"),
+    thinking,
+  );
   if (dialog[0]?.role !== "user") dialog.unshift({ role: "user", content: "." });
   return { system, messages: dialog };
 }
@@ -201,29 +212,40 @@ export function sanitizeAnthropicBody(body: Record<string, unknown>): Record<str
   return clean;
 }
 
+/** O raciocínio só volta a um pedido que também raciocina. Desligado, os blocos não teriam uso. */
+function usesThinking(body: Record<string, unknown>): boolean {
+  return (
+    hasAlwaysOnThinking(String(body.model)) || ["adaptive", "enabled"].includes(String(asRecord(body.thinking).type))
+  );
+}
+
 function anthropicRequest(apiKey: string, call: ProviderCall, stream: boolean) {
-  const split = splitAnthropicMessages(call.messages);
+  const thinking = new Map<unknown, string>();
+  const split = splitAnthropicMessages(call.messages, thinking);
   // Nos modelos de thinking sempre ligado, um turno assistant no fim (prefill) dá 400. Como 400 não
   // é repetível, o erro também pararia a cadeia de fallback. Fecha o diálogo com um turno user.
   if (hasAlwaysOnThinking(call.model) && split.messages.at(-1)?.role === "assistant") {
     split.messages.push({ role: "user", content: "." });
   }
-  return {
+  const body = sanitizeAnthropicBody({
+    ...call.upstreamParams,
+    model: call.model,
+    max_tokens: call.maxTokens,
+    temperature: call.temperature,
+    system: split.system || undefined,
+    messages: split.messages,
+    stream: stream || undefined,
+    ...anthropicOptions(call),
+  });
+  const prefix = restoreThinking({ ...body, messages: split.messages }, usesThinking(body) ? thinking : new Map());
+  const request = {
     url: ANTHROPIC_URL,
     headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: sanitizeAnthropicBody({
-      ...call.upstreamParams,
-      model: call.model,
-      max_tokens: call.maxTokens,
-      temperature: call.temperature,
-      system: split.system || undefined,
-      messages: split.messages,
-      stream: stream || undefined,
-      ...anthropicOptions(call),
-    }),
+    body,
     timeoutMs: call.timeoutMs,
     provider: "anthropic",
   };
+  return { request, prefix };
 }
 
 /**
@@ -235,7 +257,9 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
   const tally = new StreamTally(call.model);
   /** Do índice do bloco, que conta também os de texto, para o índice da chamada no gateway. */
   const started = new Map<unknown, number>();
-  const messages = postSse({ ...anthropicRequest(apiKey, call, true), fetchImpl, signal: call.signal });
+  const { request, prefix } = anthropicRequest(apiKey, call, true);
+  const messages = postSse({ ...request, fetchImpl, signal: call.signal });
+  const thinking = new ThinkingCollector();
   const blockTypes = new Map<number, string>();
   for await (const message of messages) {
     const event = asRecord(parseSseJson("anthropic", message.data));
@@ -247,16 +271,20 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
     } else if (event.type === "content_block_start") {
       const block = asRecord(event.content_block);
       if (typeof event.index === "number" && typeof block.type === "string") blockTypes.set(event.index, block.type);
+      thinking.start(event.index, block);
       if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
         yield tally.delta(block.text);
       } else if (block.type === "tool_use") {
         // O input que vem aqui é só um marcador. Os argumentos chegam em input_json_delta.
-        const start = tally.toolStart({ id: block.id, name: String(block.name ?? "") });
+        // O raciocínio vem antes de tudo na resposta, então já está completo na primeira chamada.
+        const state = started.size === 0 ? thinkingState(prefix, thinking.blocks()) : undefined;
+        const start = tally.toolStart({ id: block.id, name: String(block.name ?? ""), state });
         started.set(event.index, start.index);
         yield start;
       }
     } else if (event.type === "content_block_delta") {
       const delta = asRecord(event.delta);
+      thinking.delta(event.index, delta);
       // Sem content_block_start para o índice, vale o tipo do delta.
       const blockType = typeof event.index === "number" ? blockTypes.get(event.index) : undefined;
       const isText = blockType === undefined || blockType === "text";
@@ -282,14 +310,15 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
   yield tally.done();
 }
 
-function readToolCalls(blocks: unknown[]): ToolCall[] {
+function readToolCalls(blocks: Record<string, unknown>[], prefix: string): ToolCall[] {
+  const state = thinkingState(prefix, blocks);
   return blocks
-    .map(asRecord)
     .filter((block) => block.type === "tool_use")
-    .map((block) => ({
+    .map((block, index) => ({
       id: toolCallId(block.id),
       name: String(block.name ?? ""),
       arguments: JSON.stringify(block.input ?? {}),
+      ...(state && index === 0 ? { state } : {}),
     }));
 }
 
@@ -300,20 +329,17 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
     async complete(call: ProviderCall): Promise<CompletionResult> {
-      const payload = await postJson({
-        ...anthropicRequest(options.apiKey, call, false),
-        fetchImpl: options.fetchImpl,
-      });
+      const { request, prefix } = anthropicRequest(options.apiKey, call, false);
+      const payload = await postJson({ ...request, fetchImpl: options.fetchImpl });
       const body = asRecord(payload);
-      const blocks = Array.isArray(body.content) ? body.content : [];
+      const blocks = (Array.isArray(body.content) ? body.content : []).map((block) => asRecord(block));
       // A resposta pode começar com blocos thinking. O texto vem só dos blocos do tipo text.
       const text = blocks
-        .map((block) => asRecord(block))
         .filter((block) => block.type === "text")
         .map((block) => block.text)
         .filter((part): part is string => typeof part === "string")
         .join("");
-      const toolCalls = readToolCalls(blocks);
+      const toolCalls = readToolCalls(blocks, prefix);
       const usage = asRecord(body.usage);
       return {
         content: text,

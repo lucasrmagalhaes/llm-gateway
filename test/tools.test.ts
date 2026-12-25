@@ -270,7 +270,7 @@ describe("ferramentas no gateway", () => {
         expect(first.body).not.toContain("sig-secreta");
 
         // A assinatura venceu, mas a resposta ainda está no cache: servi-la guarda a assinatura de novo.
-        for (const key of await store.keys("toolsig:")) await store.set(key, "vencida", 0.000001);
+        for (const key of await store.keys("toolstate:")) await store.set(key, "vencida", 0.000001);
         const repeated = await postChat(app, ask("gemini-3.5-flash-lite", { stream }));
         expect(repeated.headers["x-gateway-cache"]).toBe("exact");
         expect(repeated.body).toContain("g1");

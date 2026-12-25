@@ -135,8 +135,8 @@ export async function collect(events: AsyncIterable<StreamEvent>): Promise<Colle
     if (event.type === "delta") out.content += event.text;
     else if (event.type === "tool_start") {
       expect(event.index, "os índices são contínuos a partir de 0").toBe(out.toolCalls.length);
-      const { id, name, signature } = event;
-      out.toolCalls.push({ id, name, arguments: "", ...(signature ? { signature } : {}) });
+      const { id, name, state } = event;
+      out.toolCalls.push({ id, name, arguments: "", ...(state ? { state } : {}) });
     } else if (event.type === "tool_arguments") {
       const call = out.toolCalls[event.index];
       if (!call) throw new Error(`Argumentos da chamada ${event.index} antes do começo dela.`);
@@ -193,7 +193,8 @@ const OPTIONS: Array<{
 
 /**
  * Contrato que todo adaptador precisa passar. Nada sai para a rede: o fetch é sempre falso.
- * `rejects` usa o título do parâmetro em OPTIONS, para separar json_object de json_schema.
+ * `rejects` usa o título do parâmetro em OPTIONS, para separar json_object de json_schema, ou o título
+ * da forma de tool_choice.
  */
 export function describeAdapterContract(fixture: AdapterFixture): void {
   const { model } = fixture;
@@ -238,7 +239,12 @@ export function describeAdapterContract(fixture: AdapterFixture): void {
       ["none", "none"],
       ["required", "required"],
       ["funcao nomeada", { name: "hora_atual" }],
-    ])("traduz tool_choice: %s", async (_title, toolChoice) => {
+    ])("traduz ou recusa tool_choice: %s", async (title, toolChoice) => {
+      if (fixture.rejects.includes(`tool_choice ${title}`)) {
+        const provider = fixture.create(async () => jsonResponse({}));
+        expect(provider.unsupported(model, { tools: [WEATHER, CLOCK], toolChoice, stream: false })).toBe("tool_choice");
+        return;
+      }
       const { sent } = await complete({ tools: [WEATHER, CLOCK], toolChoice });
       expect(sent.toolChoice).toEqual(toolChoice);
     });
@@ -265,7 +271,7 @@ export function describeAdapterContract(fixture: AdapterFixture): void {
           provider.unsupported(model, {
             stream: streaming,
             tools: [WEATHER],
-            toolChoice: "required",
+            toolChoice: "auto",
             parallelToolCalls: true,
           }),
         ).toBeNull();

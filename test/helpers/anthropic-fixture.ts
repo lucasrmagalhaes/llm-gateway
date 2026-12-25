@@ -6,7 +6,8 @@ import { sseData } from "./app.js";
 
 export type Json = Record<string, unknown>;
 
-export const model = DEFAULT_CATALOG.find((entry) => entry.id === "claude-haiku-5-5") as CatalogModel;
+const catalogModel = (id: string) => DEFAULT_CATALOG.find((entry) => entry.id === id) as CatalogModel;
+export const model = catalogModel("claude-haiku-5-5");
 export const create: AdapterFixture["create"] = (fetchImpl) => createAnthropicProvider({ apiKey: "falsa", fetchImpl });
 
 function stopReason(reply: FakeReply): string {
@@ -14,6 +15,12 @@ function stopReason(reply: FakeReply): string {
   if (reply.finish === "content_filter") return "refusal";
   return reply.toolCalls ? "tool_use" : "end_turn";
 }
+
+/** O que o Sonnet 5.6 manda antes da resposta. O texto do raciocínio vem vazio por padrão. */
+export const THINKING: Json[] = [
+  { type: "thinking", thinking: "", signature: "assinatura-do-raciocinio" },
+  { type: "redacted_thinking", data: "cifrado" },
+];
 
 /** Quadro com a linha `event:`, como na documentação. O tipo se repete dentro dos dados. */
 const frame = (type: string, data: Json = {}) => `event: ${type}\n${sseData({ type, ...data })}`;
@@ -23,6 +30,24 @@ export function toolFrames(index: number, id: string, name: string, pieces: stri
     frame("content_block_start", { index, content_block: { type: "tool_use", id, name, input: {} } }),
     ...pieces.map((partial_json) =>
       frame("content_block_delta", { index, delta: { type: "input_json_delta", partial_json } }),
+    ),
+    frame("content_block_stop", { index }),
+  ];
+}
+
+/** Um bloco thinking chega vazio e a assinatura vem em pedaços. O redacted_thinking chega inteiro. */
+export function thinkingFrames(index: number, block: Json): string[] {
+  if (block.type !== "thinking") {
+    return [frame("content_block_start", { index, content_block: block }), frame("content_block_stop", { index })];
+  }
+  const pieces = (value: unknown) => String(value).match(/[\s\S]{1,7}/g) ?? [];
+  return [
+    frame("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } }),
+    ...pieces(block.thinking).map((thinking) =>
+      frame("content_block_delta", { index, delta: { type: "thinking_delta", thinking } }),
+    ),
+    ...pieces(block.signature).map((signature) =>
+      frame("content_block_delta", { index, delta: { type: "signature_delta", signature } }),
     ),
     frame("content_block_stop", { index }),
   ];
@@ -81,51 +106,64 @@ export function readRequest(body: Json): SentRequest {
   };
 }
 
+/** `thinking` são os blocos de raciocínio que abrem cada resposta. */
+export const anthropicReply = (reply: FakeReply, thinking: Json[] = []): Json => ({
+  id: "msg_1",
+  type: "message",
+  role: "assistant",
+  model: "upstream",
+  content: [
+    ...thinking,
+    ...(reply.text ? [{ type: "text", text: reply.text }] : []),
+    ...(reply.toolCalls ?? []).map((call) => ({
+      type: "tool_use",
+      id: call.id,
+      name: call.name,
+      input: JSON.parse(call.arguments ?? "{}"),
+    })),
+  ],
+  stop_reason: stopReason(reply),
+  stop_sequence: null,
+  usage: { input_tokens: 10, output_tokens: 5 },
+});
+
+export const anthropicStream = (reply: FakeReply, thinking: Json[] = []): string[] => {
+  const frames = [START, ...thinking.flatMap((block, index) => thinkingFrames(index, block))];
+  let index = thinking.length;
+  if (reply.text) {
+    frames.push(
+      frame("content_block_start", { index, content_block: { type: "text", text: "" } }),
+      frame("ping"),
+      frame("content_block_delta", { index, delta: { type: "text_delta", text: reply.text } }),
+      frame("content_block_stop", { index }),
+    );
+    index++;
+  }
+  for (const call of reply.toolCalls ?? []) {
+    // Nos exemplos oficiais, o primeiro fragmento é vazio.
+    const pieces = call.arguments === null ? [] : ["", ...(call.arguments.match(/[\s\S]{1,5}/g) ?? [])];
+    frames.push(...toolFrames(index++, call.id, call.name, pieces));
+  }
+  return reply.finish === "cut" ? frames : [...frames, ...endFrames(stopReason(reply))];
+};
+
 export const anthropicFixture: AdapterFixture = {
   name: "anthropic",
   model,
   create,
   rejects: ["top_p", "seed", "response_format json_object"],
-
-  reply: (reply) => ({
-    id: "msg_1",
-    type: "message",
-    role: "assistant",
-    model: "upstream",
-    content: [
-      ...(reply.text ? [{ type: "text", text: reply.text }] : []),
-      ...(reply.toolCalls ?? []).map((call) => ({
-        type: "tool_use",
-        id: call.id,
-        name: call.name,
-        input: JSON.parse(call.arguments ?? "{}"),
-      })),
-    ],
-    stop_reason: stopReason(reply),
-    stop_sequence: null,
-    usage: { input_tokens: 10, output_tokens: 5 },
-  }),
-
-  stream: (reply) => {
-    const frames = [START];
-    let index = 0;
-    if (reply.text) {
-      frames.push(
-        frame("content_block_start", { index, content_block: { type: "text", text: "" } }),
-        frame("ping"),
-        frame("content_block_delta", { index, delta: { type: "text_delta", text: reply.text } }),
-        frame("content_block_stop", { index }),
-      );
-      index++;
-    }
-    for (const call of reply.toolCalls ?? []) {
-      // Nos exemplos oficiais, o primeiro fragmento é vazio.
-      const pieces = call.arguments === null ? [] : ["", ...(call.arguments.match(/[\s\S]{1,5}/g) ?? [])];
-      frames.push(...toolFrames(index++, call.id, call.name, pieces));
-    }
-    return reply.finish === "cut" ? frames : [...frames, ...endFrames(stopReason(reply))];
-  },
-
+  reply: (reply) => anthropicReply(reply),
+  stream: (reply) => anthropicStream(reply),
   streamError: (message) => frame("error", { error: { type: "overloaded_error", message } }),
   readRequest,
+};
+
+/** O Sonnet 5.6 raciocina sempre e não aceita ser obrigado a chamar uma ferramenta. */
+export const sonnetFixture: AdapterFixture = {
+  ...anthropicFixture,
+  name: "anthropic, Sonnet 5.6",
+  model: catalogModel("claude-sonnet-5-6"),
+  rejects: [...anthropicFixture.rejects, "tool_choice required", "tool_choice funcao nomeada"],
+  reply: (reply) => anthropicReply(reply, THINKING),
+  stream: (reply) => anthropicStream(reply, THINKING),
 };
