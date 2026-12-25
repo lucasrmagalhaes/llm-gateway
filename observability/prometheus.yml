@@ -1,0 +1,15 @@
+# Prometheus do exemplo local. Lê as duas fontes de métricas do gateway, que não repetem nomes:
+# as do OpenTelemetry, pelo collector, e o GET /metrics nativo.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: otel-collector
+    # Mantém job e instance que o collector deriva de service.name e service.instance.id.
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
+  - job_name: gateway-metrics
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["gateway:8080"]
