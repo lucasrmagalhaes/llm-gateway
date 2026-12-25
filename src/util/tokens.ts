@@ -10,8 +10,7 @@ export function estimatePromptTokens(messages: ChatMessage[], tools?: ToolDefini
   return Math.max(1, Math.ceil(chars / 4));
 }
 
-/** Sem contagem do provedor, estima 4 caracteres por token também na saída, contando as chamadas de ferramenta. */
-export function estimateOutputTokens(content: string, toolCalls: ToolCall[] = []): number {
-  const chars = toolCalls.reduce((sum, call) => sum + call.name.length + call.arguments.length, content.length);
-  return Math.max(1, Math.ceil(chars / 4));
+/** Tamanho da resposta para a estimativa de tokens de saída, contando as chamadas de ferramenta. */
+export function outputChars(content: string, toolCalls: ToolCall[] = []): number {
+  return toolCalls.reduce((sum, call) => sum + call.name.length + call.arguments.length, content.length);
 }

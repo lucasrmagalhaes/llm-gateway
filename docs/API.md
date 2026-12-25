@@ -39,7 +39,7 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | `messages[].tool_calls` | lista | Só em `assistant`. As chamadas que o modelo fez, como vieram na resposta |
 | `messages[].tool_call_id` | texto | Obrigatório em `tool`. O `id` da chamada respondida |
 | `temperature` | número | Opcional, de 0 a 2. Padrão 0 |
-| `max_tokens` | inteiro | Opcional, de 1 a 8192. Padrão `DEFAULT_MAX_TOKENS` (256) |
+| `max_tokens` | inteiro | Opcional, de 1 a 8192. Padrão `DEFAULT_MAX_TOKENS` (256). Um modelo com `minOutputTokens` no catálogo recebe pelo menos esse valor: no `claude-sonnet-5-6`, 2048, porque o thinking conta no limite |
 | `max_completion_tokens` | inteiro | Nome atual do mesmo limite. Se vierem os dois, vale este |
 | `stream` | booleano | Opcional. `true` devolve Server-Sent Events |
 | `n` | inteiro | Só 1 é aceito |
@@ -196,4 +196,6 @@ increase(llm_gateway_cost_usd_total[1h])
 
 As consultas são sugestões. Elas não foram testadas contra um Prometheus em execução. O formato da exposição é conferido por teste.
 
-`GET /v1/gateway/stats` devolve os mesmos números em JSON, com p50 e p95 por provedor. O span `chat.completion` do OpenTelemetry leva os atributos `gen_ai.*` e `gateway.*` (cache, fallback, custo), e só é exportado com `OTEL_EXPORTER_OTLP_ENDPOINT` definido.
+`GET /v1/gateway/stats` devolve os mesmos números em JSON, com p50 e p95 por provedor.
+
+Com `OTEL_EXPORTER_OTLP_ENDPOINT` definido, o gateway também exporta traces e métricas OpenTelemetry por OTLP/HTTP, com as convenções GenAI: um span por pedido, um por tentativa de provedor, e métricas como `gen_ai.client.inference.duration`. Os nomes não repetem os desta tabela. Atributos, métricas e privacidade estão em [OBSERVABILIDADE.md](OBSERVABILIDADE.md).

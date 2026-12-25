@@ -20,6 +20,12 @@ export class ProviderError extends Error {
   readonly tripCircuit: boolean;
   readonly statusCode: number;
   readonly provider: string;
+  /**
+   * Identificador curto do erro, usado em `error.type` nos traces e nas métricas. É o status HTTP que o
+   * provedor devolveu ou, quando não houve resposta, um nome como `timeout`. O 502 e o 504 de
+   * `statusCode` nesses casos são do gateway, e não do provedor.
+   */
+  readonly errorType: string;
 
   constructor(
     message: string,
@@ -28,6 +34,7 @@ export class ProviderError extends Error {
       tripCircuit: boolean;
       statusCode: number;
       provider: string;
+      errorType?: string;
     },
   ) {
     super(message);
@@ -36,6 +43,7 @@ export class ProviderError extends Error {
     this.tripCircuit = options.tripCircuit;
     this.statusCode = options.statusCode;
     this.provider = options.provider;
+    this.errorType = options.errorType ?? String(options.statusCode);
   }
 }
 

@@ -11,9 +11,9 @@ import type {
   StreamEvent,
   ToolCall,
 } from "../types.js";
-import { estimateOutputTokens, estimatePromptTokens } from "../util/tokens.js";
+import { estimatePromptTokens, outputChars } from "../util/tokens.js";
 import { asRecord } from "./http.js";
-import { finishWithTools } from "./sse.js";
+import { finishWithTools, outputTokens } from "./sse.js";
 import { firstRejected } from "./support.js";
 
 function sleep(ms: number): Promise<void> {
@@ -65,7 +65,11 @@ function mockReply(call: ProviderCall): { content: string; toolCalls: ToolCall[]
   const echo = mockContent(call.model, call.messages);
   const toolCalls = mockToolCalls(call);
   const content = toolCalls.length > 0 ? "" : echo;
-  return { content, toolCalls, completionTokens: estimateOutputTokens(content, toolCalls) };
+  return {
+    content,
+    toolCalls,
+    completionTokens: outputTokens(undefined, outputChars(content, toolCalls)).completionTokens,
+  };
 }
 
 /** A resposta é sempre a mesma, então amostragem não tem efeito a perder. Formato e parada teriam. */

@@ -6,21 +6,11 @@
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { SEMANTIC_DATASET, semanticDatasetSchema } from "../src/benchmark/datasets.js";
 import { evaluateAt, scorePairs, sweep, type ThresholdResult } from "../src/benchmark/semantic-eval.js";
 import { DEFAULT_SEMANTIC_THRESHOLD, HashingEmbedder } from "../src/cache/embeddings.js";
 
-const datasetSchema = z.object({
-  description: z.string(),
-  kinds: z.record(z.string(), z.string()),
-  pairs: z
-    .array(
-      z.object({ id: z.string(), kind: z.string(), same: z.boolean(), a: z.string().min(1), b: z.string().min(1) }),
-    )
-    .min(1),
-});
-
-const DATASET = "eval/semantic-pairs.json";
+const DATASET = SEMANTIC_DATASET;
 const THRESHOLDS = [0.5, 0.6, 0.7, 0.75, 0.8, DEFAULT_SEMANTIC_THRESHOLD, 0.85, 0.9, 0.95];
 
 const pct = (value: number | null) => (value === null ? "n/d" : `${(value * 100).toFixed(1).replace(".", ",")}%`);
@@ -35,7 +25,7 @@ function roundResult(result: ThresholdResult): ThresholdResult {
   };
 }
 
-const dataset = datasetSchema.parse(JSON.parse(await readFile(DATASET, "utf8")));
+const dataset = semanticDatasetSchema.parse(JSON.parse(await readFile(DATASET, "utf8")));
 const embedder = new HashingEmbedder();
 const scored = scorePairs(dataset.pairs, embedder);
 const atDefault = evaluateAt(scored, DEFAULT_SEMANTIC_THRESHOLD);
