@@ -72,7 +72,10 @@ export interface CatalogModel {
   outputPerMillion: number;
   fallbacks: string[];
   description: string;
-  /** false quando o provedor recusa temperature nesse modelo. O gateway então não manda o campo. */
+  /**
+   * false quando o provedor recusa ou ignora temperature nesse modelo. O gateway então não manda o campo.
+   * No Gemini vale também para top_p.
+   */
   acceptsTemperature?: boolean;
   /**
    * Campos fixos somados ao corpo enviado ao provedor, como reasoning_effort.
