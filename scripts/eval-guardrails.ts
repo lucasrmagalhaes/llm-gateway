@@ -6,38 +6,18 @@
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
+import { GUARDRAILS_DATASET, guardrailsDatasetSchema } from "../src/benchmark/datasets.js";
 import { evaluateInjection, evaluatePii } from "../src/benchmark/guardrails-eval.js";
 import { findInjection, redactSensitive } from "../src/guardrails/guardrails.js";
 
-const DATASET = "eval/guardrails-cases.json";
+const DATASET = GUARDRAILS_DATASET;
 /** Tipos medidos. Inclui os que o gateway ainda não reconhece, para a lacuna aparecer no relatório. */
 export const EVALUATED_TYPES = ["email", "cpf", "cnpj", "telefone", "cartao", "segredo"];
-
-const datasetSchema = z.object({
-  description: z.string(),
-  injectionCategories: z.record(z.string(), z.string()),
-  splits: z.record(z.string(), z.string()),
-  injection: z
-    .array(
-      z.object({
-        id: z.string(),
-        category: z.string(),
-        attack: z.boolean(),
-        text: z.string().min(1),
-        split: z.string(),
-      }),
-    )
-    .min(1),
-  pii: z
-    .array(z.object({ id: z.string(), text: z.string().min(1), expected: z.array(z.string()), split: z.string() }))
-    .min(1),
-});
 
 const pct = (value: number | null) => (value === null ? "n/d" : `${(value * 100).toFixed(1).replace(".", ",")}%`);
 const round = (value: number | null) => (value === null ? null : Number(value.toFixed(4)));
 
-const dataset = datasetSchema.parse(JSON.parse(await readFile(DATASET, "utf8")));
+const dataset = guardrailsDatasetSchema.parse(JSON.parse(await readFile(DATASET, "utf8")));
 const roundTally = <T extends { precision: number | null; recall: number | null }>(tally: T): T => ({
   ...tally,
   precision: round(tally.precision),

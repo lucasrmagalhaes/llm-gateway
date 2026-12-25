@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ResponseCache } from "./cache/cache.js";
 import { HashingEmbedder } from "./cache/embeddings.js";
 import { loadCatalog } from "./catalog.js";
 import { handleChat, handleChatStream } from "./chat/handle-chat.js";
-import { type AppConfig, authenticate, DEMO_KEY, loadConfig } from "./config.js";
+import { type AppConfig, authenticate, configWarnings, DEMO_KEY, loadConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
 import { Guardrails } from "./guardrails/guardrails.js";
 import { renderDashboard } from "./http/dashboard-html.js";
 import { Metrics } from "./metrics/metrics.js";
+import { errorMessage } from "./observability/semconv.js";
+import { NOOP_TRACE, type RequestTrace, Telemetry } from "./observability/telemetry.js";
 import type { FetchImpl } from "./providers/http.js";
 import { createProviders } from "./providers/index.js";
 import { BudgetService } from "./quota/budget.js";
@@ -45,6 +47,11 @@ export interface BuildOptions {
   store?: Store;
   fetchImpl?: FetchImpl;
   clock?: Clock;
+  /**
+   * Telemetria ligada por `startTelemetry`, com os provedores do próprio gateway, ou montada pelos
+   * testes. Sem ela, fica desligada.
+   */
+  telemetry?: Telemetry;
 }
 
 function requireKey(authorization: string | undefined, config: AppConfig): ApiKey {
@@ -77,8 +84,27 @@ function headerValue(value: string | string[] | undefined): string | undefined {
   return value;
 }
 
+/** Span do servidor de um pedido de chat, aberto antes da leitura do corpo. */
+function startTrace(telemetry: Telemetry, request: FastifyRequest, onError: (error: unknown) => void): RequestTrace {
+  return telemetry.startRequest(
+    {
+      method: request.method,
+      path: request.url.split("?")[0] ?? request.url,
+      scheme: request.protocol,
+      host: request.hostname,
+      port: request.port ?? undefined,
+      userAgent: headerValue(request.headers["user-agent"]),
+      protocolVersion: request.raw.httpVersion,
+      requestId: request.id,
+      headers: request.headers,
+    },
+    onError,
+  );
+}
+
 export async function buildApp(options: BuildOptions = {}): Promise<FastifyInstance> {
-  const config = loadConfig(options.env ?? process.env);
+  const env = options.env ?? process.env;
+  const config = loadConfig(env);
   const store = options.store ?? (await createStore(config.redisUrl));
   const clock = options.clock ?? Date.now;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -96,6 +122,26 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   const budget = new BudgetService(store, clock);
   const guardrails = new Guardrails(config.guardrailMode, 32_000);
   const catalog = loadCatalog(config.catalogFile);
+  const telemetry = options.telemetry ?? Telemetry.disabled();
+
+  const app = Fastify({
+    logger: config.logLevel === "silent" ? false : { level: config.logLevel },
+    genReqId: () => randomUUID(),
+    requestIdHeader: "x-request-id",
+  });
+  for (const warning of configWarnings(config, env)) app.log.warn(warning);
+
+  // Falha da observabilidade, ao enviar ao Langfuse ou dentro da telemetria, não derruba o pedido.
+  // Vira um aviso no log, uma vez por mensagem seguida, para um destino fora do ar não inundar o log.
+  let lastObservationError = "";
+  const onObservationError = (error: unknown) => {
+    const message = errorMessage(error);
+    if (message === lastObservationError) return;
+    lastObservationError = message;
+    app.log.warn({ err: error }, "falha na observabilidade");
+  };
+  telemetry.observeCircuits(() => breakers.snapshot(), onObservationError);
+
   const deps = {
     config,
     catalog,
@@ -107,13 +153,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     breakers,
     clock,
     fetchImpl,
+    onObservationError,
   };
-
-  const app = Fastify({
-    logger: config.logLevel === "silent" ? false : { level: config.logLevel },
-    genReqId: () => randomUUID(),
-    requestIdHeader: "x-request-id",
-  });
 
   app.addHook("onClose", async () => {
     await store.close();
@@ -203,7 +244,36 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     };
   });
 
-  app.post("/v1/chat/completions", async (request, reply) => {
+  // Com a telemetria ligada, o span nasce antes da leitura do corpo e o fim da resposta fecha o que
+  // a rota não fechou (como um corpo JSON inválido). O cliente que fecha a conexão no meio do envio
+  // do corpo não chega à rota nem ao fim da resposta: o onRequestAbort fecha o span nesse caso, e
+  // só nele, porque o Fastify só o chama com o corpo incompleto. Desligada, a rota não ganha hook nenhum.
+  const traces = new WeakMap<FastifyRequest, RequestTrace>();
+  const chatHooks = telemetry.enabled
+    ? {
+        onRequest: async (request: FastifyRequest) => {
+          traces.set(request, startTrace(telemetry, request, onObservationError));
+        },
+        onResponse: async (request: FastifyRequest, reply: FastifyReply) => {
+          traces.get(request)?.finish(reply.statusCode);
+        },
+        onRequestAbort: async (request: FastifyRequest) => {
+          traces.get(request)?.abort();
+        },
+      }
+    : {};
+
+  app.post("/v1/chat/completions", chatHooks, async (request, reply) => {
+    const trace = traces.get(request) ?? NOOP_TRACE;
+    try {
+      return await chatCompletion(request, reply, trace);
+    } catch (error) {
+      trace.fail(error);
+      throw error;
+    }
+  });
+
+  async function chatCompletion(request: FastifyRequest, reply: FastifyReply, trace: RequestTrace) {
     const apiKey = requireKey(headerValue(request.headers.authorization), config);
     const parsed = chatBodySchema.safeParse(request.body);
     if (!parsed.success) {
@@ -243,6 +313,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       fallback: headerValue(request.headers["x-gateway-fallback"]),
       cache: headerValue(request.headers["x-gateway-cache"]),
     };
+    trace.describe({ model: chatRequest.model, stream: parsed.data.stream === true, userId: apiKey.userId });
 
     if (parsed.data.stream) {
       // Se o cliente fechar a conexão, antes ou depois do primeiro pedaço, a chamada ao provedor é cancelada.
@@ -250,7 +321,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       reply.raw.on("close", () => {
         if (!reply.raw.writableFinished) disconnect.abort();
       });
-      const stream = await handleChatStream(deps, apiKey, chatRequest, chatHeaders, disconnect.signal);
+      const stream = await handleChatStream(deps, apiKey, chatRequest, chatHeaders, disconnect.signal, trace);
       return reply
         .headers(stream.headers)
         .header("content-type", "text/event-stream; charset=utf-8")
@@ -259,10 +330,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
         .send(Readable.from(stream.frames));
     }
 
-    const result = await handleChat(deps, apiKey, chatRequest, chatHeaders);
+    const result = await handleChat(deps, apiKey, chatRequest, chatHeaders, trace);
     reply.headers(result.headers);
     return result.body;
-  });
+  }
 
   return app;
 }

@@ -69,6 +69,7 @@ export async function* postSse(options: {
         tripCircuit: true,
         statusCode: 502,
         provider: options.provider,
+        errorType: "empty_response",
       });
     }
 
@@ -154,7 +155,7 @@ export class StreamTally {
       type: "done",
       finishReason: finishWithTools(this.finishReason ?? "stop", this.toolChars.length > 0),
       promptTokens: this.promptTokens,
-      completionTokens: this.completionTokens ?? Math.max(1, Math.ceil(this.chars / 4)),
+      ...outputTokens(this.completionTokens, this.chars),
       upstreamModel: this.upstreamModel,
     };
   }
@@ -170,11 +171,36 @@ export function toolCallId(id: unknown): string {
   return typeof id === "string" && id.length > 0 ? id : `call_${randomUUID().replaceAll("-", "")}`;
 }
 
+/**
+ * Tokens de saída informados pelo provedor ou, sem eles, a estimativa de 4 caracteres por token, com
+ * a marca que impede a telemetria de contá-la como uso do provedor.
+ */
+export function outputTokens(
+  reported: unknown,
+  chars: number,
+): { completionTokens: number; completionTokensEstimated?: true } {
+  if (typeof reported === "number" && Number.isFinite(reported)) return { completionTokens: reported };
+  return { completionTokens: Math.max(1, Math.ceil(chars / 4)), completionTokensEstimated: true };
+}
+
 export function streamError(provider: string, message: string): ProviderError {
   return new ProviderError(message || `O provedor ${provider} interrompeu o stream.`, {
     retryable: true,
     tripCircuit: true,
     statusCode: 502,
     provider,
+    errorType: "stream_error",
   });
+}
+
+/**
+ * JSON de um evento SSE. A mensagem do erro do JSON.parse repete o começo do texto, que é a saída do
+ * modelo antes dos guardrails, e ela iria ao cliente no quadro de erro. Aqui a mensagem é só do gateway.
+ */
+export function parseSseJson(provider: string, data: string): unknown {
+  try {
+    return JSON.parse(data);
+  } catch {
+    throw streamError(provider, `O provedor ${provider} mandou um evento de stream que nao e JSON.`);
+  }
 }

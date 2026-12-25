@@ -8,11 +8,11 @@ import type {
   StreamEvent,
   ToolCall,
 } from "../types.js";
-import { estimateOutputTokens } from "../util/tokens.js";
+import { outputChars } from "../util/tokens.js";
 import { asRecord, extractMessage, type FetchImpl } from "./http.js";
-import { finishWithTools, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
+import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
 
-/** Formato Chat Completions, usado pela OpenAI e pela Groq. */
+/** Formato Chat Completions, usado pela OpenAI, pela Groq e pela DeepSeek. */
 export type MaxTokensField = "max_tokens" | "max_completion_tokens";
 
 function toOpenAIMessage(message: ChatMessage): Record<string, unknown> {
@@ -71,7 +71,7 @@ function finishReason(value: unknown): FinishReason {
 }
 
 /**
- * Streaming no formato da OpenAI, também usado pela Groq.
+ * Streaming no formato da OpenAI, também usado pela Groq e pela DeepSeek.
  * stream_options.include_usage pede a contagem de tokens no último pedaço.
  */
 export async function* streamOpenAICompatible(options: {
@@ -97,7 +97,7 @@ export async function* streamOpenAICompatible(options: {
   });
   for await (const message of messages) {
     if (message.data === "[DONE]") break;
-    const chunk = asRecord(JSON.parse(message.data));
+    const chunk = asRecord(parseSseJson(provider, message.data));
     if (chunk.error) throw streamError(provider, extractMessage(chunk));
     if (typeof chunk.model === "string") tally.upstreamModel = chunk.model;
     // A Groq manda o uso em x_groq.usage. A OpenAI manda em usage.
@@ -147,13 +147,12 @@ export function readOpenAICompletion(payload: unknown, provider: string, fallbac
   const content = typeof message.content === "string" ? message.content : "";
   const toolCalls = readToolCalls(message.tool_calls);
   const promptTokens = numberOr(usage.prompt_tokens, 0);
-  const completionTokens = numberOr(usage.completion_tokens, estimateOutputTokens(content, toolCalls));
   return {
     content,
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
     finishReason: finishWithTools(finishReason(first.finish_reason), toolCalls.length > 0),
     promptTokens,
-    completionTokens,
+    ...outputTokens(usage.completion_tokens, outputChars(content, toolCalls)),
     provider,
     upstreamModel: typeof body.model === "string" ? body.model : fallbackModel,
   };
