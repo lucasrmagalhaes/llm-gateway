@@ -1,6 +1,18 @@
 import { classifyHttpStatus, ProviderError } from "../errors.js";
+import type { ServerAddress } from "../types.js";
 
 export type FetchImpl = typeof fetch;
+
+/** Host e porta de uma URL de API, com a porta padrão do protocolo quando ela não aparece. */
+export function serverOf(url: string): ServerAddress | undefined {
+  try {
+    const parsed = new URL(url);
+    const port = parsed.port ? Number(parsed.port) : parsed.protocol === "http:" ? 80 : 443;
+    return { address: parsed.hostname, port };
+  } catch {
+    return undefined;
+  }
+}
 
 export async function postJson(options: {
   url: string;
@@ -42,7 +54,13 @@ export function toProviderError(error: unknown, provider: string, timedOut?: boo
   const aborted = timedOut ?? (error instanceof Error && error.name === "AbortError");
   return new ProviderError(
     aborted ? `Tempo esgotado no provedor ${provider}.` : `Falha de rede no provedor ${provider}.`,
-    { retryable: true, tripCircuit: true, statusCode: aborted ? 504 : 502, provider },
+    {
+      retryable: true,
+      tripCircuit: true,
+      statusCode: aborted ? 504 : 502,
+      provider,
+      errorType: aborted ? "timeout" : "network_error",
+    },
   );
 }
 

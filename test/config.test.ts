@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { authenticate, keyId, loadConfig, parseKeys, secretsMatch } from "../src/config.js";
+import {
+  authenticate,
+  configWarnings,
+  isLangfuseCloud,
+  keyId,
+  loadConfig,
+  otlpSignalUrl,
+  parseCaptureContent,
+  parseKeys,
+  secretsMatch,
+} from "../src/config.js";
 
 describe("configuracao", () => {
   it("usa padroes seguros fora de producao", () => {
@@ -81,5 +91,224 @@ describe("chaves do gateway", () => {
     expect(secretsMatch("abc", "abc")).toBe(true);
     expect(secretsMatch("abc", "abd")).toBe(false);
     expect(secretsMatch("abc", "abcd")).toBe(false);
+  });
+});
+
+describe("configuracao da observabilidade", () => {
+  it("fica desligada sem variaveis", () => {
+    const config = loadConfig({});
+    expect(config.otelTracesEndpoint).toBe("");
+    expect(config.otelMetricsEndpoint).toBe("");
+    expect(config.otelCaptureContent).toBe("NO_CONTENT");
+    expect(config.otelMetricExportIntervalMs).toBe(60_000);
+    expect(config.otelLogLevel).toBe("warn");
+    expect(configWarnings(config, {})).toEqual([]);
+  });
+
+  it.each([
+    ["http://collector:4318", "http://collector:4318/v1/traces", "http://collector:4318/v1/metrics"],
+    ["http://collector:4318/", "http://collector:4318/v1/traces", "http://collector:4318/v1/metrics"],
+    [
+      "https://otlp.exemplo/api/otlp",
+      "https://otlp.exemplo/api/otlp/v1/traces",
+      "https://otlp.exemplo/api/otlp/v1/metrics",
+    ],
+  ])("monta as URLs de cada sinal a partir de OTEL_EXPORTER_OTLP_ENDPOINT=%s", (endpoint, traces, metrics) => {
+    const config = loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint });
+    expect(config.otelEndpoint).toBe(endpoint);
+    expect(config.otelTracesEndpoint).toBe(traces);
+    expect(config.otelMetricsEndpoint).toBe(metrics);
+  });
+
+  it("com a URL antiga, terminada em /v1/traces, liga so os traces, como antes, e avisa", () => {
+    const legacy = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318/v1/traces/" };
+    const config = loadConfig(legacy);
+    expect(config.otelTracesEndpoint).toBe("http://collector:4318/v1/traces");
+    expect(config.otelMetricsEndpoint).toBe("");
+    expect(configWarnings(config, legacy)).toEqual([expect.stringContaining("liga so os traces, como antes")]);
+    // As métricas ligam com a variável do sinal, sem aviso.
+    const both = { ...legacy, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://collector:4318/v1/metrics" };
+    expect(loadConfig(both).otelMetricsEndpoint).toBe("http://collector:4318/v1/metrics");
+    expect(configWarnings(loadConfig(both), both)).toEqual([]);
+    // Nem com as métricas desligadas de propósito.
+    const off = { ...legacy, OTEL_METRICS_EXPORTER: "none" };
+    expect(configWarnings(loadConfig(off), off)).toEqual([]);
+  });
+
+  it("usa a variavel do sinal como esta e respeita os desligamentos padrao", () => {
+    const env = {
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318",
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://traces:9999/custom",
+    };
+    expect(otlpSignalUrl(env, "traces")).toBe("http://traces:9999/custom");
+    expect(otlpSignalUrl(env, "metrics")).toBe("http://collector:4318/v1/metrics");
+    expect(otlpSignalUrl({ ...env, OTEL_METRICS_EXPORTER: "none" }, "metrics")).toBe("");
+    expect(otlpSignalUrl({ ...env, OTEL_TRACES_EXPORTER: "console,otlp" }, "traces")).toBe("http://traces:9999/custom");
+    expect(otlpSignalUrl({ ...env, OTEL_SDK_DISABLED: "TRUE" }, "traces")).toBe("");
+    expect(otlpSignalUrl({ ...env, OTEL_SDK_DISABLED: "false" }, "traces")).toBe("http://traces:9999/custom");
+  });
+
+  it("le a captura de conteudo como a convencao: sem diferenca de maiusculas e NO_CONTENT no resto", () => {
+    expect(parseCaptureContent("span_only")).toBe("SPAN_ONLY");
+    expect(parseCaptureContent(" SPAN_AND_EVENT ")).toBe("SPAN_AND_EVENT");
+    expect(parseCaptureContent("true")).toBe("NO_CONTENT");
+    expect(parseCaptureContent(undefined)).toBe("NO_CONTENT");
+  });
+
+  it("variavel do OpenTelemetry com valor estranho vira aviso, e nao erro de partida", () => {
+    const env = {
+      OTEL_EXPORTER_OTLP_ENDPOINT: "collector:4318",
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "ftp://metricas",
+      OTEL_TRACES_EXPORTER: "zipkin",
+      OTEL_EXPORTER_OTLP_PROTOCOL: "grpc",
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "sim",
+      OTEL_LOG_LEVEL: "barulhento",
+      OTEL_METRIC_EXPORT_INTERVAL: "10",
+    };
+    const config = loadConfig(env);
+    expect(config.otelTracesEndpoint).toBe("");
+    expect(config.otelMetricsEndpoint).toBe("");
+    expect(config.otelCaptureContent).toBe("NO_CONTENT");
+    expect(config.otelLogLevel).toBe("warn");
+    expect(config.otelMetricExportIntervalMs).toBe(60_000);
+    const warnings = configWarnings(config, env).join("\n");
+    expect(warnings).toContain("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT nao e uma URL");
+    expect(warnings).toContain("OTEL_TRACES_EXPORTER=zipkin");
+    expect(warnings).toContain("grpc");
+    expect(warnings).toContain("OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=sim");
+    expect(warnings).toContain("OTEL_LOG_LEVEL=barulhento");
+    expect(warnings).toContain("OTEL_METRIC_EXPORT_INTERVAL=10");
+    // O endereço pode levar credencial, então não aparece no aviso.
+    expect(warnings).not.toContain("ftp://metricas");
+    const base = configWarnings(loadConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: "collector:4318" }), {
+      OTEL_EXPORTER_OTLP_ENDPOINT: "collector:4318",
+    });
+    expect(base).toEqual([
+      "OTEL_EXPORTER_OTLP_ENDPOINT nao e uma URL http ou https. A exportacao OTLP desse sinal fica desligada.",
+    ]);
+  });
+
+  it("avisa que EVENT_ONLY nao grava conteudo", () => {
+    const env = { OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT: "event_only" };
+    const config = loadConfig(env);
+    expect(config.otelCaptureContent).toBe("EVENT_ONLY");
+    expect(configWarnings(config, env)).toEqual([expect.stringContaining("EVENT_ONLY nao tem efeito")]);
+  });
+
+  it("avisa que OTEL_LOG_LEVEL de depuracao imprime os spans no stderr, so com a telemetria ligada", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
+    const collector = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector:4318" };
+    for (const level of ["debug", "VERBOSE", "all"]) {
+      expect(warn({ ...collector, OTEL_LOG_LEVEL: level })).toEqual([expect.stringContaining("spans inteiros")]);
+    }
+    expect(warn({ ...collector, OTEL_LOG_LEVEL: "info" })).toEqual([]);
+    // Sem destino, o SDK nem liga.
+    expect(warn({ OTEL_LOG_LEVEL: "debug" })).toEqual([]);
+    // O Langfuse por OTLP também liga o SDK. Com OTEL_SDK_DISABLED=true, nenhum destino o liga.
+    const langfuse = { LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1", OTEL_LOG_LEVEL: "debug" };
+    expect(warn(langfuse)).toEqual([expect.stringContaining("spans inteiros")]);
+    const sdkOff = { OTEL_SDK_DISABLED: "true" };
+    expect(warn({ ...collector, ...sdkOff, OTEL_LOG_LEVEL: "debug" })).toEqual([]);
+    expect(warn({ ...langfuse, ...sdkOff })).toEqual([expect.stringContaining("OTEL_SDK_DISABLED=true desliga")]);
+  });
+
+  it("aceita LANGFUSE_EXPORT auto, ingestion ou otlp e recusa o resto", () => {
+    expect(loadConfig({ LANGFUSE_EXPORT: "OTLP" }).langfuseExport).toBe("otlp");
+    expect(loadConfig({ LANGFUSE_EXPORT: "ingestion" }).langfuseExport).toBe("ingestion");
+    expect(() => loadConfig({ LANGFUSE_EXPORT: "grpc" })).toThrow(/LANGFUSE_EXPORT/);
+  });
+
+  it("com auto, vai por OTLP no Langfuse Cloud ou com o id do projeto, e pela ingestao no self-hosted", () => {
+    const selfHosted = { LANGFUSE_BASE_URL: "http://langfuse.interno:3000" };
+    // O host padrão é o do Cloud, que deixou de aceitar traces pela ingestão.
+    expect(loadConfig({}).langfuseExport).toBe("otlp");
+    expect(
+      loadConfig({ LANGFUSE_EXPORT: "auto", LANGFUSE_BASE_URL: "https://us.cloud.langfuse.com" }).langfuseExport,
+    ).toBe("otlp");
+    expect(loadConfig(selfHosted).langfuseExport).toBe("ingestion");
+    expect(loadConfig({ ...selfHosted, LANGFUSE_PROJECT_ID: "projeto-1" }).langfuseExport).toBe("otlp");
+    expect(loadConfig({ ...selfHosted, LANGFUSE_EXPORT: "otlp" }).langfuseExport).toBe("otlp");
+    expect(loadConfig({ LANGFUSE_EXPORT: "ingestion", LANGFUSE_PROJECT_ID: "projeto-1" }).langfuseExport).toBe(
+      "ingestion",
+    );
+  });
+
+  it("avisa na subida quando o Langfuse nao vai receber nada ou vai sem o caminho recomendado", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
+    const keys = { LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" };
+    const bearer = { LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1" };
+    // O caminho recomendado: Bearer com a chave secreta e o id do projeto, sem a chave pública.
+    expect(warn(bearer)).toEqual([]);
+    expect(warn({ ...bearer, LANGFUSE_PUBLIC_KEY: "pk" })).toEqual([]);
+    // OTLP sem o id do projeto: Basic, que a documentação atual do Langfuse não cita.
+    expect(warn(keys)).toEqual([expect.stringContaining("sem LANGFUSE_PROJECT_ID e usa Basic")]);
+    expect(warn({ ...keys, LANGFUSE_EXPORT: "otlp" })).toEqual([expect.stringContaining("LANGFUSE_PROJECT_ID")]);
+    // Chaves que não bastam para o caminho escolhido.
+    expect(warn({ LANGFUSE_SECRET_KEY: "sk" })).toEqual([
+      "O envio ao Langfuse por OTLP precisa de LANGFUSE_SECRET_KEY e LANGFUSE_PROJECT_ID. Nada vai ao Langfuse.",
+    ]);
+    expect(warn({ LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_PROJECT_ID: "projeto-1" })).toEqual([
+      expect.stringContaining("precisa de LANGFUSE_SECRET_KEY"),
+    ]);
+    const selfHosted = { ...keys, LANGFUSE_BASE_URL: "http://langfuse.interno:3000", LANGFUSE_EXPORT: "ingestion" };
+    expect(warn(selfHosted)).toEqual([]);
+    expect(warn({ LANGFUSE_SECRET_KEY: "sk", LANGFUSE_BASE_URL: "http://langfuse.interno:3000" })).toEqual([
+      expect.stringContaining("pela API de ingestao precisa de LANGFUSE_PUBLIC_KEY"),
+    ]);
+    // A ingestão escolhida à mão no host do Cloud.
+    expect(warn({ ...keys, LANGFUSE_EXPORT: "ingestion" })).toEqual([
+      expect.stringContaining("deixou de aceitar traces pela API de ingestao"),
+    ]);
+    const broken = { ...keys, LANGFUSE_BASE_URL: "langfuse.interno" };
+    expect(warn(broken)).toEqual([expect.stringContaining("LANGFUSE_BASE_URL")]);
+  });
+
+  it("avisa que OTEL_SDK_DISABLED=true desliga tambem o Langfuse por OTLP, e nao a ingestao", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
+    const sdkOff = { OTEL_SDK_DISABLED: "true" };
+    const warning = "OTEL_SDK_DISABLED=true desliga tambem o envio ao Langfuse por OTLP. Nada vai ao Langfuse.";
+    // O caminho recomendado ficava sem aviso, e as duas chaves no Cloud, com o aviso da Basic, que dava
+    // a entender que o envio acontecia. Os dois passam a dizer que nada vai.
+    expect(warn({ ...sdkOff, LANGFUSE_SECRET_KEY: "sk", LANGFUSE_PROJECT_ID: "projeto-1" })).toEqual([warning]);
+    expect(warn({ ...sdkOff, LANGFUSE_PUBLIC_KEY: "pk", LANGFUSE_SECRET_KEY: "sk" })).toEqual([warning]);
+    expect(warn({ ...sdkOff, LANGFUSE_SECRET_KEY: "sk" })).toEqual([warning]);
+    // A ingestão não passa pelo SDK e continua valendo.
+    const ingestion = {
+      ...sdkOff,
+      LANGFUSE_PUBLIC_KEY: "pk",
+      LANGFUSE_SECRET_KEY: "sk",
+      LANGFUSE_BASE_URL: "http://langfuse.interno:3000",
+      LANGFUSE_EXPORT: "ingestion",
+    };
+    expect(warn(ingestion)).toEqual([]);
+  });
+
+  it("avisa quando o auto escolhe a ingestao num self-hosted, que na v4 nao aceita mais traces por ela", () => {
+    const warn = (env: Record<string, string>) => configWarnings(loadConfig(env), env);
+    const selfHosted = {
+      LANGFUSE_PUBLIC_KEY: "pk",
+      LANGFUSE_SECRET_KEY: "sk",
+      LANGFUSE_BASE_URL: "http://langfuse.interno:3000",
+    };
+    const hint = [expect.stringContaining("LANGFUSE_EXPORT=auto escolheu a API de ingestao")];
+    expect(loadConfig(selfHosted).langfuseExport).toBe("ingestion");
+    expect(warn(selfHosted)).toEqual(hint);
+    expect(warn({ ...selfHosted, LANGFUSE_EXPORT: "AUTO" })).toEqual(hint);
+    expect(warn(selfHosted)[0]).toContain("defina LANGFUSE_PROJECT_ID");
+    // Escolhida à mão, como num self-hosted anterior à v3.22, que não tem OTLP, a ingestão não avisa.
+    expect(warn({ ...selfHosted, LANGFUSE_EXPORT: "ingestion" })).toEqual([]);
+    // Com o id do projeto, o auto vai por OTLP, com Bearer, também sem aviso.
+    expect(warn({ ...selfHosted, LANGFUSE_PROJECT_ID: "projeto-1" })).toEqual([]);
+  });
+
+  it.each([
+    ["https://cloud.langfuse.com", true],
+    ["https://us.cloud.langfuse.com", true],
+    ["https://hipaa.cloud.langfuse.com/", true],
+    ["http://localhost:3000", false],
+    ["https://cloud.langfuse.com.exemplo", false],
+    ["nao e url", false],
+  ])("reconhece %s como Langfuse Cloud: %s", (url, expected) => {
+    expect(isLangfuseCloud(url)).toBe(expected);
   });
 });

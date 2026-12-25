@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev lint format typecheck test coverage build check load eval up down
+.PHONY: help install dev lint format typecheck test coverage build check load eval eval-check demo demo-local up down obs-up obs-down
 
 help: ## Lista os alvos
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -34,11 +34,26 @@ check: ## Tudo que o CI roda, menos Redis e teste de carga
 load: ## Teste de carga completo. Regrava benchmark/latest.json
 	npm run load
 
-eval: ## Avaliação do cache semântico. Regrava eval/results/semantic-cache.json
-	npm run eval:semantic
+eval: ## Avaliações (cache semântico e guardrails). Regrava eval/results e os blocos gerados do README
+	npm run eval
+
+eval-check: ## Confere os pisos de qualidade das avaliações sem gravar nada (o mesmo que o CI)
+	npm run eval:check
+
+demo: ## Demo sem chave: Docker Compose, seis pedidos verificados. Deixa o gateway em http://127.0.0.1:8080
+	bash scripts/demo.sh docker
+
+demo-local: ## A mesma demo só com Node, sem Docker
+	bash scripts/demo.sh local
 
 up: ## Gateway e Redis com Docker Compose
 	docker compose up --build
 
 down: ## Derruba o Compose
 	docker compose down
+
+obs-up: ## Gateway e Redis com collector, Jaeger, Prometheus e Grafana (docs/OBSERVABILIDADE.md)
+	docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
+
+obs-down: ## Derruba o Compose com a observabilidade
+	docker compose -f docker-compose.yml -f docker-compose.observability.yml down

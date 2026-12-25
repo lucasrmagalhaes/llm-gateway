@@ -1,10 +1,11 @@
 import type { CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
-import { asRecord, extractMessage, type FetchImpl, postJson } from "./http.js";
-import { postSse, StreamTally, streamError } from "./sse.js";
+import { asRecord, extractMessage, type FetchImpl, postJson, serverOf } from "./http.js";
+import { outputTokens, parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function createOpenAIProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "openai",
+    server: serverOf(options.baseUrl),
     isConfigured: () => options.apiKey.length > 0,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
@@ -69,7 +70,7 @@ export async function* streamOpenAICompatible(options: {
   });
   for await (const message of messages) {
     if (message.data === "[DONE]") break;
-    const chunk = asRecord(JSON.parse(message.data));
+    const chunk = asRecord(parseSseJson(provider, message.data));
     if (chunk.error) throw streamError(provider, extractMessage(chunk));
     if (typeof chunk.model === "string") tally.upstreamModel = chunk.model;
     // A Groq manda o uso em x_groq.usage. A OpenAI manda em usage.
@@ -93,12 +94,11 @@ export function readOpenAICompletion(payload: unknown, provider: string, fallbac
   const content = typeof message.content === "string" ? message.content : "";
   const finish = first.finish_reason === "length" ? "length" : "stop";
   const promptTokens = numberOr(usage.prompt_tokens, 0);
-  const completionTokens = numberOr(usage.completion_tokens, Math.max(1, Math.ceil(content.length / 4)));
   return {
     content,
     finishReason: finish,
     promptTokens,
-    completionTokens,
+    ...outputTokens(usage.completion_tokens, content.length),
     provider,
     upstreamModel: typeof body.model === "string" ? body.model : fallbackModel,
   };
