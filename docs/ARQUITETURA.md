@@ -72,7 +72,7 @@ O arquivo `src/app.ts` monta tudo isso numa função só, `buildApp`, que recebe
 | `chat/handle-chat.ts` | A ordem das etapas, com e sem streaming, e o acerto de contas no fim | guardrails, cache, budget, router, metrics |
 | `http/chat-request.ts` | Valida o corpo e o histórico de ferramentas, e recusa campo desconhecido | zod |
 | `chat/in-flight.ts` | Junta pedidos idênticos e transmite um stream a vários clientes | nada |
-| `chat/signatures.ts` | Guarda a assinatura das chamadas do Gemini, por cliente | store |
+| `chat/call-state.ts` | Guarda a assinatura do Gemini e o raciocínio da Anthropic de cada chamada, por cliente | store |
 | `routing/router.ts` | Monta a cadeia de modelos e percorre até um atender | catalog, circuit-breaker, providers |
 | `routing/circuit-breaker.ts` | Máquina de estados por provedor | relógio |
 | `cache/cache.ts` | Chave do cache exato, escopo e busca do semântico | store, embedder |
@@ -295,7 +295,7 @@ Detalhes de implementação:
 | Gasto diário por chave | store | sim | com Redis |
 | Cache exato | store | sim | com Redis |
 | Entradas do cache semântico | store, com índice em memória | parcialmente: cada instância carrega na subida e depois só vê o que ela mesma gravou | com Redis |
-| Assinaturas do Gemini | store, por 24 horas | sim | com Redis |
+| Assinaturas do Gemini e raciocínio da Anthropic | store, por 24 horas | sim | com Redis |
 | Pedidos em voo | memória | não | não |
 | Disjuntores | memória | não | não |
 | Métricas e histograma | memória | não | não |

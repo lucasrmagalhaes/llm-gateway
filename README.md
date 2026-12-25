@@ -20,7 +20,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 659, sem rede externa, com 97,4% de statements e 91,5% de branches cobertos |
+| Testes | 701, sem rede externa, com 97,5% de statements e 91,7% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming, e completa o ciclo de ferramentas nos cinco provedores simulados |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga, avaliações com pisos de qualidade, `npm audit` e smoke test da demo com Docker Compose |
 | Avaliação | cache semântico em 120 pares rotulados e guardrails em 93 casos de injeção e 77 textos com e sem dado sensível, com intervalo de confiança e pisos que o CI cobra: [resultados](#resultados-das-avaliações) |
@@ -262,6 +262,7 @@ console.log(await runner.finalContent());
 - **Fallback no meio da conversa.** O histórico é traduzido do zero a cada pedido. Uma chamada feita pela OpenAI pode ter o resultado respondido pela Anthropic.
 - **Parâmetro sem suporte dá 400.** O erro diz o campo e o modelo, e nenhum provedor é chamado. Uma reserva que não aceita o campo é pulada.
 - **Assinatura do Gemini.** O Gemini exige de volta um dado que o formato da OpenAI não tem. O gateway guarda e recoloca sozinho.
+- **Raciocínio do Sonnet 5.6.** Os blocos de raciocínio de uma chamada voltam ao modelo com o resultado dela, também pelo gateway. Se o cliente muda o `system`, as ferramentas ou o histórico no meio, eles ficam de fora, porque a Anthropic responderia 400.
 - **JSON inválido do modelo** chega ao cliente como veio, e não entra no cache.
 - **Dados pessoais.** No modo `redact`, a ferramenta recebe `[email]` no lugar do endereço. Para receber o dado real, use `GUARDRAIL_MODE=off`.
 
@@ -410,18 +411,18 @@ O teste de carga mede o caminho do pedido: vazão, latência e custo com e sem c
 npm run load
 ```
 
-Medido em 23/12/2026 numa VM Linux compartilhada, com 4 vCPUs Intel Xeon, 16 GB de RAM e Node v22.24.0. Store em memória, provedor mock com 30 ms fixos por chamada, cache semântico ligado, autocannon 9.0.0 com 20 conexões. O relatório completo está em `benchmark/latest.json`.
+Medido em 25/12/2026 numa VM Linux compartilhada, com 4 vCPUs Intel Xeon, 16 GB de RAM e Node v22.24.0. Store em memória, provedor mock com 30 ms fixos por chamada, cache semântico ligado, autocannon 9.0.0 com 20 conexões. O relatório completo está em `benchmark/latest.json`.
 
 A carga tem 600 pedidos: 240 repetições exatas (40%), 120 reordenações (20%), 220 perguntas inéditas e as 20 primeiras ocorrências do conjunto repetido. As 20 primeiras saem em série e as outras 580 em rajada. Cada fase começa com o cache vazio.
 
 | Fase | Acerto de cache | p50 | p95 | Custo estimado | Respostas erradas do cache |
 | --- | --- | --- | --- | --- | --- |
-| Sem cache | 0 de 600 | 30,52 ms | 31,66 ms | 0,016781 USD | 0 |
-| Com cache | 360 de 600 (60%) | 0,30 ms | 32,45 ms | 0,006203 USD | 0 |
+| Sem cache | 0 de 600 | 30,53 ms | 31,44 ms | 0,016781 USD | 0 |
+| Com cache | 360 de 600 (60%) | 0,34 ms | 32,46 ms | 0,006203 USD | 0 |
 
-Latência medida dentro do gateway, percentil nearest-rank sobre os 600 pedidos. Do lado do cliente, na rajada de 580 pedidos, o autocannon registrou 574 pedidos por segundo sem cache e 1018 com cache. O teste de carga não usa streaming nem ferramentas.
+Latência medida dentro do gateway, percentil nearest-rank sobre os 600 pedidos. Do lado do cliente, na rajada de 580 pedidos, o autocannon registrou 569 pedidos por segundo sem cache e 1137 com cache. O teste de carga não usa streaming nem ferramentas.
 
-A medição anterior, de 04/12/2026, foi feita numa VM com 8 vCPUs e não é comparável. Na máquina atual, o código de antes das ferramentas ficou na mesma faixa em três execuções: p50 de 0,24 a 0,25 ms com cache, contra 0,23 a 0,30 ms agora.
+A medição anterior, de 04/12/2026, foi feita numa VM com 8 vCPUs e não é comparável. Na máquina atual, o código de antes das ferramentas ficou na mesma faixa em três execuções alternadas: p50 de 0,28 a 0,34 ms com cache, contra 0,28 a 0,38 ms agora.
 
 Como ler:
 
@@ -495,6 +496,7 @@ Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pula
 | `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. Se o cliente mandar, a resposta é 400 `unsupported_parameter`. Só `temperature: 1`, o padrão, é aceito |
 | Limite de saída | O thinking conta em `max_tokens`. Com o padrão de 256, o raciocínio poderia gastar o limite antes do texto. Por isso a entrada tem `minOutputTokens: 2048`: um pedido com limite menor sai para a Anthropic com 2048, um pedido com limite maior fica como está. A reserva de cota usa o limite que de fato vai ao provedor, e o custo cobrado é o uso que a Anthropic devolve, raciocínio incluído |
 | Resposta | Pode começar com blocos `thinking`. O texto é lido só dos blocos do tipo `text`, no caminho comum e no streaming |
+| Ferramentas | `tool_choice` só com `auto` e `none`. `required` e função nomeada dão 400 `unsupported_parameter`, porque o modelo não aceita ser obrigado a chamar |
 | Prefill | Um turno `assistant` no fim dá 400 nesse modelo. O adaptador fecha o diálogo com um turno `user` (`.`), como já faz quando a conversa não começa por `user` |
 
 Efeito colateral do piso: no `claude-sonnet-5-6`, o `max_tokens` do cliente deixa de ser um teto exato do texto. A resposta tende a ser curta com effort `low`, mas pode passar do limite pedido.
@@ -538,7 +540,7 @@ Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana 
 ## Testes e CI
 
 ```bash
-npm test               # 659 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
+npm test               # 701 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -599,7 +601,7 @@ src/
   catalog.ts           modelos, preços e cadeias de reserva
   chat/handle-chat.ts  o caminho do pedido, com e sem streaming
   chat/in-flight.ts    junção de pedidos idênticos em andamento
-  chat/signatures.ts   assinaturas do Gemini entre uma etapa e outra
+  chat/call-state.ts   assinatura do Gemini e raciocínio da Anthropic entre uma etapa e outra
   routing/             cadeia de fallback e disjuntor
   cache/               cache exato, cache semântico e embedder
   quota/               limite por minuto e orçamento diário
