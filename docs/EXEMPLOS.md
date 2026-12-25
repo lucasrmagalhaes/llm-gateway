@@ -487,6 +487,26 @@ content-type: application/json; charset=utf-8
 }
 ```
 
+```bash
+curl -si http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-demo-lucas" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"mock","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/foto.png"}}]}]}'
+```
+
+```http
+HTTP/1.1 400 Bad Request
+content-type: application/json; charset=utf-8
+
+{
+  "error": {
+    "message": "O parametro messages.0.content do tipo image_url nao e aceito por este gateway.",
+    "type": "invalid_request_error",
+    "code": "unsupported_parameter"
+  }
+}
+```
+
 ### Orçamento da chave
 
 Depois dos pedidos acima. Só os pedidos que chamaram um provedor gastaram.

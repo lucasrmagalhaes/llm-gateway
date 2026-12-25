@@ -6,7 +6,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 498, sem rede externa, com 96,8% de statements e 90,6% de branches cobertos |
+| Testes | 504, sem rede externa, com 96,8% de statements e 90,7% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming, e completa o ciclo de ferramentas nos quatro provedores simulados |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga e `npm audit` |
 | Avaliação | cache semântico medido em 90 pares rotulados: [resultado](#avaliação-do-cache-semântico) |
@@ -348,7 +348,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 ## Testes e CI
 
 ```bash
-npm test               # 498 testes, sem rede externa
+npm test               # 504 testes, sem rede externa
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -376,7 +376,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 - **Adaptadores não validados contra as APIs reais.** O mapeamento de pedido, resposta e eventos de streaming dos quatro provedores é testado com respostas simuladas, escritas a partir da documentação. O formato de saída é validado com o SDK oficial da OpenAI, mas o de entrada de cada provedor só será confirmado com uma chave real.
 - **Catálogo conferido só na documentação.** Os IDs, os preços e os parâmetros de cada modelo em `src/catalog.ts` foram conferidos na documentação dos provedores em 23/12/2026, sem chamada com chave real. OpenAI e Anthropic cobram mais em prompts longos, e a estimativa de custo não separa essa faixa. Quando um modelo sair do ar, corrija a entrada com `GATEWAY_CATALOG_FILE`.
 - **`n` maior que 1 responde 400.**
-- **Imagens são descartadas sem aviso.** Partes de conteúdo que não são texto ainda não dão erro.
+- **Só texto nas mensagens.** Imagem, áudio e arquivo respondem 400.
 - **Ferramentas só no formato `function`.** Ferramentas `custom`, `allowed_tools` e a Responses API da OpenAI não são aceitas, o que deixa de fora os modelos que só fazem function calling por ela.
 - **Streaming com redação atrasa o fim da resposta** em até 48 caracteres, e uma resposta curta sai em um pedaço só. Um email com mais de 48 caracteres antes do fim do domínio pode ter o começo liberado.
 - **Custo é estimativa.** Vem da tabela de preços e do uso de tokens informado pelo provedor. Não considera desconto, cache do lado do provedor nem cobrança mínima.
@@ -392,7 +392,7 @@ O CI (`.github/workflows/ci.yml`) roda lint, typecheck, testes com cobertura con
 2. Embedder neural atrás da interface `Embedder`, medido com `npm run eval:semantic`.
 3. Estado do disjuntor compartilhado no Redis.
 4. Avaliação de qualidade da resposta quando o fallback troca de modelo.
-5. Imagens na mensagem, traduzidas para cada provedor ou recusadas com erro claro.
+5. Imagens na mensagem, traduzidas para cada provedor.
 
 Já feito: function calling nos quatro provedores, repasse de `top_p`, `stop`, `seed` e `response_format`, e junção de pedidos idênticos em voo.
 
