@@ -27,6 +27,7 @@ export function createMockProvider(latencyMs: number): Provider {
   return {
     name: "mock",
     isConfigured: () => true,
+    unsupported: () => null,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       await sleep(latencyMs);
       const content = mockContent(call.model, call.messages);
