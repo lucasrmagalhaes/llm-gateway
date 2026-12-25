@@ -18,10 +18,11 @@ Como o gateway é organizado por dentro, com um diagrama para cada parte que tem
 ```mermaid
 flowchart TB
   subgraph http [Camada HTTP]
-    app["app.ts: rotas, validação com zod, erros no formato OpenAI"]
+    app["app.ts e http/chat-request.ts: rotas, validação com zod, erros no formato OpenAI"]
   end
   subgraph nucleo [Caminho do pedido]
     chat["chat/handle-chat.ts: orquestra as etapas"]
+    voo["chat/in-flight.ts: junta pedidos idênticos"]
     guard["guardrails: redação e bloqueio"]
     cache["cache: exato e semântico"]
     budget["quota/budget.ts: limite por minuto e orçamento diário"]
@@ -43,6 +44,7 @@ flowchart TB
   end
 
   app --> chat
+  chat --> voo
   chat --> guard
   chat --> cache
   chat --> budget
@@ -66,8 +68,11 @@ O arquivo `src/app.ts` monta tudo isso numa função só, `buildApp`, que recebe
 
 | Módulo | Responsabilidade | Depende de |
 | --- | --- | --- |
-| `app.ts` | Rotas, validação do corpo, tradução de erro para o formato da OpenAI, desconexão do cliente | tudo abaixo |
+| `app.ts` | Rotas, tradução de erro para o formato da OpenAI, desconexão do cliente | tudo abaixo |
 | `chat/handle-chat.ts` | A ordem das etapas, com e sem streaming, e o acerto de contas no fim | guardrails, cache, budget, router, metrics |
+| `http/chat-request.ts` | Valida o corpo e o histórico de ferramentas, e recusa campo desconhecido | zod |
+| `chat/in-flight.ts` | Junta pedidos idênticos e transmite um stream a vários clientes | nada |
+| `chat/signatures.ts` | Guarda a assinatura das chamadas do Gemini, por cliente | store |
 | `routing/router.ts` | Monta a cadeia de modelos e percorre até um atender | catalog, circuit-breaker, providers |
 | `routing/circuit-breaker.ts` | Máquina de estados por provedor | relógio |
 | `cache/cache.ts` | Chave do cache exato, escopo e busca do semântico | store, embedder |
@@ -120,6 +125,8 @@ sequenceDiagram
 Pontos que o diagrama não mostra:
 
 - **A ordem importa.** O limite por minuto vem antes dos guardrails para um cliente abusivo não gastar CPU com regex. Os guardrails vêm antes do cache para o texto redigido ser o que entra na chave e o que é guardado. O cache vem antes da reserva porque um acerto não custa nada.
+- **Pedidos idênticos dividem o trecho entre o cache e a gravação.** O segundo pedido da mesma chave espera o resultado do primeiro e não faz reserva. O limite por minuto e os guardrails de entrada valem para cada um.
+- **Parâmetro sem suporte** é conferido depois dos guardrails e antes do cache, contra o modelo pedido. A regra está em [FERRAMENTAS.md](FERRAMENTAS.md#parâmetro-sem-suporte).
 - **Se o roteador falhar, a reserva é devolvida inteira** e o erro sobe para `app.ts`, que o traduz para JSON.
 - **Métricas, spans e Langfuse** são registrados nos dois desfechos. O span do pedido nasce antes da leitura do corpo, e o roteador avisa a telemetria de cada tentativa, que vira um span filho. O envio ao Langfuse e aos collectors não bloqueia a resposta, e um erro nele não chega ao cliente. Detalhes em [OBSERVABILIDADE.md](OBSERVABILIDADE.md).
 
@@ -129,7 +136,9 @@ O roteador recebe uma cadeia de modelos. Para o modelo `gpt-6-luna` do catálogo
 
 ```mermaid
 flowchart TD
-  inicio([Próximo modelo da cadeia]) --> conf{Provedor tem chave?}
+  inicio([Próximo modelo da cadeia]) --> aceita{Aceita os parâmetros?}
+  aceita -- não --> pula0[Registra skipped_unsupported] --> inicio
+  aceita -- sim --> conf{Provedor tem chave?}
   conf -- não --> pula1[Registra skipped_unconfigured] --> inicio
   conf -- sim --> circ{Disjuntor deixa passar?}
   circ -- não --> pula2[Registra skipped_circuit_open] --> inicio
@@ -150,6 +159,7 @@ A regra está em `classifyHttpStatus` (`src/errors.ts`) e em `runChain` (`src/ro
 | Resposta do provedor | Tenta o próximo? | Conta para o disjuntor? | Motivo |
 | --- | --- | --- | --- |
 | 400, 422 | não | não | O pedido está errado. Outro provedor repetiria o erro, e o cliente precisa saber |
+| 400 com `failed_generation` (Groq) | sim | não | O modelo errou a chamada de ferramenta. O pedido está certo |
 | 401, 403, 404 | sim | não | Chave ou modelo errado é problema de configuração, não de saúde do provedor |
 | 408, 429, 5xx | sim | sim | Instabilidade ou limite do provedor |
 | Erro de rede, tempo esgotado | sim | sim | Idem |
@@ -207,7 +217,7 @@ flowchart LR
   subgraph exato [Cache exato]
     direction TB
     e1["chave do cliente"] --> h1
-    e2["modelo, temperatura, max_tokens"] --> h1
+    e2["modelo, temperatura, max_tokens, ferramentas e demais parâmetros"] --> h1
     e3["todas as mensagens"] --> h1
     h1[["SHA-256"]] --> k1[("store: exact:hash")]
   end
@@ -224,7 +234,8 @@ flowchart LR
 
 - **Exato.** O hash cobre tudo que muda a resposta, mais a identidade do cliente. Vive no store, então é compartilhado entre instâncias quando há Redis.
 - **Semântico.** Só a última pergunta é comparada por semelhança. O resto precisa ser idêntico e entra num hash de contexto. A busca é linear sobre um vetor na memória da instância, limitado a `SEMANTIC_MAX_ENTRIES`. As entradas também são gravadas no store e recarregadas na subida.
-- **O que não é gravado:** resposta de fallback, stream interrompido e qualquer pedido com `x-gateway-cache: off`.
+- **Com ferramentas, só o exato.** Duas perguntas parecidas pedem a mesma ferramenta com argumentos diferentes.
+- **O que não é gravado:** resposta de fallback, stream interrompido, resposta barrada pelo provedor, chamada de ferramenta com JSON inválido e qualquer pedido com `x-gateway-cache: off`.
 - **Guardrails vêm antes.** A chave é calculada sobre o texto já redigido, e é o texto redigido que fica guardado.
 
 ## Streaming
@@ -269,10 +280,12 @@ sequenceDiagram
 
 Detalhes de implementação:
 
-- **Vocabulário interno.** Cada adaptador traduz o formato do provedor para dois eventos, `delta` (texto) e `done` (motivo de parada e uso). O resto do gateway não sabe de qual provedor o stream veio.
+- **Vocabulário interno.** Cada adaptador traduz o formato do provedor para quatro eventos: `delta` (texto), `tool_start` (id e nome da chamada), `tool_arguments` (fragmento dos argumentos) e `done` (motivo de parada e uso). O resto do gateway não sabe de qual provedor o stream veio.
 - **Leitor de SSE próprio** (`src/providers/sse.ts`), que remonta eventos partidos entre pedaços de rede e aplica `PROVIDER_TIMEOUT_MS` até o primeiro byte e entre um pedaço e o seguinte.
 - **Redator de stream.** Um email ou CPF pode chegar partido entre dois eventos. O `StreamRedactor` retém os últimos 48 caracteres até chegar mais texto, e retém mais quando um padrão está casando até o fim do buffer. O resultado é igual ao de redigir o texto inteiro, e um teste confere isso partindo o mesmo texto em pedaços de oito tamanhos diferentes, de 1 a 1000 caracteres.
-- **Acerto de contas à prova de abandono.** A classe `LiveStream` garante que a reserva é ajustada exatamente uma vez, mesmo se o cliente desistir antes de o gerador começar a rodar.
+- **Argumentos de ferramenta.** Com a redação ligada, ficam retidos até o fim e saem inteiros, porque um dado partido entre fragmentos só pode ser trocado com o JSON completo.
+- **Um stream, vários clientes.** A classe `LiveStream` lê o provedor por conta própria e publica os eventos já redigidos. Cada cliente lê do começo e monta os próprios quadros. Quando um sai, os outros continuam. Quando o último sai, a chamada ao provedor é cancelada.
+- **Acerto de contas à prova de abandono.** Como a leitura não depende de nenhum cliente, a reserva é ajustada exatamente uma vez, no fim ou no cancelamento.
 
 ## Onde mora o estado
 
@@ -282,6 +295,8 @@ Detalhes de implementação:
 | Gasto diário por chave | store | sim | com Redis |
 | Cache exato | store | sim | com Redis |
 | Entradas do cache semântico | store, com índice em memória | parcialmente: cada instância carrega na subida e depois só vê o que ela mesma gravou | com Redis |
+| Assinaturas do Gemini | store, por 24 horas | sim | com Redis |
+| Pedidos em voo | memória | não | não |
 | Disjuntores | memória | não | não |
 | Métricas e histograma | memória | não | não |
 | Catálogo | memória, lido na subida | cada instância lê o mesmo arquivo | sim, é configuração |
@@ -293,8 +308,8 @@ Consequência prática para quem roda mais de uma instância: cota e cache exato
 | Para | Implemente ou edite | Tamanho do trabalho |
 | --- | --- | --- |
 | Novo modelo de um provedor já suportado | Uma entrada no arquivo de `GATEWAY_CATALOG_FILE` | Sem código |
-| Novo provedor compatível com a API da OpenAI | `groq.ts` e `deepseek.ts` são o modelo: poucas linhas reaproveitando `openai.ts` | Pequeno |
-| Novo provedor com API própria | A interface `Provider` de `src/types.ts`: `isConfigured`, `complete` e `stream` | Um arquivo de cerca de 100 linhas, mais os testes |
+| Novo provedor compatível com a API da OpenAI | `groq.ts` e `deepseek.ts` são o modelo: poucas linhas reaproveitando `openai-format.ts` | Pequeno |
+| Novo provedor com API própria | A interface `Provider` de `src/types.ts`: `isConfigured`, `unsupported`, `complete` e `stream` | Um arquivo de até 310 linhas. `describeAdapterContract`, de `test/helpers/adapter-contract.ts`, traz os testes que ele precisa passar |
 | Embedder neural | A interface `Embedder` de `src/cache/embeddings.ts`: `dimensions` e `embed` | Hoje `embed` é síncrono. Um modelo remoto exige torná-lo assíncrono |
 | Outro armazenamento | A interface `Store` de `src/store/store.ts`: `get`, `set`, `incrBy`, `keys`, `close` | Pequeno |
 

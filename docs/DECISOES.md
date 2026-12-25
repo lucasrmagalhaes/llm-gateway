@@ -24,6 +24,10 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 | [18](#18-um-span-por-tentativa-filho-do-span-do-pedido) | Um span por tentativa, filho do span do pedido | Os tokens aparecem em dois spans do mesmo trace |
 | [19](#19-telemetria-só-com-destino-configurado) | Telemetria só com destino configurado | Um SDK registrado de fora não recebe os spans do gateway |
 | [20](#20-langfuse-por-otlp-como-opção-com-exportador-próprio) | Langfuse por OTLP como opção, com exportador próprio | Autenticação e tradução seguem a documentação, sem teste contra um Langfuse real |
+| [21](#21-parâmetro-sem-suporte-é-erro) | Parâmetro sem suporte é erro | Cliente que mandava `temperature` ao Claude recebe 400 |
+| [22](#22-a-assinatura-do-gemini-fica-no-gateway) | A assinatura do Gemini fica no gateway | Mais um estado no store |
+| [23](#23-redação-nos-valores-do-json-dos-argumentos) | Redação nos valores do JSON dos argumentos | Argumentos saem de uma vez no streaming |
+| [24](#24-pedidos-idênticos-em-voo-dividem-a-chamada) | Pedidos idênticos em voo dividem a chamada | Uma falha chega a todos os que esperavam |
 
 ## 1. Cache isolado por chave de API
 
@@ -129,9 +133,9 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 ## 12. `fetch` direto, sem SDK dos provedores
 
-**Contexto.** O gateway usa uma fatia pequena de cada API: um pedido de chat, com e sem streaming.
+**Contexto.** O gateway usa uma fatia pequena de cada API: um pedido de chat, com e sem streaming e com ferramentas.
 
-**Decisão.** Quatro adaptadores escritos sobre `fetch`, o maior com 105 linhas, e um leitor de SSE próprio. O `fetch` é um parâmetro, o que torna os testes diretos.
+**Decisão.** Quatro adaptadores escritos sobre `fetch`, o maior com 280 linhas, e um leitor de SSE próprio. O `fetch` é um parâmetro, o que torna os testes diretos.
 
 **Alternativa descartada.** Os SDKs oficiais. Seriam três dependências grandes, cada uma com sua política de retry e de timeout, que o gateway precisaria desligar para o fallback e o disjuntor funcionarem como descrito.
 
@@ -214,3 +218,43 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 **Alternativa descartada.** O `OTLPTraceExporter` padrão com os cabeçalhos do Langfuse. Ele soma os cabeçalhos de `OTEL_EXPORTER_OTLP_HEADERS`, que costumam levar a credencial do collector, e a mandaria ao Langfuse.
 
 **Custo.** Há um exportador a mais para manter. A autenticação e a tradução para os atributos do Langfuse seguem a documentação dele e não foram testadas contra um Langfuse em execução. A Basic no OTLP não aparece na documentação atual e pode ser recusada. Um self-hosted anterior à v3.22 com `LANGFUSE_PROJECT_ID` definido iria por OTLP e precisa de `LANGFUSE_EXPORT=ingestion`. No outro sentido, um self-hosted v4 sem o id do projeto fica na ingestão, que ele recusa no modo de escrita padrão sem que o envio falhe (HTTP 207): o aviso da subida aponta o id do projeto. O OTLP passa pelo SDK do OpenTelemetry, então `OTEL_SDK_DISABLED=true` o desliga junto, também com aviso.
+
+## 21. Parâmetro sem suporte é erro
+
+**Contexto.** `top_p`, `stop`, `response_format` e `seed` eram aceitos e descartados. O cliente recebia 200 e não tinha como saber que o pedido foi atendido pela metade.
+
+**Decisão.** Cada adaptador declara o que não aceita. Se o modelo pedido não aceita um campo, a resposta é 400 com o nome do campo, sem chamar ninguém. Uma reserva que não aceita é pulada e aparece em `gateway.attempts`. Um campo que o gateway não conhece também dá 400.
+
+**Alternativa descartada.** Aceitar e avisar num cabeçalho. Quem não lê o cabeçalho continua enganado, e é justamente quem precisava do aviso.
+
+**Custo.** Quebra clientes que funcionavam por acaso: o `claude-sonnet-5-6`, o `claude-haiku-5-5` e o `gemini-3.5-flash-lite` não aceitam `temperature`, e um pedido com ela passou de 200 a 400. Um campo novo da OpenAI também dá 400 até alguém o acrescentar aqui.
+
+## 22. A assinatura do Gemini fica no gateway
+
+**Contexto.** O Gemini 3 manda uma `thoughtSignature` com a chamada de ferramenta e a exige de volta com o resultado. O formato da OpenAI não tem onde levá-la.
+
+**Decisão.** Guardar no store por 24 horas, por cliente e id da chamada, e recolocar quando a conversa volta. Sem assinatura guardada, vai o valor substituto que o Google documenta.
+
+**Alternativa descartada.** Mandar a assinatura ao cliente em `extra_content`, como faz o Google. Medi com o SDK oficial 7.69.0: `create()` e `stream()` devolvem o campo, mas `runTools()` o descarta, e o ciclo automático quebraria.
+
+**Custo.** Com várias instâncias e sem Redis, a conversa que cai em outra instância usa o valor substituto, que o Google desaconselha como rotina.
+
+## 23. Redação nos valores do JSON dos argumentos
+
+**Contexto.** Os argumentos de uma ferramenta são JSON em texto. Trocar um cartão por `[cartao]` direto no texto quebra o JSON quando o valor é um número.
+
+**Decisão.** Percorrer o JSON e trocar só os valores, sem reescrever o resto. Vale para os argumentos do modelo e para o histórico. Texto que não é JSON passa pela redação comum. No streaming, os argumentos ficam retidos até a chamada estar completa.
+
+**Alternativa descartada.** Redigir em fragmentos, como no texto. Um número partido em dois pedaços já teria saído como número quando o segundo chegasse.
+
+**Custo.** Com a redação ligada, os argumentos não chegam aos poucos. E a ferramenta recebe o marcador: `enviar_email` recebe `[email]`. Quem precisa do dado real tem que usar `GUARDRAIL_MODE=off`.
+
+## 24. Pedidos idênticos em voo dividem a chamada
+
+**Contexto.** O cache só ajuda depois que a primeira resposta termina. Dois pedidos iguais que chegavam juntos pagavam duas vezes.
+
+**Decisão.** O segundo pedido espera a chamada do primeiro e recebe a mesma resposta, com `cache: "coalesced"` e custo zero. A chave é a do cache exato, que inclui o cliente, mais a cadeia de reserva. Onde o cache exato não vale, a junção também não. No streaming, os eventos ficam guardados até o fim, quem chega no meio recebe desde o começo, e o provedor só é cancelado quando o último cliente sai.
+
+**Alternativa descartada.** Trava no Redis, para juntar também entre instâncias. O segundo pedido teria que receber o stream de outro processo, e uma instância que caísse no meio prenderia a trava. O ganho não justifica antes de existir a necessidade.
+
+**Custo.** Uma falha chega a todos os que esperavam, em vez de cada um tentar por si. Com N instâncias, ainda pode haver N chamadas. E o gateway lê o provedor no ritmo dele, então guarda na memória a resposta de um cliente lento, limitada por `max_tokens`.

@@ -81,6 +81,8 @@ POST /v1/chat/completions            SERVER    o pedido inteiro, até o fim do s
 Os outros formatos:
 
 - **Acerto de cache.** Um filho `chat {modelo pedido}` do tipo INTERNAL, com `gateway.cache=exact` ou `semantic` e sem `gen_ai.usage.*`, porque nenhum token foi gasto. A duração é a da consulta ao cache. A convenção GenAI v0.1.0 não tem atributo para resposta vinda de cache, então o tipo de acerto vai só no atributo do gateway, também nas [métricas](#métricas), sem nome inventado em `gen_ai.*`.
+- **Pedido junto.** Quem pega carona na chamada de um pedido idêntico tem o próprio span, com `gateway.cache=coalesced` e custo zero, e sem filhos: a tentativa fica no trace de quem fez a chamada. Se quem fez a chamada sair antes do fim e outro cliente continuar, o span dele fecha com `error.type=client_closed` e o custo da resposta inteira, que foi cobrado da chave dele.
+- **Modelo pulado por não aceitar um parâmetro.** Não tem span, só a métrica `llm_gateway.provider.attempts` com `gateway.attempt.outcome=skipped_unsupported`.
 - **Disjuntor aberto.** Um filho de duração zero, INTERNAL, com `error.type=circuit_open` e `gateway.attempt.outcome=skipped_circuit_open`. O provedor não foi chamado.
 - **Provedor sem chave.** Não vira span, porque é configuração e não acontecimento do pedido. Aparece em `gateway.attempts` e na métrica de tentativas.
 - **Mock.** O provedor mock roda no processo, então a tentativa é INTERNAL e não tem `server.address`.
@@ -103,7 +105,7 @@ Nome `POST /v1/chat/completions`, tipo SERVER, como na convenção HTTP. Nasce a
 | `gen_ai.provider.name` | `gcp.gemini` | atendido. Valor da convenção |
 | `gen_ai.response.finish_reasons` | `["stop"]`, `["error"]` | atendido, ou `["error"]` no stream interrompido, como nas [tentativas](#spans-das-tentativas) |
 | `gen_ai.response.time_to_first_chunk`, `gateway.stream.ttft_ms` | `0.42`, `420` | streaming, com as tentativas de fallback incluídas |
-| `gateway.cache`, `gateway.fallback`, `gateway.attempts` | `miss`, `true`, `["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"]` | atendido. `gateway.cache` é `exact` ou `semantic` na resposta do cache |
+| `gateway.cache`, `gateway.fallback`, `gateway.attempts` | `miss`, `true`, `["gpt-6-luna:error", "gemini-3.5-flash-lite:ok"]` | atendido. `gateway.cache` é `exact` ou `semantic` na resposta do cache, e `coalesced` para quem dividiu a chamada de outro pedido |
 | `gateway.cost_usd`, `gateway.cost_saved_usd`, `gateway.semantic_score`, `gateway.redactions` | | atendido |
 | `gen_ai.system`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | `gemini`, `gemini-3.5-flash-lite` | atendido. Vêm do span antigo, veja [compatibilidade](#compatibilidade-com-o-span-antigo) |
 | `gateway.error.code` | `budget_exceeded`, `client_closed`, `upstream_stream_error` | erro com código do gateway, cliente que desistiu ou stream interrompido |
