@@ -13,9 +13,9 @@ import type {
   ToolCall,
   ToolDefinition,
 } from "../types.js";
-import { estimateOutputTokens } from "../util/tokens.js";
-import { asRecord, type FetchImpl, postJson, safeJson } from "./http.js";
-import { finishWithTools, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
+import { outputChars } from "../util/tokens.js";
+import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
+import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
 import { firstRejected } from "./support.js";
 
 /** Valor que o Google documenta para uma chamada que não veio do Gemini, como no fallback no meio da conversa. */
@@ -126,10 +126,12 @@ export function toGeminiBody(
   };
 }
 
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
+
 function geminiRequest(apiKey: string, call: ProviderCall, method: "generateContent" | "streamGenerateContent") {
   const query = method === "streamGenerateContent" ? "?alt=sse" : "";
   return {
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
+    url: `${GEMINI_BASE_URL}/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
     // A chave vai no cabeçalho, não na query string, para não aparecer em log de proxy.
     headers: { "x-goog-api-key": apiKey },
     body: toGeminiBody(call.messages, call.temperature, call.maxTokens, call.upstreamParams, call),
@@ -214,7 +216,7 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
   const reader = new GeminiReader();
   const messages = postSse({ ...geminiRequest(apiKey, call, "streamGenerateContent"), fetchImpl, signal: call.signal });
   for await (const message of messages) {
-    const chunk = asRecord(JSON.parse(message.data));
+    const chunk = asRecord(parseSseJson("gemini", message.data));
     if (chunk.error) throw streamError("gemini", String(asRecord(chunk.error).message ?? ""));
     const text = reader.read(chunk);
     if (text.length > 0) yield tally.delta(text);
@@ -245,6 +247,7 @@ function unsupported(model: CatalogModel, options: RequestedOptions): string | n
 export function createGeminiProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "gemini",
+    server: serverOf(GEMINI_BASE_URL),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
     async complete(call: ProviderCall): Promise<CompletionResult> {
@@ -260,7 +263,7 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
         finishReason: finishWithTools(reader.finishReason ?? "stop", toolCalls.length > 0),
         promptTokens: reader.promptTokens,
-        completionTokens: reader.completionTokens ?? estimateOutputTokens(content, toolCalls),
+        ...outputTokens(reader.completionTokens, outputChars(content, toolCalls)),
         provider: "gemini",
         upstreamModel: call.model,
       };
