@@ -1,5 +1,5 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
-import { type FetchImpl, postJson, serverOf } from "./http.js";
+import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
 import { firstRejected } from "./support.js";
 
@@ -11,16 +11,21 @@ export function deepseekChatUrl(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
 }
 
-/** Até os parâmetros de ferramenta serem conferidos na documentação da DeepSeek, todos são recusados. */
-function unsupported(_model: CatalogModel, options: RequestedOptions): string | null {
+/**
+ * O raciocínio vem ligado por padrão na DeepSeek. Com ele, `temperature` não tem efeito e uma conversa com
+ * ferramentas exige devolver o `reasoning_content` de cada etapa, que o formato da OpenAI não carrega.
+ */
+function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
+  const thinking = asRecord(model.upstreamParams?.thinking).type !== "disabled";
   return firstRejected([
-    ["tools", options.tools !== undefined],
-    ["tool_choice", options.toolChoice !== undefined],
-    ["parallel_tool_calls", options.parallelToolCalls === false],
-    ["top_p", options.topP !== undefined],
-    ["stop", options.stop !== undefined],
+    ["temperature", options.temperature !== undefined && (thinking || model.acceptsTemperature === false)],
+    // strict só existe na base beta, com regras próprias para o schema.
+    ["tools", options.tools !== undefined && (thinking || options.tools.some((tool) => tool.strict === true))],
+    // Sem raciocínio, a DeepSeek ignora o valor e usa 1.
+    ["top_p", options.topP !== undefined && options.topP !== 1],
     ["seed", options.seed !== undefined],
-    ["response_format", options.responseFormat !== undefined],
+    ["parallel_tool_calls", options.parallelToolCalls === false],
+    ["response_format", options.responseFormat?.type === "json_schema"],
   ]);
 }
 

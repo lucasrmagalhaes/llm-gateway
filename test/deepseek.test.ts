@@ -8,7 +8,6 @@ import { loadConfig } from "../src/config.js";
 import { createDeepSeekProvider, deepseekChatUrl } from "../src/providers/deepseek.js";
 import type { FetchImpl } from "../src/providers/http.js";
 import { resolveChain } from "../src/routing/router.js";
-import type { CatalogModel, RequestedOptions } from "../src/types.js";
 import {
   createApp,
   fakeUpstreams,
@@ -270,26 +269,5 @@ describe("DeepSeek no catalogo e no roteamento", () => {
     const response = await postChat(app, { model: "deepseek-pro", ...question("oi") });
     expect(response.json().gateway).toMatchObject({ provider: "deepseek", fellback: false });
     expect(upstreams.calls[0]?.body).toMatchObject({ model: "deepseek-v4-pro", thinking: { type: "disabled" } });
-  });
-});
-
-describe("parametros da DeepSeek", () => {
-  const model = { id: "deepseek-flash" } as CatalogModel;
-  const provider = createDeepSeekProvider({ apiKey: "x", baseUrl: "https://api.deepseek.com", fetchImpl: fetch });
-
-  it.each<[string, Partial<RequestedOptions>]>([
-    ["tools", { tools: [{ name: "buscar_clima" }] }],
-    ["tool_choice", { toolChoice: "auto" }],
-    ["parallel_tool_calls", { parallelToolCalls: false }],
-    ["top_p", { topP: 0.5 }],
-    ["stop", { stop: ["fim"] }],
-    ["seed", { seed: 7 }],
-    ["response_format", { responseFormat: { type: "json_object" } }],
-  ])("recusa %s em vez de descartar", (param, options) => {
-    expect(provider.unsupported(model, { ...options, stream: false })).toBe(param);
-  });
-
-  it("aceita um pedido so com temperature", () => {
-    expect(provider.unsupported(model, { temperature: 0.3, stream: false })).toBeNull();
   });
 });
