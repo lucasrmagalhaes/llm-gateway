@@ -58,7 +58,7 @@ Um campo que o gateway não conhece também dá 400. Campos `null` e os valores 
 
 ## Ferramentas
 
-O ciclo é o da OpenAI, igual para os quatro provedores:
+O ciclo é o da OpenAI, igual para os cinco provedores:
 
 1. O pedido leva `tools`. A resposta vem com `finish_reason: "tool_calls"` e `message.tool_calls`. `content` é `null` se o modelo não escreveu texto.
 2. O cliente executa cada chamada e manda a conversa de novo, com a mensagem do assistente e uma mensagem `role: "tool"` para cada `tool_call_id`.

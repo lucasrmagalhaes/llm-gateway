@@ -20,8 +20,8 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 627, sem rede externa, com 97,4% de statements e 91,4% de branches cobertos |
-| Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming, e completa o ciclo de ferramentas nos quatro provedores simulados |
+| Testes | 659, sem rede externa, com 97,4% de statements e 91,5% de branches cobertos |
+| Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming, e completa o ciclo de ferramentas nos cinco provedores simulados |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga, avaliações com pisos de qualidade, `npm audit` e smoke test da demo com Docker Compose |
 | Avaliação | cache semântico em 120 pares rotulados e guardrails em 93 casos de injeção e 77 textos com e sem dado sensível, com intervalo de confiança e pisos que o CI cobra: [resultados](#resultados-das-avaliações) |
 | Demo | `make demo` (Docker) ou `npm run demo` (só Node), sem chave de provedor: [como](#demo-em-um-comando) |
@@ -220,7 +220,7 @@ npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 | --- | --- |
 | API | `POST /v1/chat/completions` e `GET /v1/models` no formato da OpenAI. Os extras vão no objeto `gateway` e nos cabeçalhos `x-gateway-*`. Erros seguem o formato `{ error: { message, type, code } }` |
 | Streaming | `stream: true` devolve Server-Sent Events no formato da OpenAI para os seis provedores, com cota, cache, guardrails e fallback |
-| Ferramentas | `tools`, `tool_choice` e `parallel_tool_calls` traduzidos para os quatro provedores, com e sem streaming |
+| Ferramentas | `tools`, `tool_choice` e `parallel_tool_calls` traduzidos para os cinco provedores, com e sem streaming |
 | Parâmetros | `top_p`, `stop`, `seed`, `response_format` e `temperature` são repassados ou recusados com `unsupported_parameter`. Nada é descartado em silêncio |
 | Fallback | Cada modelo tem uma cadeia de reserva. `auto` usa o primeiro provedor configurado e saudável. `x-gateway-fallback: off` desliga a cadeia. Um 400 do provedor volta ao cliente sem tentar outro |
 | Disjuntor | Por provedor. Abre após falhas seguidas (timeout, 429, 5xx), espera, deixa passar uma sonda e fecha se ela der certo. 401 e 403 não abrem o circuito |
@@ -265,7 +265,7 @@ console.log(await runner.finalContent());
 - **JSON inválido do modelo** chega ao cliente como veio, e não entra no cache.
 - **Dados pessoais.** No modo `redact`, a ferramenta recebe `[email]` no lugar do endereço. Para receber o dado real, use `GUARDRAIL_MODE=off`.
 
-Na DeepSeek as ferramentas ainda não são aceitas, então o `auto` pula para o próximo modelo da cadeia. A tabela de tradução, o que cada provedor não aceita e o que a documentação não confirma estão em [docs/FERRAMENTAS.md](docs/FERRAMENTAS.md).
+A tabela de tradução, o que cada provedor não aceita e o que a documentação não confirma estão em [docs/FERRAMENTAS.md](docs/FERRAMENTAS.md).
 
 ## Streaming
 
@@ -479,6 +479,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | Modelo | `deepseek-flash` no gateway e no provedor (servido pelo DeepSeek-V4.1-Flash) |
 | Preço de referência | US$ 0,30 de entrada e US$ 1,20 de saída por milhão de tokens. É o preço de pico (01:00-04:00 e 06:00-10:00 UTC, de segunda a sexta); fora do pico a DeepSeek cobra a metade. O gateway usa o de pico para a estimativa e a cota nunca ficarem abaixo da fatura |
 | Thinking | Desligado com `{"thinking": {"type": "disabled"}}`, também no streaming. Ligado, que é o padrão da DeepSeek, o modelo ignora `temperature` e gasta o limite de saída (256 por padrão) em raciocínio |
+| Parâmetros recusados | `top_p`, que ela ignora sem thinking, `seed`, `parallel_tool_calls: false`, `json_schema` e ferramentas com `strict: true` dão 400 `unsupported_parameter`. No `auto`, o pedido vai para o próximo modelo que os aceita |
 | Posição no `auto` | Primeira opção, para o roteamento tentar o barato primeiro. Também é reserva dos outros modelos, logo antes do mock |
 
 Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pulada sem chamada de rede, como os outros provedores sem chave, e pular provedor sem chave no `auto` não conta como fallback.
@@ -537,7 +538,7 @@ Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana 
 ## Testes e CI
 
 ```bash
-npm test               # 627 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
+npm test               # 659 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
@@ -551,10 +552,10 @@ O que está coberto:
 - **Roteamento com provedores falsos:** fallback após 503, 400 que não tenta outro provedor, 401 que não abre o disjuntor, sonda de `half_open`, timeout, devolução de orçamento e o comportamento em produção.
 - **Streaming:** tradução dos eventos de cada provedor, eventos partidos entre pedaços de rede, fallback antes do primeiro pedaço, falha e tempo esgotado no meio, redação de dado partido entre pedaços e desconexão do cliente antes e depois do primeiro pedaço.
 - **Compatibilidade:** o SDK oficial `openai` (7.69.0) faz chat, streaming, listagem de modelos e recebe os erros nas classes dele, contra o gateway local com o mock.
-- **Contrato dos adaptadores:** os quatro passam pela mesma bateria (`test/helpers/adapter-contract.ts`): argumentos partidos entre pedaços, duas ferramentas na mesma resposta, JSON inválido, `tool_choice`, histórico e recusa do que não tem suporte.
+- **Contrato dos adaptadores:** os cinco passam pela mesma bateria (`test/helpers/adapter-contract.ts`): argumentos partidos entre pedaços, duas ferramentas na mesma resposta, JSON inválido, `tool_choice`, histórico e recusa do que não tem suporte.
 - **Ferramentas:** ciclo completo com o SDK oficial em cada provedor simulado, fallback no meio da conversa, redação dos argumentos e cliente que desconecta no meio de uma chamada.
 - **Pedidos em voo:** uma chamada só para pedidos iguais, isolamento entre clientes, falha compartilhada e desconexão de um ou de todos.
-- **Unidade:** cache, cota, store, disjuntor, guardrails, configuração, catálogo, métricas no formato do Prometheus, adaptadores dos quatro provedores e Langfuse.
+- **Unidade:** cache, cota, store, disjuntor, guardrails, configuração, catálogo, métricas no formato do Prometheus, adaptadores dos cinco provedores e Langfuse.
 - **Observabilidade:** spans e métricas lidos de exportadores em memória do OpenTelemetry: hierarquia, `traceparent`, fallback, disjuntor aberto, cache, streaming, erros e conteúdo redigido. Um collector falso em 127.0.0.1 confere o envio OTLP ao collector e ao Langfuse, cada um com os seus cabeçalhos e o seu conteúdo, inclusive com outro SDK já registrado no processo, que não recebe nada. Também ficam cobertos o cliente que desiste em cada momento do pedido, um SDK com defeito, que não muda a resposta nem o roteamento, e as novas tentativas do envio ao Langfuse. E sem configuração, nenhum span nem métrica chega aos provedores globais.
 - **Reprodutibilidade:** os números publicados das avaliações, os pisos de `eval/floors.json`, os badges dos dois READMEs e todas as respostas de `docs/EXEMPLOS.md` são recalculados e comparados a cada execução.
 - **Documentação:** os links entre o README e os arquivos de `docs/` são conferidos, arquivo e título.
@@ -587,7 +588,7 @@ O CI (`.github/workflows/ci.yml`) não usa nenhum segredo e tem dois jobs:
 4. Avaliação de qualidade da resposta quando o fallback troca de modelo.
 5. Imagens na mensagem, traduzidas para cada provedor.
 
-Já feito: function calling nos quatro provedores, repasse de `top_p`, `stop`, `seed` e `response_format`, e junção de pedidos idênticos em voo.
+Já feito: function calling nos cinco provedores, repasse de `top_p`, `stop`, `seed` e `response_format`, e junção de pedidos idênticos em voo.
 
 ## Estrutura
 
