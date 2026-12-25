@@ -86,6 +86,8 @@ A tradução para cada provedor está em [FERRAMENTAS.md](FERRAMENTAS.md), e um 
 
 O cabeçalho de cache só restringe. Ele não liga um cache que a configuração desligou.
 
+**Pedidos idênticos ao mesmo tempo.** Dois pedidos da mesma chave de API que o cache exato trataria como iguais, com as mesmas reservas e o mesmo `stream`, dividem uma chamada ao provedor. O segundo recebe a mesma resposta, ou o mesmo erro, com `cache: "coalesced"`. Ele conta no limite por minuto e não gasta orçamento. `x-gateway-cache: off` e `semantic` desligam isso no pedido.
+
 ## Resposta
 
 O corpo segue o formato `chat.completion` da OpenAI, com um objeto a mais, `gateway`:
@@ -96,12 +98,12 @@ O corpo segue o formato `chat.completion` da OpenAI, com um objeto a mais, `gate
 | `requested_model` | O `model` do pedido |
 | `served_model` | Modelo do catálogo que atendeu. Também é o `model` da resposta |
 | `upstream_model` | Identificador do modelo no provedor |
-| `cache` | `miss`, `exact` ou `semantic` |
+| `cache` | `miss`, `exact`, `semantic` ou `coalesced`. O último é a resposta de um pedido idêntico que já estava em andamento |
 | `semantic_score` | Semelhança do acerto semântico, ou `null` |
 | `fellback` | `true` se a resposta não veio de onde o cliente pediu |
 | `attempts` | Uma entrada por modelo da cadeia, no formato `modelo:desfecho`. Desfechos: `ok`, `error`, `skipped_unconfigured`, `skipped_circuit_open`, `skipped_unsupported` |
-| `cost_usd` | Custo estimado cobrado da chave. Zero em acerto de cache |
-| `cost_saved_usd` | O que o acerto de cache evitou |
+| `cost_usd` | Custo estimado cobrado da chave. Zero em acerto de cache e em `coalesced` |
+| `cost_saved_usd` | O que o cache, ou a chamada dividida, evitou |
 | `latency_ms` | Tempo dentro do gateway |
 | `redactions` | Trechos redigidos pelos guardrails, na entrada e na saída |
 
@@ -163,13 +165,13 @@ Quem deve tentar de novo: 429 `rpm_exceeded` (no minuto seguinte) e 503. Os erro
 | --- | --- | --- |
 | `llm_gateway_requests_total` | counter | Pedidos de chat que passaram da autenticação e da validação do corpo |
 | `llm_gateway_errors_total` | counter | Pedidos que terminaram em erro, inclusive os recusados por cota ou guardrail e os streams interrompidos |
-| `llm_gateway_cache_requests_total{result}` | counter | Pedidos por resultado do cache: `exact`, `semantic` ou `miss` |
+| `llm_gateway_cache_requests_total{result}` | counter | Pedidos por resultado do cache: `exact`, `semantic`, `coalesced` ou `miss` |
 | `llm_gateway_fallbacks_total` | counter | Pedidos atendidos por um modelo de reserva |
 | `llm_gateway_quota_rejected_total` | counter | Pedidos recusados com 429 |
 | `llm_gateway_guardrail_blocked_total` | counter | Pedidos bloqueados pelos guardrails |
 | `llm_gateway_guardrail_redactions_total` | counter | Trechos redigidos |
 | `llm_gateway_cost_usd_total` | counter | Custo estimado cobrado |
-| `llm_gateway_cost_saved_usd_total` | counter | Custo estimado evitado pelo cache |
+| `llm_gateway_cost_saved_usd_total` | counter | Custo estimado evitado pelo cache e pelas chamadas divididas |
 | `llm_gateway_provider_calls_total{provider}` | counter | Chamadas a cada provedor |
 | `llm_gateway_provider_errors_total{provider}` | counter | Chamadas a cada provedor que falharam |
 | `llm_gateway_latency_ms` | histogram | Latência dos pedidos bem sucedidos, com limites de 5 a 5000 ms |

@@ -863,6 +863,143 @@ describe("telemetria", () => {
     expect(String(cached.attributes["gen_ai.output.messages"])).toContain("[email]");
     for (const span of h.spans()) expect(JSON.stringify(span.attributes)).not.toContain("ana@example.com");
   });
+
+  describe("pedidos juntados", () => {
+    const servers = (h: Harness, cache: string) =>
+      h.spans().filter((span) => isServer(span) && span.attributes["gateway.cache"] === cache);
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+    /** OpenAI simulada que segura a segunda parte do stream ate o teste liberar. */
+    function heldStream(ending: string[]) {
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetchImpl: typeof fetch = async (_input, init) => {
+        const encoder = new TextEncoder();
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            init?.signal?.addEventListener("abort", () => controller.error(new Error("abortado")), { once: true });
+            controller.enqueue(encoder.encode(sseData({ choices: [{ delta: { content: "comeco " } }] })));
+            await gate;
+            if (init?.signal?.aborted) return;
+            for (const frame of ending) controller.enqueue(encoder.encode(frame));
+            controller.close();
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      };
+      return { fetchImpl, release: () => release() };
+    }
+
+    /** Abre um stream por socket e resolve quando o primeiro texto chega. `ended` diz se a resposta terminou. */
+    async function openClient(port: number) {
+      const client = rawChat(port);
+      client.end(JSON.stringify(ask("gpt-6-luna", "oi", { stream: true })));
+      let body = "";
+      let finish: () => void = () => undefined;
+      const ended = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await new Promise<void>((resolve) => {
+        client.on("response", (response) => {
+          response.on("data", (chunk: Buffer) => {
+            body += chunk.toString("utf8");
+            if (body.includes("comeco")) resolve();
+          });
+          response.on("end", () => finish());
+          response.on("error", () => undefined);
+        });
+      });
+      return { leave: () => client.destroy(), ended, body: () => body };
+    }
+
+    it("sem stream, so um pedido tem tentativa e custo, e o outro aparece como coalesced", async () => {
+      let answer: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const upstreams = fakeUpstreams({
+        openai: async () => {
+          await gate;
+          return openAiReply("ok");
+        },
+      });
+      const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl });
+      const pending = [1, 2].map(() => postChat(app, ask("gpt-6-luna", "oi")));
+      await pause();
+      answer();
+      await Promise.all(pending);
+
+      expect(h.spans()).toHaveLength(3);
+      const [paid] = servers(h, "miss");
+      const [free] = servers(h, "coalesced");
+      const attempt = only(h.spans(), named("chat gpt-6-luna"));
+      expect(attempt.parentSpanContext?.spanId).toBe(paid?.spanContext().spanId);
+      expect(paid?.attributes["gateway.cost_usd"]).toBeGreaterThan(0);
+      expect(free?.attributes["gateway.cost_usd"]).toBe(0);
+      expect(free?.attributes["gateway.cost_saved_usd"]).toBe(paid?.attributes["gateway.cost_usd"]);
+    });
+
+    it("quem abriu o stream sai: o span dele fecha como client_closed com o custo da chamada inteira", async () => {
+      const upstream = heldStream(openAiSse(["fim"]));
+      const { app, h } = await setup({ OPENAI_API_KEY: "a", GUARDRAIL_MODE: "off" }, { fetchImpl: upstream.fetchImpl });
+      const port = await listen(app);
+      const leader = await openClient(port);
+      const follower = await openClient(port);
+      leader.leave();
+      await pause();
+      upstream.release();
+      await follower.ended;
+      expect(follower.body()).toContain("[DONE]");
+
+      await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(3);
+      const [paid] = servers(h, "miss");
+      const [free] = servers(h, "coalesced");
+      expect(paid?.attributes).toMatchObject({ "error.type": "client_closed", "http.response.status_code": 200 });
+      expect(paid?.attributes["gateway.cost_usd"]).toBeGreaterThan(0);
+      expect(paid?.status.code).toBe(SpanStatusCode.UNSET);
+      expect(free?.attributes).toMatchObject({ "gateway.cost_usd": 0, "http.response.status_code": 200 });
+      expect(free?.attributes).not.toHaveProperty("error.type");
+      // A chamada ao provedor foi ate o fim por causa de quem ficou.
+      const attempt = only(h.spans(), named("chat gpt-6-luna"));
+      expect(attempt.attributes["gateway.attempt.outcome"]).toBe("ok");
+    });
+
+    it("quem pegou carona sai: so o span dele fecha como client_closed", async () => {
+      const upstream = heldStream(openAiSse(["fim"]));
+      const { app, h } = await setup({ OPENAI_API_KEY: "a", GUARDRAIL_MODE: "off" }, { fetchImpl: upstream.fetchImpl });
+      const port = await listen(app);
+      const leader = await openClient(port);
+      const follower = await openClient(port);
+      follower.leave();
+      await expect.poll(() => servers(h, "coalesced").length, { timeout: 2000 }).toBe(1);
+      upstream.release();
+      await leader.ended;
+
+      await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(3);
+      const [free] = servers(h, "coalesced");
+      expect(free?.attributes).toMatchObject({ "error.type": "client_closed", "gateway.cost_usd": 0 });
+      expect(servers(h, "miss")[0]?.attributes).not.toHaveProperty("error.type");
+    });
+
+    it("falha do provedor no meio marca os dois pedidos, com custo so no que fez a chamada", async () => {
+      const upstream = heldStream([sseData({ error: { message: "caiu" } })]);
+      const { app, h } = await setup({ OPENAI_API_KEY: "a", GUARDRAIL_MODE: "off" }, { fetchImpl: upstream.fetchImpl });
+      const port = await listen(app);
+      const clients = [await openClient(port), await openClient(port)];
+      upstream.release();
+      await Promise.all(clients.map((client) => client.ended));
+
+      await expect.poll(() => h.spans().length, { timeout: 2000 }).toBe(3);
+      for (const span of [...servers(h, "miss"), ...servers(h, "coalesced")]) {
+        expect(span.attributes["error.type"]).toBe("upstream_stream_error");
+        expect(span.status.code).toBe(SpanStatusCode.ERROR);
+      }
+      expect(servers(h, "coalesced")[0]?.attributes["gateway.cost_usd"]).toBe(0);
+      expect(servers(h, "miss")[0]?.attributes["gateway.cost_usd"]).toBeGreaterThan(0);
+    });
+  });
 });
 
 describe("telemetria desligada", () => {

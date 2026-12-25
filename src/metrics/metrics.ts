@@ -78,6 +78,8 @@ export interface StatsSnapshot {
   cache: {
     exactHits: number;
     semanticHits: number;
+    /** Pedidos que dividiram a chamada de outro idêntico, já em andamento. Não entram em hitRate. */
+    coalesced: number;
     misses: number;
     hitRate: number | null;
   };
@@ -112,6 +114,7 @@ export class Metrics {
   errors = 0;
   exactHits = 0;
   semanticHits = 0;
+  coalesced = 0;
   misses = 0;
   fallbacks = 0;
   quotaRejects = 0;
@@ -154,6 +157,7 @@ export class Metrics {
     }
     if (event.cache === "exact") this.exactHits += 1;
     else if (event.cache === "semantic") this.semanticHits += 1;
+    else if (event.cache === "coalesced") this.coalesced += 1;
     else this.misses += 1;
     if (event.fellback) this.fallbacks += 1;
     this.costNano += event.costNano;
@@ -178,6 +182,7 @@ export class Metrics {
     }
 
     if (event.cache !== "miss") {
+      if (!event.ok) return;
       const provider = this.bucket(event.provider || "cache");
       provider.cacheServes += 1;
       provider.savedNano += event.savedNano;
@@ -201,6 +206,7 @@ export class Metrics {
     this.errors = 0;
     this.exactHits = 0;
     this.semanticHits = 0;
+    this.coalesced = 0;
     this.misses = 0;
     this.fallbacks = 0;
     this.quotaRejects = 0;
@@ -244,6 +250,7 @@ export class Metrics {
       cache: {
         exactHits: this.exactHits,
         semanticHits: this.semanticHits,
+        coalesced: this.coalesced,
         misses: this.misses,
         hitRate: this.requests === 0 ? null : hits / this.requests,
       },
@@ -298,6 +305,7 @@ export class Metrics {
     metric("counter", "llm_gateway_cache_requests_total", "Pedidos por resultado do cache", [
       ['{result="exact"}', this.exactHits],
       ['{result="semantic"}', this.semanticHits],
+      ['{result="coalesced"}', this.coalesced],
       ['{result="miss"}', this.misses],
     ]);
     counter("llm_gateway_fallbacks_total", "Pedidos atendidos por um provedor de reserva", this.fallbacks);
