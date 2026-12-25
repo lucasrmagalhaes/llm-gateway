@@ -645,7 +645,7 @@ class LiveStream {
         toolCalls: tools.toolCalls.length > 0 ? tools.toolCalls : undefined,
         finishReason: tools.finishReason,
         promptTokens: done?.promptTokens ?? estimatePromptTokens(prepared.messages, prepared.route.options.tools),
-        completionTokens: done?.completionTokens ?? outputChars(this.raw, this.toolCalls),
+        completionTokens: done?.completionTokens ?? this.partialTokens(),
         provider: routed.provider,
         upstreamModel: done?.upstreamModel ?? model.upstreamModel,
       };
