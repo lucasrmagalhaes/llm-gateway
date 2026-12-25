@@ -1,6 +1,6 @@
 import type { ChatMessage, CompletionResult, Provider, ProviderCall, StreamCall, StreamEvent } from "../types.js";
-import { asRecord, type FetchImpl, postJson } from "./http.js";
-import { postSse, StreamTally, streamError } from "./sse.js";
+import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
+import { outputTokens, parseSseJson, postSse, StreamTally, streamError } from "./sse.js";
 
 export function toGeminiBody(
   messages: ChatMessage[],
@@ -28,10 +28,12 @@ export function toGeminiBody(
   };
 }
 
+const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
+
 function geminiRequest(apiKey: string, call: ProviderCall, method: "generateContent" | "streamGenerateContent") {
   const query = method === "streamGenerateContent" ? "?alt=sse" : "";
   return {
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
+    url: `${GEMINI_BASE_URL}/v1beta/models/${encodeURIComponent(call.model)}:${method}${query}`,
     // A chave vai no cabeçalho, não na query string, para não aparecer em log de proxy.
     headers: { "x-goog-api-key": apiKey },
     body: toGeminiBody(call.messages, call.temperature, call.maxTokens, call.upstreamParams),
@@ -53,7 +55,7 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
   const tally = new StreamTally(call.model);
   const messages = postSse({ ...geminiRequest(apiKey, call, "streamGenerateContent"), fetchImpl, signal: call.signal });
   for await (const message of messages) {
-    const chunk = asRecord(JSON.parse(message.data));
+    const chunk = asRecord(parseSseJson("gemini", message.data));
     if (chunk.error) throw streamError("gemini", String(asRecord(chunk.error).message ?? ""));
     const usage = asRecord(chunk.usageMetadata);
     if (typeof usage.promptTokenCount === "number") tally.promptTokens = usage.promptTokenCount;
@@ -69,6 +71,7 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
 export function createGeminiProvider(options: { apiKey: string; fetchImpl: FetchImpl }): Provider {
   return {
     name: "gemini",
+    server: serverOf(GEMINI_BASE_URL),
     isConfigured: () => options.apiKey.length > 0,
     unsupported: () => null,
     async complete(call: ProviderCall): Promise<CompletionResult> {
@@ -85,10 +88,7 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
         content: text,
         finishReason: finish,
         promptTokens: typeof usage.promptTokenCount === "number" ? usage.promptTokenCount : 0,
-        completionTokens:
-          typeof usage.candidatesTokenCount === "number"
-            ? usage.candidatesTokenCount
-            : Math.max(1, Math.ceil(text.length / 4)),
+        ...outputTokens(usage.candidatesTokenCount, text.length),
         provider: "gemini",
         upstreamModel: call.model,
       };
