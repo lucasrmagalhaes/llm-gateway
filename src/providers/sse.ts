@@ -183,10 +183,10 @@ export function outputTokens(
   return { completionTokens: Math.max(1, Math.ceil(chars / 4)), completionTokensEstimated: true };
 }
 
-export function streamError(provider: string, message: string): ProviderError {
+export function streamError(provider: string, message: string, tripCircuit = true): ProviderError {
   return new ProviderError(message || `O provedor ${provider} interrompeu o stream.`, {
     retryable: true,
-    tripCircuit: true,
+    tripCircuit,
     statusCode: 502,
     provider,
     errorType: "stream_error",
