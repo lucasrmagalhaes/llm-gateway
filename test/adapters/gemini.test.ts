@@ -178,7 +178,7 @@ describe("Gemini: particularidades", () => {
     const finishMessage = "chamada invalida";
     await expect(stream(response([], { finishReason, finishMessage }))).rejects.toMatchObject({
       ...failure,
-      message: finishMessage,
+      message: `O Gemini parou com ${finishReason}.`,
     });
   });
 
@@ -199,8 +199,12 @@ describe("Gemini: particularidades", () => {
   it("recusa amostragem so nos modelos que nao aceitam, e nome que nao comeca por letra ou _", () => {
     const provider = create(async () => jsonResponse({}));
     const older: CatalogModel = { ...model, acceptsTemperature: undefined };
-    expect(provider.unsupported(model, { stream: false, temperature: 0 })).toBe("temperature");
-    expect(provider.unsupported(older, { stream: false, temperature: 0, topP: 0.5 })).toBeNull();
+    expect(provider.unsupported(model, { stream: false, topP: 0.5 })).toBe("top_p");
+    expect(provider.unsupported(model, { stream: false, temperature: 0 })).toBeNull();
+    expect(provider.ignored(model, { stream: false, temperature: 0 })).toEqual(["temperature"]);
+    const sampling = { stream: false, temperature: 0, topP: 0.5 };
+    expect(provider.unsupported(older, sampling)).toBeNull();
+    expect(provider.ignored(older, sampling)).toEqual([]);
     for (const name of ["1clima", "-clima"]) {
       expect(provider.unsupported(model, { stream: false, tools: [WEATHER, { name }] })).toBe("tools");
     }

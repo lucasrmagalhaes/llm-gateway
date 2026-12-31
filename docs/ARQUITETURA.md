@@ -127,7 +127,7 @@ Pontos que o diagrama não mostra:
 - **A ordem importa.** O limite por minuto vem antes dos guardrails para um cliente abusivo não gastar CPU com regex. Os guardrails vêm antes do cache para o texto redigido ser o que entra na chave e o que é guardado. O cache vem antes da reserva porque um acerto não custa nada.
 - **Pedidos idênticos dividem o trecho entre o cache e a gravação.** O segundo pedido da mesma chave espera o resultado do primeiro e não faz reserva. O limite por minuto e os guardrails de entrada valem para cada um.
 - **Parâmetro sem suporte** é conferido depois dos guardrails e antes do cache, contra o modelo pedido. A regra está em [FERRAMENTAS.md](FERRAMENTAS.md#parâmetro-sem-suporte).
-- **Se o roteador falhar, a reserva é devolvida inteira** e o erro sobe para `app.ts`, que o traduz para JSON.
+- **Se o roteador falhar, a reserva é devolvida**, menos o que o provedor informou ter gasto antes de falhar, e o erro sobe para `app.ts`, que o traduz para JSON.
 - **Métricas, spans e Langfuse** são registrados nos dois desfechos. O span do pedido nasce antes da leitura do corpo, e o roteador avisa a telemetria de cada tentativa, que vira um span filho. O envio ao Langfuse e aos collectors não bloqueia a resposta, e um erro nele não chega ao cliente. Detalhes em [OBSERVABILIDADE.md](OBSERVABILIDADE.md).
 
 ## Roteamento e classificação de erros

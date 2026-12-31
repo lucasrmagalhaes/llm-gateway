@@ -16,7 +16,7 @@ import { outputChars } from "../util/tokens.js";
 import { restoreThinking, savedThinking, ThinkingCollector, thinkingState } from "./anthropic-thinking.js";
 import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
-import { firstRejected } from "./support.js";
+import { firstRejected, ignoredTemperature } from "./support.js";
 
 type AnthropicBlock =
   | { type: "text"; text: string }
@@ -148,18 +148,20 @@ function anthropicOptions(call: ProviderCall): Record<string, unknown> {
 }
 
 function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
-  const { temperature, toolChoice, responseFormat } = options;
-  const noSampling = model.acceptsTemperature === false || hasAlwaysOnThinking(model.upstreamModel);
+  const { toolChoice, responseFormat } = options;
   const forcesTool = toolChoice === "required" || typeof toolChoice === "object";
   return firstRejected([
-    // 1 é o padrão da API, então não mandar o campo dá no mesmo.
-    ["temperature", temperature !== undefined && temperature !== 1 && noSampling],
     ["top_p", options.topP !== undefined],
     ["seed", options.seed !== undefined],
     // json_schema sem schema equivale a json_object, que a Anthropic não tem.
     ["response_format", responseFormat !== undefined && !("schema" in responseFormat && responseFormat.schema)],
     ["tool_choice", forcesTool && NO_FORCED_TOOL.test(model.upstreamModel)],
   ]);
+}
+
+function ignored(model: CatalogModel, options: RequestedOptions): string[] {
+  // 1 é o padrão da API e o único valor que ela aceita nesses modelos, então não mandar o campo dá no mesmo.
+  return options.temperature === 1 ? [] : ignoredTemperature(model, options, hasAlwaysOnThinking(model.upstreamModel));
 }
 
 function finishReason(value: unknown): FinishReason {
@@ -328,6 +330,7 @@ export function createAnthropicProvider(options: { apiKey: string; fetchImpl: Fe
     server: serverOf(ANTHROPIC_URL),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
+    ignored,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const { request, prefix } = anthropicRequest(options.apiKey, call, false);
       const payload = await postJson({ ...request, fetchImpl: options.fetchImpl });

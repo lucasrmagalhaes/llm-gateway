@@ -8,9 +8,12 @@ import {
   jsonResponse,
   openAiReply,
   postChat,
+  sseData,
+  sseResponse,
   upstreamError,
 } from "./helpers/app.js";
 
+const KEYS = JSON.stringify([{ id: "k", key: DEMO_KEY, userId: "ana", dailyBudgetUsd: 1, rpm: 60 }]);
 const question = (content: string) => ({ messages: [{ role: "user", content }] });
 
 describe("roteamento com provedores falsos", () => {
@@ -71,6 +74,68 @@ describe("roteamento com provedores falsos", () => {
         { role: "system", content: "seja breve" },
         { role: "user", content: "oi" },
       ],
+    });
+  });
+
+  describe("falha do Gemini depois de gerar", () => {
+    /** O texto do provedor pode repetir a chamada que o modelo escreveu, com dado pessoal. */
+    const failed = {
+      candidates: [
+        {
+          finishReason: "MALFORMED_FUNCTION_CALL",
+          finishMessage: "Malformed function call: call:enviar{email:ana@example.com, cpf:123.456.789-00}",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 100, thoughtsTokenCount: 300 },
+    };
+    // 1000 tokens a 0,30 e 400 a 2,50 por milhao.
+    const failedUsd = 0.0013;
+
+    it.each([false, true])("com stream %s, nao repete o texto do provedor e cobra os tokens gastos", async (stream) => {
+      const upstreams = fakeUpstreams({
+        gemini: () => (stream ? sseResponse([sseData(failed)]) : jsonResponse(failed)),
+      });
+      const app = track(
+        await createApp({ GEMINI_API_KEY: "a", NODE_ENV: "production", GATEWAY_KEYS: KEYS }, { ...upstreams }),
+      );
+      const response = await postChat(app, { model: "gemini-3.5-flash-lite", stream, ...question("oi") });
+      expect(response.statusCode).toBe(503);
+      expect(response.body).toContain("MALFORMED_FUNCTION_CALL");
+      expect(response.body).not.toMatch(/ana@example|123\.456|call:enviar/);
+      expect((await budget(app)).spentUsd).toBeCloseTo(failedUsd, 9);
+      const stats = (await app.inject({ method: "GET", url: "/v1/gateway/stats" })).json();
+      expect(stats.cost.usd).toBeCloseTo(failedUsd, 9);
+      expect(stats.providers.gemini.costUsd).toBeCloseTo(failedUsd, 9);
+    });
+
+    it.each([false, true])("com stream %s, soma a tentativa que falhou ao custo da reserva", async (stream) => {
+      const reply = { model: "upstream", usage: { prompt_tokens: 1000, completion_tokens: 500 } };
+      const upstreams = fakeUpstreams({
+        gemini: () => (stream ? sseResponse([sseData(failed)]) : jsonResponse(failed)),
+        openai: () =>
+          stream
+            ? sseResponse([sseData({ ...reply, choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] })])
+            : openAiReply("ok", reply.usage),
+      });
+      const app = track(await createApp({ GEMINI_API_KEY: "a", OPENAI_API_KEY: "b" }, { ...upstreams }));
+      const response = await postChat(app, { model: "gemini-3.5-flash-lite", stream, ...question("oi") });
+      expect(response.statusCode).toBe(200);
+      const total = failedUsd + 0.00035;
+      expect((await budget(app)).spentUsd).toBeCloseTo(total, 9);
+      const stats = (await app.inject({ method: "GET", url: "/v1/gateway/stats" })).json();
+      expect(stats.cost.usd).toBeCloseTo(total, 9);
+      expect(stats.providers.gemini.costUsd).toBeCloseTo(failedUsd, 9);
+      expect(stats.providers.openai.costUsd).toBeCloseTo(0.00035, 9);
+    });
+
+    it("num stream que ja tinha comecado, cobra o uso informado e nao a estimativa", async () => {
+      const started = { candidates: [{ content: { parts: [{ text: "um comeco de resposta" }] } }] };
+      const upstreams = fakeUpstreams({ gemini: () => sseResponse([sseData(started), sseData(failed)]) });
+      const app = track(await createApp({ GEMINI_API_KEY: "a" }, { ...upstreams }));
+      const response = await postChat(app, { model: "gemini-3.5-flash-lite", stream: true, ...question("oi") });
+      expect(response.body).toContain("upstream_stream_error");
+      expect(response.body).not.toMatch(/ana@example|123\.456/);
+      expect((await budget(app)).spentUsd).toBeCloseTo(failedUsd, 9);
     });
   });
 

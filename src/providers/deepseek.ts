@@ -1,7 +1,7 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
 import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
-import { firstRejected } from "./support.js";
+import { firstRejected, ignoredTemperature } from "./support.js";
 
 /**
  * DeepSeek fala o formato de chat da OpenAI. A base oficial é https://api.deepseek.com,
@@ -15,12 +15,17 @@ export function deepseekChatUrl(baseUrl: string): string {
  * O raciocínio vem ligado por padrão na DeepSeek. Com ele, `temperature` não tem efeito e uma conversa com
  * ferramentas exige devolver o `reasoning_content` de cada etapa, que o formato da OpenAI não carrega.
  */
+function usesThinking(model: CatalogModel): boolean {
+  return asRecord(model.upstreamParams?.thinking).type !== "disabled";
+}
+
 function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
-  const thinking = asRecord(model.upstreamParams?.thinking).type !== "disabled";
   return firstRejected([
-    ["temperature", options.temperature !== undefined && (thinking || model.acceptsTemperature === false)],
     // strict só existe na base beta, com regras próprias para o schema.
-    ["tools", options.tools !== undefined && (thinking || options.tools.some((tool) => tool.strict === true))],
+    [
+      "tools",
+      options.tools !== undefined && (usesThinking(model) || options.tools.some((tool) => tool.strict === true)),
+    ],
     // Sem raciocínio, a DeepSeek ignora o valor e usa 1.
     ["top_p", options.topP !== undefined && options.topP !== 1],
     ["seed", options.seed !== undefined],
@@ -36,6 +41,7 @@ export function createDeepSeekProvider(options: { apiKey: string; baseUrl: strin
     server: serverOf(url),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
+    ignored: (model, requested) => ignoredTemperature(model, requested, usesThinking(model)),
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         url,

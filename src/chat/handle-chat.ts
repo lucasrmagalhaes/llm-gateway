@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { type CacheHit, type CacheLookup, exactCacheKey, type ResponseCache } from "../cache/cache.js";
 import type { Catalog } from "../catalog.js";
 import type { AppConfig } from "../config.js";
-import { GatewayError } from "../errors.js";
+import { GatewayError, ProviderError } from "../errors.js";
 import {
   addCounts,
   type Guardrails,
@@ -21,6 +21,8 @@ import {
   assertSupported,
   completeWithFallback,
   effectiveMaxTokens,
+  failedCostNano,
+  ignoredParameters,
   type RouteOptions,
   resolveChain,
   type StreamRoute,
@@ -112,6 +114,8 @@ export interface Outcome {
   savedNano: number;
   fellback: boolean;
   attempts: Attempt[];
+  /** Parâmetros que o modelo que atendeu não usou. */
+  ignored: string[];
   redactions: number;
   redactionTypes: RedactionCounts;
   latencyMs: number;
@@ -154,6 +158,13 @@ function estimateUsd({ chain, providers, messages, maxTokens, options, requested
   );
 }
 
+/** Pedido que nenhum provedor atendeu. A reserva volta, menos o que alguma tentativa já gastou. */
+async function settleFailure(deps: ChatDeps, reservation: Reservation, error: unknown): Promise<void> {
+  const spentNano = error instanceof GatewayError ? failedCostNano(error.attempts) : 0;
+  if (spentNano > 0) await deps.budget.adjust(reservation, nanoToUsd(spentNano));
+  else await deps.budget.refund(reservation);
+}
+
 function modelCostNano(model: CatalogModel, promptTokens: number, completionTokens: number): number {
   return costNano(model.inputPerMillion, model.outputPerMillion, promptTokens, completionTokens);
 }
@@ -167,7 +178,7 @@ async function prepare(
   trace: RequestTrace,
 ): Promise<Prepared> {
   const rpm = await deps.budget.assertRpm(apiKey);
-  const inspected = deps.guardrails.inspectInput(request.messages);
+  const inspected = deps.guardrails.inspectInput(request.messages, request.options);
   const temperature = request.temperature ?? 0;
   const maxTokens = request.maxTokens ?? deps.config.defaultMaxTokens;
   const flags = cacheFlags(headers.cache, deps.config);
@@ -183,7 +194,7 @@ async function prepare(
       "providers_unavailable",
     );
   }
-  const { options } = request;
+  const { options } = inspected;
   const route: RouteOptions = {
     requested,
     chain,
@@ -267,6 +278,7 @@ function hitOutcome(hit: CacheHit, prepared: Prepared, started: number): Outcome
     ),
     fellback: false,
     attempts: [],
+    ignored: ignoredParameters(prepared.route, hit.stored.modelId),
     redactions: prepared.redactions,
     redactionTypes: prepared.redactionTypes,
     latencyMs: Math.max(0, performance.now() - started),
@@ -330,7 +342,7 @@ function recordRejection(deps: ChatDeps, error: unknown, redactions: number, sta
     latencyMs: Math.max(0, performance.now() - started),
     provider: "none",
     cache: "miss",
-    costNano: 0,
+    costNano: failedCostNano(error.attempts),
     savedNano: 0,
     fellback: false,
     redactions,
@@ -396,7 +408,8 @@ async function answer(
       toolCalls: tools.toolCalls.length > 0 ? tools.toolCalls : undefined,
       finishReason: tools.finishReason,
     };
-    const actualNano = modelCostNano(routed.model, result.promptTokens, result.completionTokens);
+    const actualNano =
+      modelCostNano(routed.model, result.promptTokens, result.completionTokens) + failedCostNano(routed.attempts);
     await deps.budget.adjust(reservation, nanoToUsd(actualNano));
     if (prepared.cacheEnabled && isCacheable(result, routed.fellback)) {
       await deps.cache.save(prepared.lookup, routed.model, result);
@@ -409,12 +422,13 @@ async function answer(
       savedNano: 0,
       fellback: routed.fellback,
       attempts: routed.attempts,
+      ignored: ignoredParameters(route, routed.model.id),
       redactions: prepared.redactions + output.redactions + tools.redactions,
       redactionTypes,
       latencyMs: Math.max(0, performance.now() - started),
     };
   } catch (error) {
-    await deps.budget.refund(reservation);
+    await settleFailure(deps, reservation, error);
     throw error;
   }
 }
@@ -461,7 +475,7 @@ export async function handleChat(
     return {
       body,
       headers: {
-        ...baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
+        ...baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm, outcome.ignored),
         "x-gateway-cost-usd": String(nanoToUsd(outcome.costNano)),
         "x-gateway-cost-saved-usd": String(nanoToUsd(outcome.savedNano)),
         "x-gateway-latency-ms": String(outcome.latencyMs),
@@ -513,13 +527,14 @@ export async function handleChatStream(
       await deps.callState.remember(apiKey.id, outcome.result.toolCalls);
       recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
       return {
-        headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
+        headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm, outcome.ignored),
         frames: cachedFrames(request, outcome),
       };
     }
     const { live } = opened;
+    const ignored = ignoredParameters(prepared.route, live.modelId);
     return {
-      headers: baseHeaders(live.provider, leader ? "miss" : "coalesced", prepared.rpm),
+      headers: baseHeaders(live.provider, leader ? "miss" : "coalesced", prepared.rpm, ignored),
       frames: liveFrames(live, request, disconnect, leader ? (outcome) => outcome : followStream(context, live)),
     };
   } catch (error) {
@@ -552,7 +567,7 @@ async function openStream(context: StreamContext, signal: AbortSignal, release: 
     try {
       routed = await streamWithFallback({ ...prepared.route, signal });
     } catch (error) {
-      await deps.budget.refund(reservation);
+      await settleFailure(deps, reservation, error);
       throw error;
     }
     const ttftMs = Math.max(0, performance.now() - started);
@@ -682,7 +697,7 @@ class LiveStream {
 
   /**
    * Stream interrompido, pelo provedor ou pelos clientes. O provedor cobra o que já gerou,
-   * então a reserva é ajustada para uma estimativa do parcial em vez de ser devolvida inteira.
+   * então a reserva é ajustada para o uso informado, ou uma estimativa do parcial, em vez de ser devolvida inteira.
    */
   private async settleInterrupted(cause: unknown): Promise<void> {
     const { deps, prepared, reservation, routed, trace, disconnect, started } = this.context;
@@ -691,8 +706,11 @@ class LiveStream {
     let partialNano = 0;
     try {
       await routed.events.return(undefined);
-      const promptTokens = estimatePromptTokens(prepared.messages, prepared.route.options.tools);
-      partialNano = modelCostNano(routed.model, promptTokens, this.partialTokens());
+      const { promptTokens, completionTokens } = (cause instanceof ProviderError && cause.usage) || {
+        promptTokens: estimatePromptTokens(prepared.messages, prepared.route.options.tools),
+        completionTokens: this.partialTokens(),
+      };
+      partialNano = modelCostNano(routed.model, promptTokens, completionTokens) + failedCostNano(routed.attempts);
       await deps.budget.adjust(reservation, nanoToUsd(partialNano));
       deps.metrics.record({
         ok: false,
@@ -707,7 +725,7 @@ class LiveStream {
         attempts: routed.attempts,
         model: routed.model.id,
         promptTokens,
-        completionTokens: this.partialTokens(),
+        completionTokens,
         ttftMs: this.context.ttftMs,
       });
     } finally {
@@ -809,7 +827,8 @@ class LiveStream {
       provider: routed.provider,
       upstreamModel: done?.upstreamModel ?? model.upstreamModel,
     };
-    const actualNano = modelCostNano(model, result.promptTokens, result.completionTokens);
+    const actualNano =
+      modelCostNano(model, result.promptTokens, result.completionTokens) + failedCostNano(routed.attempts);
     await deps.budget.adjust(reservation, nanoToUsd(actualNano));
     if (prepared.cacheEnabled && isCacheable(result, routed.fellback)) {
       await deps.cache.save(prepared.lookup, model, result);
@@ -822,6 +841,7 @@ class LiveStream {
       savedNano: 0,
       fellback: routed.fellback,
       attempts: routed.attempts,
+      ignored: ignoredParameters(prepared.route, model.id),
       redactions: this.redactions,
       redactionTypes: this.redactionTypes,
       latencyMs: Math.max(0, performance.now() - started),
@@ -886,12 +906,13 @@ function toolCallDeltas(calls: ToolCall[] = []): Array<Record<string, unknown>> 
   return calls.map((call, index) => ({ tool_calls: [{ index, ...openAIToolCall(call) }] }));
 }
 
-function baseHeaders(provider: string, cache: CacheKind, rpm: RateInfo): Record<string, string> {
+function baseHeaders(provider: string, cache: CacheKind, rpm: RateInfo, ignored: string[]): Record<string, string> {
   return {
     "x-gateway-provider": provider,
     "x-gateway-cache": cache,
     "x-ratelimit-limit-requests": String(rpm.limit),
     "x-ratelimit-remaining-requests": String(rpm.remaining),
+    ...(ignored.length > 0 && { "x-gateway-ignored-parameters": ignored.join(", ") }),
   };
 }
 
@@ -913,6 +934,7 @@ function gatewayBody(request: ChatRequest, outcome: Outcome): Record<string, unk
     semantic_score: outcome.score ?? null,
     fellback: outcome.fellback,
     attempts: outcome.attempts.map((attempt) => `${attempt.modelId}:${attempt.outcome}`),
+    ...(outcome.ignored.length > 0 && { ignored_parameters: outcome.ignored }),
     cost_usd: nanoToUsd(outcome.costNano),
     cost_saved_usd: nanoToUsd(outcome.savedNano),
     latency_ms: outcome.latencyMs,

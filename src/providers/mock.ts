@@ -14,7 +14,7 @@ import type {
 import { estimatePromptTokens, outputChars } from "../util/tokens.js";
 import { asRecord } from "./http.js";
 import { finishWithTools, outputTokens } from "./sse.js";
-import { firstRejected } from "./support.js";
+import { firstRejected, ignoredTemperature } from "./support.js";
 
 function sleep(ms: number): Promise<void> {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
@@ -86,6 +86,7 @@ export function createMockProvider(latencyMs: number): Provider {
     name: "mock",
     isConfigured: () => true,
     unsupported,
+    ignored: ignoredTemperature,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       await sleep(latencyMs);
       const { content, toolCalls, completionTokens } = mockReply(call);
