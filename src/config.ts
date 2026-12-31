@@ -75,14 +75,20 @@ interface NumberRule {
   integer?: boolean;
 }
 
+/**
+ * Number() também lê 0x10 como 16 e 1e5 como 100000. Quem escreve isso num limite merece um erro, e não um palpite.
+ * O que não é decimal vira NaN.
+ */
+function parseDecimal(raw: string, integer: boolean): number {
+  const text = raw.trim();
+  return (integer ? /^\d+$/ : /^\d*\.?\d+$/).test(text) ? Number(text) : Number.NaN;
+}
+
 function readNumber(env: NodeJS.ProcessEnv, name: string, fallback: number, rule: NumberRule): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
-  const text = raw.trim();
   const integer = rule.integer ?? true;
-  // Number() também lê 0x10 como 16 e 1e5 como 100000. Quem escreve isso num limite merece um erro, e não um palpite.
-  const decimal = integer ? /^\d+$/ : /^\d*\.?\d+$/;
-  const parsed = decimal.test(text) ? Number(text) : Number.NaN;
+  const parsed = parseDecimal(raw, integer);
   const max = rule.max ?? Number.MAX_SAFE_INTEGER;
   if (!Number.isFinite(parsed) || parsed < rule.min || parsed > max) {
     const kind = integer ? "um inteiro decimal" : "um numero decimal";
@@ -148,8 +154,8 @@ function parseOtelLogLevel(raw: string | undefined): string {
 const DEFAULT_METRIC_INTERVAL_MS = 60_000;
 
 function parseMetricInterval(raw: string | undefined): number {
-  const value = Number(raw?.trim() || DEFAULT_METRIC_INTERVAL_MS);
-  return Number.isInteger(value) && value >= 100 ? value : DEFAULT_METRIC_INTERVAL_MS;
+  const value = parseDecimal(raw ?? "", true);
+  return value >= 100 ? value : DEFAULT_METRIC_INTERVAL_MS;
 }
 
 function otelFlag(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -294,8 +300,10 @@ export function configWarnings(config: AppConfig, env: NodeJS.ProcessEnv = proce
     );
   }
   const interval = read(env, "OTEL_METRIC_EXPORT_INTERVAL", "");
-  if (interval && Number(interval) !== config.otelMetricExportIntervalMs) {
-    warnings.add(`OTEL_METRIC_EXPORT_INTERVAL=${interval} precisa ser um inteiro a partir de 100. Usando 60000.`);
+  if (interval && parseDecimal(interval, true) !== config.otelMetricExportIntervalMs) {
+    warnings.add(
+      `OTEL_METRIC_EXPORT_INTERVAL=${interval} precisa ser um inteiro decimal a partir de 100. Usando 60000.`,
+    );
   }
   if (config.langfusePublicKey || config.langfuseSecretKey || config.langfuseProjectId) {
     const otlp = config.langfuseExport === "otlp";
@@ -336,6 +344,22 @@ export function keyId(secret: string): string {
   return createHash("sha256").update(secret).digest("hex").slice(0, 16);
 }
 
+/** No JSON o valor pode ser número ou texto. O texto segue a mesma regra das outras variáveis. */
+function keyNumber(value: unknown, integer: boolean): number {
+  if (typeof value === "string") return parseDecimal(value, integer);
+  return typeof value === "number" ? value : Number.NaN;
+}
+
+/** O erro do JSON.parse repete um trecho do texto, que aqui tem as chaves. */
+function parseKeysJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error("GATEWAY_KEYS comeca com [ mas nao e um JSON valido.");
+  }
+}
+
+/** Nenhum erro daqui mostra a chave nem o usuário: com os campos fora de ordem, um pode estar no lugar do outro. */
 export function parseKeys(raw: string | undefined, nodeEnv: string): ApiKey[] {
   const trimmed = raw?.trim() ?? "";
   const value = trimmed || (nodeEnv === "production" ? "" : `${DEMO_KEY}:lucas:5:600`);
@@ -345,7 +369,7 @@ export function parseKeys(raw: string | undefined, nodeEnv: string): ApiKey[] {
 
   const entries: Array<{ secret: string; userId: string; dailyBudgetUsd: number; rpm: number }> = [];
   if (value.startsWith("[")) {
-    const parsed: unknown = JSON.parse(value);
+    const parsed = parseKeysJson(value);
     if (!Array.isArray(parsed)) throw new Error("GATEWAY_KEYS em JSON precisa ser uma lista.");
     for (const item of parsed) {
       if (!item || typeof item !== "object") throw new Error("Item de GATEWAY_KEYS invalido.");
@@ -353,8 +377,8 @@ export function parseKeys(raw: string | undefined, nodeEnv: string): ApiKey[] {
       entries.push({
         secret: String(record.key ?? record.secret ?? ""),
         userId: String(record.userId ?? ""),
-        dailyBudgetUsd: Number(record.dailyBudgetUsd),
-        rpm: Number(record.rpm),
+        dailyBudgetUsd: keyNumber(record.dailyBudgetUsd, false),
+        rpm: keyNumber(record.rpm, true),
       });
     }
   } else {
@@ -369,19 +393,23 @@ export function parseKeys(raw: string | undefined, nodeEnv: string): ApiKey[] {
       entries.push({
         secret: secret ?? "",
         userId: userId ?? "",
-        dailyBudgetUsd: Number(budget),
-        rpm: Number(rpm),
+        dailyBudgetUsd: keyNumber(budget, false),
+        rpm: keyNumber(rpm, true),
       });
     }
   }
 
-  return entries.map((entry) => {
+  return entries.map((entry, index) => {
     if (!entry.secret || !entry.userId) throw new Error("Chave e usuario sao obrigatorios em GATEWAY_KEYS.");
     if (!Number.isFinite(entry.dailyBudgetUsd) || entry.dailyBudgetUsd < 0) {
-      throw new Error(`Orcamento invalido para a chave do usuario ${entry.userId}.`);
+      throw new Error(
+        `Orcamento invalido na chave ${index + 1} de GATEWAY_KEYS: use um numero decimal, como 5 ou 0.5.`,
+      );
     }
     if (!Number.isInteger(entry.rpm) || entry.rpm <= 0) {
-      throw new Error(`Pedidos por minuto invalidos para a chave do usuario ${entry.userId}.`);
+      throw new Error(
+        `Pedidos por minuto invalidos na chave ${index + 1} de GATEWAY_KEYS: use um inteiro decimal, como 60.`,
+      );
     }
     return {
       id: keyId(entry.secret),
