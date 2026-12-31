@@ -3,11 +3,32 @@ import { afterEach, describe, expect, it } from "vitest";
 import { PARAPHRASE_PAIRS } from "../src/cache/pairs.js";
 import { createApp, postChat } from "./helpers/app.js";
 
+const VALID_BODY = JSON.stringify({ model: "mock", messages: [{ role: "user", content: "oi" }] });
+
 describe("API compativel com chat completions", () => {
   const apps: FastifyInstance[] = [];
 
   afterEach(async () => {
     await Promise.all(apps.splice(0).map((app) => app.close()));
+  });
+
+  it("sem content-type da 415 e diz qual cabecalho mandar", async () => {
+    const app = await createApp();
+    apps.push(app);
+    const { port } = new URL(await app.listen({ port: 0, host: "127.0.0.1" }));
+    // O fetch poe text/plain sozinho num corpo de texto. Em bytes, ele nao manda tipo nenhum.
+    const send = (headers: Record<string, string>) =>
+      fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: "Bearer sk-demo-lucas", ...headers },
+        body: new TextEncoder().encode(VALID_BODY),
+      });
+    const untyped = await send({});
+    expect(untyped.status).toBe(415);
+    expect(((await untyped.json()) as { error: { message: string } }).error.message).toContain(
+      "content-type: application/json",
+    );
+    expect((await send({ "content-type": "Application/JSON; charset=utf-8" })).status).toBe(200);
   });
 
   it.each<[string, string, string, number, string]>([
@@ -23,6 +44,14 @@ describe("API compativel com chat completions", () => {
     ],
     ["corpo grande demais", "application/json", JSON.stringify("x".repeat(1_100_000)), 413, "body_too_large"],
     ["tipo que nao e JSON", "text/xml", "<a/>", 415, "unsupported_media_type"],
+    ["JSON como text/plain", "text/plain", VALID_BODY, 415, "unsupported_media_type"],
+    [
+      "JSON como formulario, o padrao do curl -d",
+      "application/x-www-form-urlencoded",
+      VALID_BODY,
+      415,
+      "unsupported_media_type",
+    ],
   ])("%s e erro do cliente, e nao 500", async (_title, type, payload, status, code) => {
     const app = await createApp();
     apps.push(app);

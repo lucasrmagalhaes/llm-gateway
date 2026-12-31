@@ -58,7 +58,7 @@ const BODY_ERRORS: Record<string, { status: number; message: string; code: strin
   FST_ERR_CTP_BODY_TOO_LARGE: { status: 413, message: "O corpo do pedido passa de 1 MB.", code: "body_too_large" },
   FST_ERR_CTP_INVALID_MEDIA_TYPE: {
     status: 415,
-    message: "O corpo do pedido precisa ser application/json.",
+    message: "O corpo do pedido precisa ser JSON, com o cabecalho content-type: application/json.",
     code: "unsupported_media_type",
   },
 };
@@ -130,6 +130,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     genReqId: () => randomUUID(),
     requestIdHeader: "x-request-id",
   });
+  // O Fastify entrega text/plain como texto, e o pedido seria recusado por falta de campos que estão nele.
+  app.removeContentTypeParser("text/plain");
   for (const warning of configWarnings(config, env)) app.log.warn(warning);
 
   // Falha da observabilidade, ao enviar ao Langfuse ou dentro da telemetria, não derruba o pedido.
