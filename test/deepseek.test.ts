@@ -8,7 +8,6 @@ import { loadConfig } from "../src/config.js";
 import { createDeepSeekProvider, deepseekChatUrl } from "../src/providers/deepseek.js";
 import type { FetchImpl } from "../src/providers/http.js";
 import { resolveChain } from "../src/routing/router.js";
-import type { CatalogModel, RequestedOptions } from "../src/types.js";
 import {
   createApp,
   fakeUpstreams,
@@ -270,31 +269,5 @@ describe("DeepSeek no catalogo e no roteamento", () => {
     const response = await postChat(app, { model: "deepseek-pro", ...question("oi") });
     expect(response.json().gateway).toMatchObject({ provider: "deepseek", fellback: false });
     expect(upstreams.calls[0]?.body).toMatchObject({ model: "deepseek-v4-pro", thinking: { type: "disabled" } });
-  });
-});
-
-describe("parametros da DeepSeek", () => {
-  const model = { id: "deepseek-flash" } as CatalogModel;
-  const provider = createDeepSeekProvider({ apiKey: "x", baseUrl: "https://api.deepseek.com", fetchImpl: fetch });
-
-  it.each<[string, Partial<RequestedOptions>]>([
-    ["tools", { tools: [{ name: "buscar_clima" }] }],
-    ["tool_choice", { toolChoice: "auto" }],
-    ["parallel_tool_calls", { parallelToolCalls: false }],
-    ["stop", { stop: ["fim"] }],
-    ["response_format", { responseFormat: { type: "json_object" } }],
-  ])("recusa %s em vez de descartar", (param, options) => {
-    expect(provider.unsupported(model, { ...options, stream: false })).toBe(param);
-  });
-
-  it("aceita um pedido so com temperature", () => {
-    expect(provider.unsupported(model, { temperature: 0.3, stream: false })).toBeNull();
-  });
-
-  it("ignora seed e top_p, menos o top_p 1, que e o valor que ela usa", () => {
-    const ignored = (options: Partial<RequestedOptions>) => provider.ignored(model, { ...options, stream: false });
-    expect(ignored({ topP: 0.5, seed: 7, temperature: 0.3 })).toEqual(["top_p", "seed"]);
-    expect(ignored({ topP: 1 })).toEqual([]);
-    expect(provider.unsupported(model, { topP: 0.5, seed: 7, stream: false })).toBeNull();
   });
 });

@@ -35,7 +35,7 @@ function lenient(text: string): unknown {
   }
 }
 
-/** Respostas e leituras no formato Chat Completions, comuns à OpenAI e à Groq. */
+/** Respostas e leituras no formato Chat Completions, comuns à OpenAI, à Groq e à DeepSeek. */
 export const openAIFormat: Pick<AdapterFixture, "reply" | "stream" | "streamError" | "readRequest"> = {
   reply: (reply) => ({
     model: "upstream",

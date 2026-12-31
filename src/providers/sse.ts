@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ProviderError } from "../errors.js";
-import type { FinishReason, StreamEvent } from "../types.js";
+import type { FinishReason, StreamEvent, TokenUsage } from "../types.js";
 import { type FetchImpl, httpError, safeJson, toProviderError } from "./http.js";
 
 export interface SseMessage {
@@ -183,13 +183,14 @@ export function outputTokens(
   return { completionTokens: Math.max(1, Math.ceil(chars / 4)), completionTokensEstimated: true };
 }
 
-export function streamError(provider: string, message: string, tripCircuit = true): ProviderError {
+export function streamError(provider: string, message: string, tripCircuit = true, usage?: TokenUsage): ProviderError {
   return new ProviderError(message || `O provedor ${provider} interrompeu o stream.`, {
     retryable: true,
     tripCircuit,
     statusCode: 502,
     provider,
     errorType: "stream_error",
+    usage,
   });
 }
 

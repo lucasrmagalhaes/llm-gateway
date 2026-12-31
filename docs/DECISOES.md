@@ -135,7 +135,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Contexto.** O gateway usa uma fatia pequena de cada API: um pedido de chat, com e sem streaming e com ferramentas.
 
-**Decisão.** Quatro adaptadores escritos sobre `fetch`, o maior com 280 linhas, e um leitor de SSE próprio. O `fetch` é um parâmetro, o que torna os testes diretos.
+**Decisão.** Cinco adaptadores escritos sobre `fetch`, o maior com 280 linhas, e um leitor de SSE próprio. O `fetch` é um parâmetro, o que torna os testes diretos.
 
 **Alternativa descartada.** Os SDKs oficiais. Seriam três dependências grandes, cada uma com sua política de retry e de timeout, que o gateway precisaria desligar para o fallback e o disjuntor funcionarem como descrito.
 

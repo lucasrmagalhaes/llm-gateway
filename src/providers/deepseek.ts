@@ -1,5 +1,5 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
-import { type FetchImpl, postJson, serverOf } from "./http.js";
+import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
 import { firstRejected, ignoredSampling } from "./support.js";
 
@@ -11,20 +11,33 @@ export function deepseekChatUrl(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
 }
 
-/** Até os parâmetros de ferramenta serem conferidos na documentação da DeepSeek, todos são recusados. */
-function unsupported(_model: CatalogModel, options: RequestedOptions): string | null {
+/**
+ * O raciocínio vem ligado por padrão na DeepSeek. Com ele, `temperature` não tem efeito e uma conversa com
+ * ferramentas exige devolver o `reasoning_content` de cada etapa, que o formato da OpenAI não carrega.
+ */
+function usesThinking(model: CatalogModel): boolean {
+  return asRecord(model.upstreamParams?.thinking).type !== "disabled";
+}
+
+function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
   return firstRejected([
-    ["tools", options.tools !== undefined],
-    ["tool_choice", options.toolChoice !== undefined],
+    // strict só existe na base beta, com regras próprias para o schema.
+    [
+      "tools",
+      options.tools !== undefined && (usesThinking(model) || options.tools.some((tool) => tool.strict === true)),
+    ],
     ["parallel_tool_calls", options.parallelToolCalls === false],
-    ["stop", options.stop !== undefined],
-    ["response_format", options.responseFormat !== undefined],
+    ["response_format", options.responseFormat?.type === "json_schema"],
   ]);
 }
 
 function ignored(model: CatalogModel, options: RequestedOptions): string[] {
   // A DeepSeek não tem seed. Sem raciocínio, ela usa sempre top_p 1, então pedir 1 não perde nada.
-  return ignoredSampling(model, options, options.topP === 1 ? ["seed"] : ["top_p", "seed"]);
+  return ignoredSampling(model, options, [
+    "seed",
+    ...(options.topP === 1 ? [] : (["top_p"] as const)),
+    ...(usesThinking(model) ? (["temperature"] as const) : []),
+  ]);
 }
 
 export function createDeepSeekProvider(options: { apiKey: string; baseUrl: string; fetchImpl: FetchImpl }): Provider {
