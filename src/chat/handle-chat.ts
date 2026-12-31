@@ -22,6 +22,7 @@ import {
   completeWithFallback,
   effectiveMaxTokens,
   failedCostNano,
+  ignoredParameters,
   type RouteOptions,
   resolveChain,
   type StreamRoute,
@@ -109,6 +110,8 @@ interface Outcome {
   savedNano: number;
   fellback: boolean;
   attempts: Attempt[];
+  /** Parâmetros que o modelo que atendeu não usou. */
+  ignored: string[];
   redactions: number;
   redactionTypes: RedactionCounts;
   latencyMs: number;
@@ -269,6 +272,7 @@ function hitOutcome(hit: CacheHit, prepared: Prepared, started: number): Outcome
     ),
     fellback: false,
     attempts: [],
+    ignored: ignoredParameters(prepared.route, hit.stored.modelId),
     redactions: prepared.redactions,
     redactionTypes: prepared.redactionTypes,
     latencyMs: Math.max(0, performance.now() - started),
@@ -370,6 +374,7 @@ export async function handleChat(
           savedNano: 0,
           fellback: routed.fellback,
           attempts: routed.attempts,
+          ignored: ignoredParameters(route, routed.model.id),
           redactions,
           redactionTypes,
           latencyMs: Math.max(0, performance.now() - started),
@@ -400,7 +405,7 @@ export async function handleChat(
     return {
       body,
       headers: {
-        ...baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
+        ...baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm, outcome.ignored),
         "x-gateway-cost-usd": String(nanoToUsd(outcome.costNano)),
         "x-gateway-cost-saved-usd": String(nanoToUsd(outcome.savedNano)),
         "x-gateway-latency-ms": String(outcome.latencyMs),
@@ -441,7 +446,7 @@ export async function handleChatStream(
       await deps.signatures.remember(apiKey.id, outcome.result.toolCalls);
       recordSuccess(deps, trace, apiKey, request, prepared.messages, outcome);
       return {
-        headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm),
+        headers: baseHeaders(outcome.result.provider, outcome.cache, prepared.rpm, outcome.ignored),
         frames: (async function* cachedFrames() {
           yield chunk(outcome.servedModel, { role: "assistant", content: "" });
           if (outcome.result.content) yield chunk(outcome.servedModel, { content: outcome.result.content });
@@ -476,7 +481,8 @@ export async function handleChatStream(
       ttftMs,
       chunk,
     });
-    return { headers: baseHeaders(routed.provider, "miss", prepared.rpm), frames: live.frames() };
+    const ignored = ignoredParameters(route, routed.model.id);
+    return { headers: baseHeaders(routed.provider, "miss", prepared.rpm, ignored), frames: live.frames() };
   } catch (error) {
     recordRejection(deps, error, redactions, started);
     throw error;
@@ -672,6 +678,7 @@ class LiveStream {
         savedNano: 0,
         fellback: routed.fellback,
         attempts: routed.attempts,
+        ignored: ignoredParameters(prepared.route, model.id),
         redactions: this.redactions,
         redactionTypes: this.redactionTypes,
         latencyMs: Math.max(0, performance.now() - started),
@@ -755,12 +762,13 @@ function* toolCallFrames(chunk: ChunkFactory, model: string, calls: ToolCall[] =
   for (const [index, call] of calls.entries()) yield chunk(model, { tool_calls: [{ index, ...openAIToolCall(call) }] });
 }
 
-function baseHeaders(provider: string, cache: CacheKind, rpm: RateInfo): Record<string, string> {
+function baseHeaders(provider: string, cache: CacheKind, rpm: RateInfo, ignored: string[]): Record<string, string> {
   return {
     "x-gateway-provider": provider,
     "x-gateway-cache": cache,
     "x-ratelimit-limit-requests": String(rpm.limit),
     "x-ratelimit-remaining-requests": String(rpm.remaining),
+    ...(ignored.length > 0 && { "x-gateway-ignored-parameters": ignored.join(", ") }),
   };
 }
 
@@ -782,6 +790,7 @@ function gatewayBody(request: ChatRequest, outcome: Outcome): Record<string, unk
     semantic_score: outcome.score ?? null,
     fellback: outcome.fellback,
     attempts: outcome.attempts.map((attempt) => `${attempt.modelId}:${attempt.outcome}`),
+    ...(outcome.ignored.length > 0 && { ignored_parameters: outcome.ignored }),
     cost_usd: nanoToUsd(outcome.costNano),
     cost_saved_usd: nanoToUsd(outcome.savedNano),
     latency_ms: outcome.latencyMs,

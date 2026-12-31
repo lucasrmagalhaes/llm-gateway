@@ -16,7 +16,7 @@ import type {
 import { outputChars } from "../util/tokens.js";
 import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
-import { firstRejected } from "./support.js";
+import { firstRejected, ignoredTemperature } from "./support.js";
 
 /** Valor que o Google documenta para uma chamada que não veio do Gemini, como no fallback no meio da conversa. */
 const SKIP_SIGNATURE = "skip_thought_signature_validator";
@@ -240,10 +240,8 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
 }
 
 function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
-  const noSampling = model.acceptsTemperature === false;
   return firstRejected([
-    ["temperature", options.temperature !== undefined && noSampling],
-    ["top_p", options.topP !== undefined && noSampling],
+    ["top_p", options.topP !== undefined && model.acceptsTemperature === false],
     ["parallel_tool_calls", options.parallelToolCalls === false],
     // A OpenAI aceita nome começando por dígito ou hífen. O Gemini não.
     ["tools", options.tools?.some((tool) => !/^[A-Za-z_]/.test(tool.name)) ?? false],
@@ -256,6 +254,7 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
     server: serverOf(GEMINI_BASE_URL),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
+    ignored: ignoredTemperature,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         ...geminiRequest(options.apiKey, call, "generateContent"),

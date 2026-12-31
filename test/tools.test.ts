@@ -137,7 +137,6 @@ describe("ferramentas no gateway", () => {
   describe("parametro sem suporte", () => {
     it.each<[string, string, Json]>([
       ["gpt-6-luna", "stop", { stop: "FIM" }],
-      ["claude-haiku-5-5", "temperature", { temperature: 0.2 }],
       ["claude-haiku-5-5", "seed", { seed: 1 }],
       ["gemini-3.5-flash-lite", "top_p", { top_p: 0.5 }],
       ["gemini-3.5-flash-lite", "parallel_tool_calls", { tools: TOOLS, parallel_tool_calls: false }],
@@ -166,7 +165,7 @@ describe("ferramentas no gateway", () => {
       });
       const keys = { OPENAI_API_KEY: "a", GEMINI_API_KEY: "c", GROQ_API_KEY: "d" };
       const app = await start(keys, { fetchImpl: upstreams.fetchImpl });
-      const response = await postChat(app, { model: "gpt-6-luna", messages: [QUESTION], temperature: 0.7 });
+      const response = await postChat(app, { model: "gpt-6-luna", messages: [QUESTION], top_p: 0.5 });
       expect(response.json().gateway.attempts).toEqual([
         "gpt-6-luna:error",
         "gemini-3.5-flash-lite:skipped_unsupported",
@@ -192,6 +191,64 @@ describe("ferramentas no gateway", () => {
       };
       const refused = await postChat(strict, { model: "auto", messages: [QUESTION], ...everything });
       expect(refused.json().error.code).toBe("unsupported_parameter");
+    });
+
+    it.each(["development", "production"])("com auto em %s, so conta os provedores com chave", async (nodeEnv) => {
+      const upstreams = fakeUpstreams({});
+      const env = { DEEPSEEK_API_KEY: "a", NODE_ENV: nodeEnv, GATEWAY_KEYS: `${DEMO_KEY}:ana:5:60` };
+      const app = await start(env, { fetchImpl: upstreams.fetchImpl });
+      const response = await postChat(app, { model: "auto", messages: [QUESTION], seed: 1 });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error).toMatchObject({ code: "unsupported_parameter" });
+      expect(response.json().error.message).toContain("seed");
+    });
+  });
+
+  describe("temperature num modelo que nao aceita", () => {
+    const gemini = () =>
+      fakeUpstreams({
+        openai: () => upstreamError(503),
+        gemini: ({ body, url }) =>
+          url.includes("streamGenerateContent")
+            ? sseResponse(geminiFixture.stream({ text: "do gemini" }))
+            : jsonResponse(geminiFixture.reply({ text: `do gemini ${Object.keys(body).length}` })),
+      });
+    const production = { NODE_ENV: "production", GATEWAY_KEYS: `${DEMO_KEY}:ana:5:60` };
+    const sent = (upstreams: ReturnType<typeof fakeUpstreams>) => upstreams.calls.at(-1)?.body.generationConfig;
+
+    it.each<[string, boolean, Json]>([
+      ["auto", false, { GEMINI_API_KEY: "a" }],
+      ["auto", true, { GEMINI_API_KEY: "a" }],
+      ["gemini-3.5-flash-lite", false, { GEMINI_API_KEY: "a" }],
+      ["gemini-3.5-flash-lite", true, { GEMINI_API_KEY: "a" }],
+      ["gpt-6-luna", false, { GEMINI_API_KEY: "a", OPENAI_API_KEY: "b" }],
+      ["gpt-6-luna", true, { GEMINI_API_KEY: "a", OPENAI_API_KEY: "b" }],
+    ])("%s com stream=%s atende sem o campo e avisa, tambem no acerto de cache", async (model, stream, keys) => {
+      const upstreams = gemini();
+      const app = await start({ ...production, ...keys } as Record<string, string>, { ...upstreams });
+      for (const cache of ["miss", model === "gpt-6-luna" ? "miss" : "exact"]) {
+        const response = await postChat(app, { model, messages: [QUESTION], temperature: 0.2, stream });
+        expect(response.statusCode).toBe(200);
+        expect(response.headers["x-gateway-ignored-parameters"]).toBe("temperature");
+        const { gateway } = stream ? (parseStream(response.body).frames.at(-1) as Json) : response.json();
+        expect(gateway).toMatchObject({
+          served_model: "gemini-3.5-flash-lite",
+          cache,
+          ignored_parameters: ["temperature"],
+        });
+      }
+      expect(sent(upstreams)).not.toHaveProperty("temperature");
+    });
+
+    it("nao avisa quando o cliente nao mandou o campo, nem quando o modelo o aceita", async () => {
+      const app = await start({ GEMINI_API_KEY: "a" }, { ...gemini() });
+      const silent = await postChat(app, { model: "gemini-3.5-flash-lite", messages: [QUESTION] });
+      const accepted = await postChat(app, { model: "mock", messages: [QUESTION], temperature: 0.2 });
+      for (const response of [silent, accepted]) {
+        expect(response.statusCode).toBe(200);
+        expect(response.headers).not.toHaveProperty("x-gateway-ignored-parameters");
+        expect(response.json().gateway).not.toHaveProperty("ignored_parameters");
+      }
     });
   });
 

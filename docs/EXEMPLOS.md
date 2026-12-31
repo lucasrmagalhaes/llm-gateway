@@ -30,6 +30,7 @@ Como ler:
   - [Fallback](#fallback)
   - [Disjuntor: do fechado ao aberto e de volta](#disjuntor-do-fechado-ao-aberto-e-de-volta)
   - [Fallback entre provedores (simulado)](#fallback-entre-provedores-simulado)
+  - [Parâmetro que o modelo não usa (simulado)](#parâmetro-que-o-modelo-não-usa-simulado)
   - [Falha no meio do stream (simulado)](#falha-no-meio-do-stream-simulado)
 - [Cotas](#cotas)
   - [Limite de pedidos por minuto](#limite-de-pedidos-por-minuto)
@@ -472,7 +473,7 @@ content-type: application/json; charset=utf-8
 curl -si http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-demo-lucas" \
   -H "Content-Type: application/json" \
-  -d '{"model":"claude-haiku-5-5","temperature":0.7,"messages":[{"role":"user","content":"oi"}]}'
+  -d '{"model":"claude-haiku-5-5","top_p":0.7,"messages":[{"role":"user","content":"oi"}]}'
 ```
 
 ```http
@@ -481,7 +482,7 @@ content-type: application/json; charset=utf-8
 
 {
   "error": {
-    "message": "O modelo claude-haiku-5-5 nao aceita o parametro temperature neste pedido.",
+    "message": "O modelo claude-haiku-5-5 nao aceita o parametro top_p neste pedido.",
     "type": "invalid_request_error",
     "code": "unsupported_parameter"
   }
@@ -886,6 +887,53 @@ x-ratelimit-remaining-requests: 599
     "attempts": [
       "gpt-6-luna:error",
       "gemini-3.5-flash-lite:ok"
+    ],
+    "cost_usd": 0.0000186,
+    "cost_saved_usd": 0,
+    "latency_ms": "<ms>",
+    "redactions": 0,
+    "redactions_by_type": {}
+  }
+}
+```
+
+### Parâmetro que o modelo não usa (simulado)
+
+O Gemini ignora `temperature`. O pedido é atendido sem o campo, e o aviso vem em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`.
+
+```bash
+curl -si http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-demo-lucas" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gemini-3.5-flash-lite","temperature":0.2,"messages":[{"role":"user","content":"o que e um disjuntor?"}]}'
+```
+
+```http
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+x-gateway-provider: gemini
+x-gateway-cache: miss
+x-gateway-ignored-parameters: temperature
+x-gateway-cost-usd: 0.0000186
+x-gateway-cost-saved-usd: 0
+x-ratelimit-limit-requests: 600
+x-ratelimit-remaining-requests: 598
+
+{
+  "model": "gemini-3.5-flash-lite",
+  "gateway": {
+    "provider": "gemini",
+    "requested_model": "gemini-3.5-flash-lite",
+    "served_model": "gemini-3.5-flash-lite",
+    "upstream_model": "gemini-3.5-flash-lite",
+    "cache": "miss",
+    "semantic_score": null,
+    "fellback": false,
+    "attempts": [
+      "gemini-3.5-flash-lite:ok"
+    ],
+    "ignored_parameters": [
+      "temperature"
     ],
     "cost_usd": 0.0000186,
     "cost_saved_usd": 0,
