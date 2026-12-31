@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   authenticate,
@@ -45,6 +46,13 @@ describe("configuracao", () => {
     ["DEFAULT_MAX_TOKENS", "100000"],
     ["MAX_INPUT_CHARS", "0"],
     ["MAX_INPUT_CHARS", "128001"],
+    // Number() aceitaria estes, e o limite sairia diferente do que a pessoa leu.
+    ["MAX_INPUT_CHARS", "0x10"],
+    ["MAX_INPUT_CHARS", "1e5"],
+    ["MAX_INPUT_CHARS", "32000.0"],
+    ["MAX_INPUT_CHARS", "+32000"],
+    ["PORT", "0b11"],
+    ["SEMANTIC_THRESHOLD", "9e-1"],
     ["GUARDRAIL_MODE", "talvez"],
     ["EXACT_CACHE_ENABLED", "sim"],
   ])("recusa %s=%s", (name, value) => {
@@ -54,6 +62,11 @@ describe("configuracao", () => {
   it("limita a entrada a 32 mil caracteres por padrao", () => {
     expect(loadConfig({}).maxInputChars).toBe(32_000);
     expect(loadConfig({ MAX_INPUT_CHARS: "128000" }).maxInputChars).toBe(128_000);
+  });
+
+  it("o Docker Compose repassa o limite de entrada, com o mesmo padrao", () => {
+    const compose = readFileSync(new URL("../docker-compose.yml", import.meta.url), "utf8");
+    expect(compose).toContain(`MAX_INPUT_CHARS: \${MAX_INPUT_CHARS:-${loadConfig({}).maxInputChars}}`);
   });
 
   it("aceita limiar semantico fracionario", () => {

@@ -452,7 +452,7 @@ The ones that matter most, with the cost of each. The context, the discarded alt
 
 ## Configuration
 
-All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env` if it exists. Numeric values out of range stop startup with a clear message.
+All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env` if it exists. Numeric values out of range, or not written in decimal (`0x10`, `1e5`), stop startup with a clear message.
 
 | Variable | What for |
 | --- | --- |

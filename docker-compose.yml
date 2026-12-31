@@ -23,6 +23,7 @@ services:
       GATEWAY_KEYS: ${GATEWAY_KEYS:-sk-demo-lucas:lucas:5:600}
       GATEWAY_PUBLIC_STATS: "true"
       GUARDRAIL_MODE: redact
+      MAX_INPUT_CHARS: ${MAX_INPUT_CHARS:-32000}
       MOCK_LATENCY_MS: "25"
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

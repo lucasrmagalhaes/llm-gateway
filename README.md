@@ -453,7 +453,7 @@ As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas des
 
 ## Configuração
 
-Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem um `.env` se ele existir. Valores numéricos fora da faixa derrubam a subida com uma mensagem clara.
+Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem um `.env` se ele existir. Valores numéricos fora da faixa, ou escritos de outro jeito que não o decimal (`0x10`, `1e5`), derrubam a subida com uma mensagem clara.
 
 | Variável | Para quê |
 | --- | --- |

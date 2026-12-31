@@ -78,11 +78,14 @@ interface NumberRule {
 function readNumber(env: NodeJS.ProcessEnv, name: string, fallback: number, rule: NumberRule): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
-  const parsed = Number(raw);
+  const text = raw.trim();
   const integer = rule.integer ?? true;
+  // Number() também lê 0x10 como 16 e 1e5 como 100000. Quem escreve isso num limite merece um erro, e não um palpite.
+  const decimal = integer ? /^\d+$/ : /^\d*\.?\d+$/;
+  const parsed = decimal.test(text) ? Number(text) : Number.NaN;
   const max = rule.max ?? Number.MAX_SAFE_INTEGER;
-  if (!Number.isFinite(parsed) || parsed < rule.min || parsed > max || (integer && !Number.isInteger(parsed))) {
-    const kind = integer ? "um inteiro" : "um numero";
+  if (!Number.isFinite(parsed) || parsed < rule.min || parsed > max) {
+    const kind = integer ? "um inteiro decimal" : "um numero decimal";
     const range = rule.max === undefined ? `maior ou igual a ${rule.min}` : `entre ${rule.min} e ${rule.max}`;
     throw new Error(`Variavel ${name} precisa ser ${kind} ${range}. Recebido: ${raw}.`);
   }
