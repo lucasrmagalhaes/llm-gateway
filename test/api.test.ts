@@ -238,7 +238,6 @@ describe("API compativel com chat completions", () => {
       "validation_error",
     ],
     ["mensagem so com espacos", { model: "mock", messages: [{ role: "user", content: "   " }] }, "empty_message"],
-    ["tools", { model: "mock", tools: [], messages: [{ role: "user", content: "x" }] }, "tools_unsupported"],
     ["n diferente de 1", { model: "mock", n: 2, messages: [{ role: "user", content: "x" }] }, "n_unsupported"],
   ])("recusa %s com 400", async (_label, body, code) => {
     const app = await createApp();

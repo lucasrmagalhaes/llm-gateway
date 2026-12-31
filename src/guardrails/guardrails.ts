@@ -1,5 +1,6 @@
 import { GatewayError } from "../errors.js";
-import type { ChatMessage } from "../types.js";
+import type { ChatMessage, GenerationOptions, ToolCall } from "../types.js";
+import { isTooDeep, visitSchema } from "./schema.js";
 
 export type GuardrailMode = "off" | "redact" | "block";
 
@@ -10,6 +11,8 @@ export type RedactionCounts = Partial<Record<SensitiveType, number>>;
 
 export interface InputInspection {
   messages: ChatMessage[];
+  /** Os parâmetros do pedido, com as definições de ferramenta e de formato já redigidas. */
+  options: GenerationOptions;
   redactions: number;
   /** Quantos trechos de cada tipo foram redigidos. Só tem os tipos que apareceram. */
   byType: RedactionCounts;
@@ -154,6 +157,51 @@ export function redactSensitive(input: string): { text: string; count: number; b
   return { text, count, byType };
 }
 
+/**
+ * Redação de um texto que pode ser JSON: argumentos de ferramenta e o resultado dela.
+ * Troca valor por valor, porque um cartão escrito como número viraria `{"cartao":[cartao]}`, que não é JSON.
+ * Percorre o texto em vez de usar JSON.parse para não perder dígitos de números longos nem mudar a formatação.
+ */
+export function redactJson(input: string): { text: string; count: number; byType: RedactionCounts } {
+  return isJson(input) ? redactTokens(input) : redactSensitive(input);
+}
+
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g;
+
+function redactTokens(json: string): { text: string; count: number; byType: RedactionCounts } {
+  let count = 0;
+  const byType: RedactionCounts = {};
+  const text = json.replace(JSON_TOKEN, (token) => {
+    const value = token.startsWith('"') ? (JSON.parse(token) as string) : token;
+    const result = redactSensitive(value);
+    if (result.count === 0) return token;
+    count += result.count;
+    addCounts(byType, result.byType);
+    return JSON.stringify(result.text);
+  });
+  return { text, count, byType };
+}
+
+/** Todos os textos de um JSON, inclusive as chaves, sem os escapes. */
+function jsonStrings(json: string): string[] {
+  return (json.match(/"(?:[^"\\]|\\.)*"/g) ?? []).map((token) => JSON.parse(token) as string);
+}
+
+/**
+ * Nome de campo ou valor de lista, como show_system_prompt. No schema, só o que tem mais que isso conta como texto
+ * na busca por injeção.
+ */
+const IDENTIFIER = /^[\p{L}\p{N}_$.-]{1,64}$/u;
+
+export function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const LEET: Record<string, string> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t" };
 
 /**
@@ -218,15 +266,40 @@ export class StreamRedactor {
   }
 }
 
+/** Texto que substitui uma resposta retida no modo block. */
+export const WITHHELD = "A resposta foi retida porque continha dado sensivel.";
+
 export class Guardrails {
   constructor(
     readonly mode: GuardrailMode,
     private readonly maxChars: number,
   ) {}
 
-  inspectInput(messages: ChatMessage[]): InputInspection {
-    const joined = messages.map((message) => message.content).join("\n");
-    if (joined.length > this.maxChars) {
+  /**
+   * Confere tudo que o cliente escreve e o provedor lê: as mensagens, os ids das chamadas, as definições de
+   * ferramenta e de formato e as sequências de parada. Ficam de fora os nomes, que só têm letras, dígitos, "_" e "-".
+   */
+  inspectInput(messages: ChatMessage[], options: GenerationOptions = {}): InputInspection {
+    const format = options.responseFormat?.type === "json_schema" ? options.responseFormat : undefined;
+    const texts = [
+      ...messages.flatMap((message) => [message.content, ...(message.toolCalls ?? []).map((call) => call.arguments)]),
+      ...messages.flatMap((message) => [message.toolCallId ?? "", ...(message.toolCalls ?? []).map((call) => call.id)]),
+      ...(options.tools ?? []).map((tool) => tool.description ?? ""),
+      format?.description ?? "",
+      ...(options.stop ?? []),
+    ].filter(Boolean);
+    const schemas = [...(options.tools ?? []).map((tool) => tool.parameters), format?.schema].filter(
+      (schema) => schema !== undefined,
+    );
+    if (schemas.some((schema) => isTooDeep(schema))) {
+      throw new GatewayError(
+        400,
+        "Um schema de tools ou de response_format tem niveis demais.",
+        "invalid_request_error",
+        "validation_error",
+      );
+    }
+    if ([...texts, ...schemas.map((schema) => JSON.stringify(schema))].join("\n").length > this.maxChars) {
       throw new GatewayError(
         400,
         `O pedido passa de ${this.maxChars} caracteres.`,
@@ -234,16 +307,90 @@ export class Guardrails {
         "input_too_large",
       );
     }
-    if (this.mode === "off") return { messages, redactions: 0, byType: {} };
+    if (this.mode === "off") return { messages, options, redactions: 0, byType: {} };
 
-    const injection = findInjection(joined);
+    let redactions = 0;
+    const byType: RedactionCounts = {};
+    const clean = (result: { text: string; count: number; byType: RedactionCounts }) => {
+      redactions += result.count;
+      addCounts(byType, result.byType);
+      return result.text;
+    };
+    // Dois ids com dado sensível não podem virar o mesmo marcador, porque é o id que liga a chamada ao resultado.
+    const ids = new Map<string, string>();
+    const cleanId = (id: string) => {
+      if (clean(redactSensitive(id)) === id) return id;
+      const safe = ids.get(id) ?? `call_redacted_${ids.size + 1}`;
+      ids.set(id, safe);
+      return safe;
+    };
+    // Num schema, só o texto pode ser trocado. Com um marcador no lugar, dois itens de um enum virariam o mesmo, e um
+    // pattern ou um nome de propriedade passaria a valer outra coisa. Nesses, o pedido é recusado com o campo.
+    let refused: { path: string; type: string } | undefined;
+    const cleanSchema = (schema: Record<string, unknown> | undefined, path: string) =>
+      schema &&
+      (visitSchema(schema, path, {
+        annotation: (value) => {
+          const json = JSON.stringify(value);
+          texts.push(...jsonStrings(json));
+          return JSON.parse(clean(redactTokens(json)));
+        },
+        literal: (value, at) => {
+          const json = JSON.stringify(value);
+          texts.push(...jsonStrings(json).filter((text) => !IDENTIFIER.test(text)));
+          const [type] = Object.keys(redactTokens(json).byType);
+          if (type) refused ??= { path: at, type };
+        },
+        label: (name) => redactSensitive(name).text,
+      }) as Record<string, unknown>);
+    const next = messages.map((message): ChatMessage => {
+      if (message.role === "tool") {
+        const content = clean(redactJson(message.content));
+        return { ...message, content, toolCallId: message.toolCallId && cleanId(message.toolCallId) };
+      }
+      const content = clean(redactSensitive(message.content));
+      if (!message.toolCalls) return { ...message, content };
+      const toolCalls = message.toolCalls.map((call) => ({
+        ...call,
+        id: cleanId(call.id),
+        arguments: clean(redactJson(call.arguments)),
+      }));
+      return { ...message, content, toolCalls };
+    });
+    const cleanText = (text: string | undefined) => text && clean(redactSensitive(text));
+    const nextOptions: GenerationOptions = {
+      ...options,
+      tools: options.tools?.map((tool, index) => ({
+        ...tool,
+        description: cleanText(tool.description),
+        parameters: cleanSchema(tool.parameters, `tools[${index}].function.parameters`),
+      })),
+      stop: options.stop?.map((stop) => clean(redactSensitive(stop))),
+      responseFormat: format
+        ? {
+            ...format,
+            description: cleanText(format.description),
+            schema: cleanSchema(format.schema, "response_format.json_schema.schema"),
+          }
+        : options.responseFormat,
+    };
+
+    // Depois dos schemas, porque é o percurso deles que separa os textos dos nomes.
+    const injection = findInjection(texts.join("\n"));
     if (injection) {
       throw new GatewayError(400, injection, "invalid_request_error", "guardrail_blocked");
     }
+    if (refused) {
+      throw new GatewayError(
+        400,
+        `O campo ${refused.path} contem dado sensivel (${refused.type}). Trocar o valor mudaria o sentido do schema, entao o pedido foi recusado. Tire o dado desse campo.`,
+        "invalid_request_error",
+        "guardrail_blocked",
+      );
+    }
 
     if (this.mode === "block") {
-      const redacted = redactSensitive(joined);
-      if (redacted.count > 0) {
+      if (redactions > 0) {
         throw new GatewayError(
           400,
           "O pedido contem dado sensivel (email, CPF, CNPJ, telefone, cartao ou segredo) e o modo block recusou o envio.",
@@ -251,30 +398,37 @@ export class Guardrails {
           "guardrail_blocked",
         );
       }
-      return { messages, redactions: 0, byType: {} };
+      return { messages, options, redactions: 0, byType: {} };
     }
-
-    let redactions = 0;
-    const byType: RedactionCounts = {};
-    const next = messages.map((message) => {
-      const result = redactSensitive(message.content);
-      redactions += result.count;
-      addCounts(byType, result.byType);
-      return { role: message.role, content: result.text };
-    });
-    return { messages: next, redactions, byType };
+    return { messages: next, options: nextOptions, redactions, byType };
   }
 
   inspectOutput(content: string): { content: string; redactions: number; byType: RedactionCounts } {
     if (this.mode === "off") return { content, redactions: 0, byType: {} };
     const result = redactSensitive(content);
     if (this.mode === "block" && result.count > 0) {
-      return {
-        content: "A resposta foi retida porque continha dado sensivel.",
-        redactions: result.count,
-        byType: result.byType,
-      };
+      return { content: WITHHELD, redactions: result.count, byType: result.byType };
     }
     return { content: result.text, redactions: result.count, byType: result.byType };
+  }
+
+  /** Argumentos que o modelo escreveu. No modo block, um dado sensível em qualquer chamada retém todas. */
+  inspectToolCalls(calls: ToolCall[]): {
+    toolCalls: ToolCall[];
+    withheld: boolean;
+    redactions: number;
+    byType: RedactionCounts;
+  } {
+    if (this.mode === "off") return { toolCalls: calls, withheld: false, redactions: 0, byType: {} };
+    let redactions = 0;
+    const byType: RedactionCounts = {};
+    const toolCalls = calls.map((call) => {
+      const result = redactJson(call.arguments);
+      redactions += result.count;
+      addCounts(byType, result.byType);
+      return { ...call, arguments: result.text };
+    });
+    const withheld = this.mode === "block" && redactions > 0;
+    return { toolCalls: withheld ? [] : toolCalls, withheld, redactions, byType };
   }
 }

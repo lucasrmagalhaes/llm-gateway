@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Store } from "../store/store.js";
-import type { CatalogModel, ChatMessage, CompletionResult, FinishReason } from "../types.js";
+import type {
+  CatalogModel,
+  ChatMessage,
+  CompletionResult,
+  FinishReason,
+  GenerationOptions,
+  ToolCall,
+} from "../types.js";
 import { cosine, type Embedder } from "./embeddings.js";
 
 export interface CacheLookup {
@@ -10,6 +17,8 @@ export interface CacheLookup {
   temperature: number;
   maxTokens: number;
   messages: ChatMessage[];
+  /** Ferramentas, formato e amostragem. Um pedido que difere em qualquer um deles é outro pedido. */
+  options?: GenerationOptions;
   allowExact: boolean;
   allowSemantic: boolean;
 }
@@ -22,6 +31,8 @@ export interface CacheHit {
 
 export interface CachedCompletion {
   content: string;
+  /** Com a assinatura do Gemini, que precisa voltar ao store quando a entrada é servida. */
+  toolCalls?: ToolCall[];
   finishReason: FinishReason;
   promptTokens: number;
   completionTokens: number;
@@ -55,7 +66,13 @@ function scope(input: CacheLookup, messages: ChatMessage[]): string {
     model: input.modelId,
     temperature: input.temperature,
     maxTokens: input.maxTokens,
-    messages: messages.map((message) => ({ role: message.role, content: message.content })),
+    messages: messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+      toolCallId: message.toolCallId,
+      toolCalls: message.toolCalls?.map(({ id, name, arguments: args }) => [id, name, args]),
+    })),
+    options: input.options,
   });
 }
 
@@ -147,6 +164,7 @@ export class ResponseCache {
   async save(input: CacheLookup, model: CatalogModel, result: CompletionResult): Promise<void> {
     const stored: CachedCompletion = {
       content: result.content,
+      toolCalls: result.toolCalls,
       finishReason: result.finishReason,
       promptTokens: result.promptTokens,
       completionTokens: result.completionTokens,

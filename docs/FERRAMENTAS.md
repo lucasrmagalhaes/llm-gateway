@@ -142,14 +142,14 @@ delta: {}, finish_reason: "tool_calls"
 
 ## O que cada provedor não aceita
 
-"Erro" é um 400 do gateway que diz o campo e o modelo.
+"Erro" é um 400 do gateway que diz o campo e o modelo. "Ignora" é atender sem o campo e avisar na resposta.
 
 | Parâmetro | OpenAI | Anthropic | Gemini | Groq |
 | --- | --- | --- | --- | --- |
-| `temperature` | repassa | **erro**, exceto 1 | **erro**: obsoleto, o provedor ignora | repassa |
-| `top_p` | repassa | **erro** | **erro**: obsoleto, o provedor ignora | repassa |
+| `temperature` | repassa | **ignora**, exceto 1: a API só aceita 1 | **ignora**: obsoleto, o provedor não usa | repassa |
+| `top_p` | repassa | **ignora**: a API só aceita 0.99 | **ignora**: obsoleto, o provedor não usa | repassa |
 | `stop` | **erro** no `gpt-6-luna`; nos demais, até 4 | `stop_sequences` | `stopSequences`, até 5 | até 4 |
-| `seed` | repassa (obsoleto) | **erro** | repassa | repassa |
+| `seed` | repassa (obsoleto) | **ignora**: não existe na API | repassa | repassa |
 | `response_format: json_object` | repassa | **erro** | `responseMimeType: "application/json"` | repassa |
 | `response_format: json_schema` | repassa | `output_config.format` | `responseFormat.text` | repassa; **erro** com `tools` ou `stream` |
 | `parallel_tool_calls: false` | repassa | traduz | **erro** | repassa |
@@ -166,11 +166,18 @@ delta: {}, finish_reason: "tool_calls"
 
 1. A checagem é feita contra o **modelo pedido**. Se ele não aceita o parâmetro, a resposta é 400 com o código `unsupported_parameter`, sem chamar ninguém.
 2. Um **modelo de reserva** que não aceita o parâmetro é pulado. Ele aparece em `gateway.attempts` como `skipped_unsupported`.
-3. Com `auto`, vale o primeiro modelo da cadeia que aceita tudo. Se nenhum aceita, a resposta é 400.
+3. Com `auto`, vale o primeiro modelo da cadeia que aceita tudo. Se nenhum provedor com chave aceita, a resposta é 400. O mock não conta, porque o eco dele esconderia a recusa. Ele só conta quando nenhum outro tem chave. A mesma regra vale para um modelo pedido pelo nome que está sem chave: sem ela, a resposta seria um 503, e o cliente repetiria um pedido que nunca vai passar.
 4. Valores neutros não são erro: `n: 1`, `parallel_tool_calls: true`, `response_format: { type: "text" }` e campos `null`.
 5. Um campo que o gateway não conhece também dá 400. As exceções são `user`, que não muda a resposta, e `stream_options`, porque o uso de tokens já vem sempre no último pedaço.
 
-**Isto muda o que funciona hoje.** Um cliente que manda `temperature` para `claude-haiku-5-5` recebe 200 e o valor é descartado. Passa a receber 400. No Gemini acontece o mesmo. Quem não manda `temperature` não é afetado.
+**A amostragem é a exceção: `temperature`, `top_p` e `seed`.** A regra é uma só, em `src/providers/support.ts`:
+
+- **Ajuste fino** (`temperature`, `top_p`, `seed`): o modelo que não usa o campo atende sem ele, continua na cadeia e avisa. Muitos clientes mandam esses campos em todo pedido, até com o valor padrão, como `top_p: 1`, e recusá-los deixaria o Gemini, a Anthropic e a DeepSeek fora da reserva deles. O `seed` já é "melhor esforço" no contrato da OpenAI.
+- **Contrato da resposta** (`tools`, `tool_choice`, `parallel_tool_calls: false`, `stop`, `response_format`): o cliente depende dele para ler a resposta, então a falta é erro.
+
+Vale para qualquer valor. Não há aviso quando o valor pedido é o que o provedor usa de todo jeito: `temperature: 1` na Anthropic e `top_p: 1` na DeepSeek.
+
+O aviso vem em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`, com e sem streaming. Conferido na documentação em 2026-12-31: do Claude 4.7 em diante, a Anthropic responde 400 a `temperature` diferente de 1 e a `top_p` diferente de 0.99. O Gemini ignora os dois desde o 3.5 Flash-Lite, mas avisa que modelos futuros podem recusá-los. Na DeepSeek sem raciocínio, `top_p` é fixo em 1.
 
 ### Assinatura do Gemini
 
@@ -206,6 +213,18 @@ Isso tem dois custos:
 
 - **No streaming**, com a redação ligada, os argumentos ficam retidos e saem de uma vez, no fim da resposta. Com `GUARDRAIL_MODE=off`, passam em fragmentos.
 - **A ferramenta recebe o marcador.** Uma função `enviar_email` recebe `[email]` no lugar do endereço. Quem precisa do dado real tem que desligar a redação.
+
+### Dados pessoais nas definições
+
+As descrições e os schemas de `tools` e de `response_format` e as sequências de `stop` passam pelos guardrails de entrada, como as mensagens, e contam no limite de `MAX_INPUT_CHARS`, 32 000 caracteres por padrão. Os cuidados:
+
+- **Só o texto do schema é redigido:** `title`, `description`, `$comment` e `examples`. Em qualquer outro lugar, como `enum`, `const`, `pattern`, `default` e os nomes de propriedade, trocar o valor mudaria o sentido: dois emails num `enum` virariam duas opções iguais. Aí a resposta é 400 `guardrail_blocked`, com o caminho do campo (`tools[0].function.parameters.properties.para.enum`) e sem repetir o dado. Quem precisa de um email num `enum` tem que desligar a redação ou trocar o valor por um código.
+- **Nomes não contam como injeção.** Uma propriedade chamada `show_system_prompt` passa. Descrições e qualquer valor com espaços continuam na busca.
+- **Limites do schema** (`minimum`, `maximum`, `multipleOf`) ficam como vieram. Um inteiro grande pode parecer um cartão, e trocá-lo por texto invalidaria o schema.
+- **Um `id` de chamada com dado sensível** vira `call_redacted_1`, `call_redacted_2` e assim por diante, para a chamada continuar ligada ao resultado.
+- **Os nomes** de ferramenta e de formato não são conferidos. Eles só têm letras, dígitos, `_` e `-`, e um marcador os invalidaria. Não ponha dado pessoal neles.
+
+**Sobre `MAX_INPUT_CHARS`.** Muitas ferramentas com descrição longa passam de 32 000 caracteres, e o limite pode subir até 128 000. O custo está na redação: um texto comum leva milissegundos, mas um feito para isso, como uma sequência enorme sem espaços, cresce com o quadrado do tamanho. Medido numa VPS de 6 núcleos: cerca de 0,9 s com 32 000 caracteres, 4 s com 64 000 e 17 s com 128 000, com o processo parado para os outros clientes. Suba só o necessário, e só com clientes de confiança.
 
 ## O que não foi confirmado
 

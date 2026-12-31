@@ -10,7 +10,7 @@ const model = DEFAULT_CATALOG.find((entry) => entry.id === "gpt-6-luna") as Cata
 const create: AdapterFixture["create"] = (fetchImpl) =>
   createOpenAIProvider({ apiKey: "falsa", baseUrl: "https://api.openai.com/v1", fetchImpl });
 
-describeAdapterContract({ ...openAIFormat, name: "openai", model, create, rejects: ["stop"] });
+describeAdapterContract({ ...openAIFormat, name: "openai", model, create, rejects: ["stop"], ignores: [] });
 
 describe("OpenAI: particularidades", () => {
   const provider = create(async () => new Response("{}"));

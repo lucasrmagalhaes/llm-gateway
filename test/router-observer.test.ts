@@ -32,6 +32,7 @@ function provider(name: string, options: { brokenReturn?: boolean } = {}): Provi
     calls: 0,
     isConfigured: () => true,
     unsupported: () => null,
+    ignored: () => [],
     async complete() {
       fake.calls += 1;
       return {
@@ -76,6 +77,8 @@ function route(observer: AttemptObserver, providers = [provider("a"), provider("
     messages: [{ role: "user", content: "oi" }],
     temperature: 0,
     maxTokens: 16,
+    options: {},
+    requestedOptions: { stream: false },
     providers: new Map(providers.map((item) => [item.name, item])),
     breakers,
     timeoutMs: 1000,

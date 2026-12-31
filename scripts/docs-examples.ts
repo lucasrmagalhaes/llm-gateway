@@ -18,6 +18,7 @@ const SHOWN_HEADERS = [
   "content-type",
   "x-gateway-provider",
   "x-gateway-cache",
+  "x-gateway-ignored-parameters",
   "x-gateway-cost-usd",
   "x-gateway-cost-saved-usd",
   "x-ratelimit-limit-requests",
@@ -117,6 +118,24 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
+const weather = {
+  type: "function",
+  function: {
+    name: "buscar_clima",
+    description: "Consulta o clima de uma cidade.",
+    parameters: { type: "object", properties: { cidade: { type: "string" } }, required: ["cidade"] },
+  },
+};
+const weatherQuestion = { role: "user", content: "Olinda" };
+const called = {
+  role: "assistant",
+  content: null,
+  tool_calls: [
+    { id: "call_1", type: "function", function: { name: "buscar_clima", arguments: '{"cidade":"Olinda"}' } },
+  ],
+};
+const result = { role: "tool", tool_call_id: "call_1", content: "29 graus, sol" };
+
 /** Provedores simulados para os exemplos que precisam de um provedor "real" falhando. */
 function simulatedUpstreams(): FetchImpl {
   return async (input) => {
@@ -208,6 +227,21 @@ async function basics(): Promise<Section[]> {
       blocks: [await run(app, { path: "/v1/chat/completions", body: chat("diga ola em streaming", { stream: true }) })],
     },
     {
+      title: "Ferramentas",
+      intro:
+        "O mock chama a primeira ferramenta da lista com argumentos tirados do schema. O cliente executa e devolve o resultado, ligado à chamada por `tool_call_id`. A resposta vem em texto.",
+      blocks: [
+        await run(app, {
+          path: "/v1/chat/completions",
+          body: { model: "mock", tools: [weather], messages: [weatherQuestion] },
+        }),
+        await run(app, {
+          path: "/v1/chat/completions",
+          body: { model: "mock", tools: [weather], messages: [weatherQuestion, called, result] },
+        }),
+      ],
+    },
+    {
       title: "Modelo `auto` sem nenhuma chave de provedor",
       intro:
         "Cada provedor sem chave é pulado e o mock atende. Pular provedor não configurado não conta como fallback, por isso `fellback` é `false`.",
@@ -233,7 +267,11 @@ async function basics(): Promise<Section[]> {
         }),
         await run(app, {
           path: "/v1/chat/completions",
-          body: chat("oi", { tools: [{ type: "function", function: { name: "buscar" } }] }),
+          body: {
+            model: "claude-haiku-5-5",
+            response_format: { type: "json_object" },
+            messages: [{ role: "user", content: "oi" }],
+          },
         }),
       ],
     },
@@ -350,6 +388,25 @@ async function simulatedProviders(): Promise<Section[]> {
         await run(app, {
           path: "/v1/chat/completions",
           body: { model: "gpt-6-luna", messages: [{ role: "user", content: "o que e um disjuntor?" }] },
+        }),
+      ],
+    },
+    {
+      title: "Parâmetro que o modelo não usa (simulado)",
+      intro:
+        "O Gemini ignora `temperature`. O pedido é atendido sem o campo, e o aviso vem em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`.",
+      blocks: [
+        await run(app, {
+          path: "/v1/chat/completions",
+          body: {
+            model: "gemini-3.5-flash-lite",
+            temperature: 0.2,
+            messages: [{ role: "user", content: "o que e um disjuntor?" }],
+          },
+          pick: (body) => ({
+            model: (body as { model: string }).model,
+            gateway: (body as { gateway: unknown }).gateway,
+          }),
         }),
       ],
     },

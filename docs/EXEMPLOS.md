@@ -20,6 +20,7 @@ Como ler:
   - [Redação de dados pessoais](#redação-de-dados-pessoais)
   - [Tentativa de injeção de prompt](#tentativa-de-injeção-de-prompt)
   - [Streaming](#streaming)
+  - [Ferramentas](#ferramentas)
   - [Modelo `auto` sem nenhuma chave de provedor](#modelo-auto-sem-nenhuma-chave-de-provedor)
   - [Erros de validação e de autenticação](#erros-de-validação-e-de-autenticação)
   - [Orçamento da chave](#orçamento-da-chave)
@@ -29,6 +30,7 @@ Como ler:
   - [Fallback](#fallback)
   - [Disjuntor: do fechado ao aberto e de volta](#disjuntor-do-fechado-ao-aberto-e-de-volta)
   - [Fallback entre provedores (simulado)](#fallback-entre-provedores-simulado)
+  - [Parâmetro que o modelo não usa (simulado)](#parâmetro-que-o-modelo-não-usa-simulado)
   - [Falha no meio do stream (simulado)](#falha-no-meio-do-stream-simulado)
 - [Cotas](#cotas)
   - [Limite de pedidos por minuto](#limite-de-pedidos-por-minuto)
@@ -248,6 +250,134 @@ data: {"id":"chatcmpl-<uuid>","object":"chat.completion.chunk","created":"<epoch
 data: [DONE]
 ```
 
+### Ferramentas
+
+O mock chama a primeira ferramenta da lista com argumentos tirados do schema. O cliente executa e devolve o resultado, ligado à chamada por `tool_call_id`. A resposta vem em texto.
+
+```bash
+curl -si http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-demo-lucas" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"mock","tools":[{"type":"function","function":{"name":"buscar_clima","description":"Consulta o clima de uma cidade.","parameters":{"type":"object","properties":{"cidade":{"type":"string"}},"required":["cidade"]}}}],"messages":[{"role":"user","content":"Olinda"}]}'
+```
+
+```http
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+x-gateway-provider: mock
+x-gateway-cache: miss
+x-gateway-cost-usd: 0.000034
+x-gateway-cost-saved-usd: 0
+x-ratelimit-limit-requests: 600
+x-ratelimit-remaining-requests: 594
+
+{
+  "id": "chatcmpl-<uuid>",
+  "object": "chat.completion",
+  "created": "<epoch>",
+  "model": "mock",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "call_11f681eadc3daf33e60c1e75",
+            "type": "function",
+            "function": {
+              "name": "buscar_clima",
+              "arguments": "{\"cidade\":\"Olinda\"}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 44,
+    "completion_tokens": 8,
+    "total_tokens": 52
+  },
+  "gateway": {
+    "provider": "mock",
+    "requested_model": "mock",
+    "served_model": "mock",
+    "upstream_model": "mock-1",
+    "cache": "miss",
+    "semantic_score": null,
+    "fellback": false,
+    "attempts": [
+      "mock:ok"
+    ],
+    "cost_usd": 0.000034,
+    "cost_saved_usd": 0,
+    "latency_ms": "<ms>",
+    "redactions": 0,
+    "redactions_by_type": {}
+  }
+}
+```
+
+```bash
+curl -si http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-demo-lucas" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"mock","tools":[{"type":"function","function":{"name":"buscar_clima","description":"Consulta o clima de uma cidade.","parameters":{"type":"object","properties":{"cidade":{"type":"string"}},"required":["cidade"]}}}],"messages":[{"role":"user","content":"Olinda"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"buscar_clima","arguments":"{\"cidade\":\"Olinda\"}"}}]},{"role":"tool","tool_call_id":"call_1","content":"29 graus, sol"}]}'
+```
+
+```http
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+x-gateway-provider: mock
+x-gateway-cache: miss
+x-gateway-cost-usd: 0.000041
+x-gateway-cost-saved-usd: 0
+x-ratelimit-limit-requests: 600
+x-ratelimit-remaining-requests: 593
+
+{
+  "id": "chatcmpl-<uuid>",
+  "object": "chat.completion",
+  "created": "<epoch>",
+  "model": "mock",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Mock mock-1: Olinda 29 graus, sol"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 55,
+    "completion_tokens": 9,
+    "total_tokens": 64
+  },
+  "gateway": {
+    "provider": "mock",
+    "requested_model": "mock",
+    "served_model": "mock",
+    "upstream_model": "mock-1",
+    "cache": "miss",
+    "semantic_score": null,
+    "fellback": false,
+    "attempts": [
+      "mock:ok"
+    ],
+    "cost_usd": 0.000041,
+    "cost_saved_usd": 0,
+    "latency_ms": "<ms>",
+    "redactions": 0,
+    "redactions_by_type": {}
+  }
+}
+```
+
 ### Modelo `auto` sem nenhuma chave de provedor
 
 Cada provedor sem chave é pulado e o mock atende. Pular provedor não configurado não conta como fallback, por isso `fellback` é `false`.
@@ -267,7 +397,7 @@ x-gateway-cache: miss
 x-gateway-cost-usd: 0.0000065
 x-gateway-cost-saved-usd: 0
 x-ratelimit-limit-requests: 600
-x-ratelimit-remaining-requests: 594
+x-ratelimit-remaining-requests: 592
 
 {
   "model": "mock",
@@ -343,7 +473,7 @@ content-type: application/json; charset=utf-8
 curl -si http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-demo-lucas" \
   -H "Content-Type: application/json" \
-  -d '{"model":"mock","messages":[{"role":"user","content":"oi"}],"tools":[{"type":"function","function":{"name":"buscar"}}]}'
+  -d '{"model":"claude-haiku-5-5","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"oi"}]}'
 ```
 
 ```http
@@ -352,9 +482,9 @@ content-type: application/json; charset=utf-8
 
 {
   "error": {
-    "message": "Ferramentas (tools) ainda nao sao aceitas por este gateway.",
+    "message": "O modelo claude-haiku-5-5 nao aceita o parametro response_format neste pedido.",
     "type": "invalid_request_error",
-    "code": "tools_unsupported"
+    "code": "unsupported_parameter"
   }
 }
 ```
@@ -375,8 +505,8 @@ content-type: application/json; charset=utf-8
 {
   "userId": "lucas",
   "dailyBudgetUsd": 5,
-  "spentUsd": 0.0000755,
-  "remainingUsd": 4.9999245,
+  "spentUsd": 0.0001505,
+  "remainingUsd": 4.9998495,
   "rpm": 600
 }
 ```
@@ -396,15 +526,15 @@ content-type: text/plain; version=0.0.4
 
 # HELP llm_gateway_requests_total Pedidos de chat recebidos
 # TYPE llm_gateway_requests_total counter
-llm_gateway_requests_total 7
+llm_gateway_requests_total 10
 # HELP llm_gateway_errors_total Pedidos que terminaram em erro
 # TYPE llm_gateway_errors_total counter
-llm_gateway_errors_total 2
+llm_gateway_errors_total 3
 # HELP llm_gateway_cache_requests_total Pedidos por resultado do cache
 # TYPE llm_gateway_cache_requests_total counter
 llm_gateway_cache_requests_total{result="exact"} 1
 llm_gateway_cache_requests_total{result="semantic"} 0
-llm_gateway_cache_requests_total{result="miss"} 6
+llm_gateway_cache_requests_total{result="miss"} 9
 # HELP llm_gateway_fallbacks_total Pedidos atendidos por um provedor de reserva
 # TYPE llm_gateway_fallbacks_total counter
 llm_gateway_fallbacks_total 0
@@ -423,26 +553,26 @@ llm_gateway_guardrail_redactions_by_type_total{type="email"} 1
 llm_gateway_guardrail_redactions_by_type_total{type="cpf"} 1
 # HELP llm_gateway_cost_usd_total Custo estimado cobrado
 # TYPE llm_gateway_cost_usd_total counter
-llm_gateway_cost_usd_total 0.0000755
+llm_gateway_cost_usd_total 0.0001505
 # HELP llm_gateway_cost_saved_usd_total Custo estimado evitado pelo cache
 # TYPE llm_gateway_cost_saved_usd_total counter
 llm_gateway_cost_saved_usd_total 0.00003
 # HELP llm_gateway_provider_calls_total Chamadas feitas a cada provedor
 # TYPE llm_gateway_provider_calls_total counter
-llm_gateway_provider_calls_total{provider="mock"} 4
+llm_gateway_provider_calls_total{provider="mock"} 6
 # HELP llm_gateway_provider_errors_total Chamadas a cada provedor que falharam
 # TYPE llm_gateway_provider_errors_total counter
 llm_gateway_provider_errors_total{provider="mock"} 0
 # HELP llm_gateway_model_requests_total Pedidos atendidos por modelo, inclusive pelo cache
 # TYPE llm_gateway_model_requests_total counter
-llm_gateway_model_requests_total{model="mock"} 5
+llm_gateway_model_requests_total{model="mock"} 7
 # HELP llm_gateway_tokens_total Tokens cobrados pelos provedores, por modelo e direcao
 # TYPE llm_gateway_tokens_total counter
-llm_gateway_tokens_total{model="mock",direction="input"} 28
-llm_gateway_tokens_total{model="mock",direction="output"} 41
+llm_gateway_tokens_total{model="mock",direction="input"} 127
+llm_gateway_tokens_total{model="mock",direction="output"} 58
 # HELP llm_gateway_model_cost_usd_total Custo estimado cobrado, por modelo
 # TYPE llm_gateway_model_cost_usd_total counter
-llm_gateway_model_cost_usd_total{model="mock"} 0.0000755
+llm_gateway_model_cost_usd_total{model="mock"} 0.0001505
 ```
 
 ### Lista de modelos
@@ -757,6 +887,53 @@ x-ratelimit-remaining-requests: 599
     "attempts": [
       "gpt-6-luna:error",
       "gemini-3.5-flash-lite:ok"
+    ],
+    "cost_usd": 0.0000186,
+    "cost_saved_usd": 0,
+    "latency_ms": "<ms>",
+    "redactions": 0,
+    "redactions_by_type": {}
+  }
+}
+```
+
+### Parâmetro que o modelo não usa (simulado)
+
+O Gemini ignora `temperature`. O pedido é atendido sem o campo, e o aviso vem em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`.
+
+```bash
+curl -si http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-demo-lucas" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gemini-3.5-flash-lite","temperature":0.2,"messages":[{"role":"user","content":"o que e um disjuntor?"}]}'
+```
+
+```http
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+x-gateway-provider: gemini
+x-gateway-cache: miss
+x-gateway-ignored-parameters: temperature
+x-gateway-cost-usd: 0.0000186
+x-gateway-cost-saved-usd: 0
+x-ratelimit-limit-requests: 600
+x-ratelimit-remaining-requests: 598
+
+{
+  "model": "gemini-3.5-flash-lite",
+  "gateway": {
+    "provider": "gemini",
+    "requested_model": "gemini-3.5-flash-lite",
+    "served_model": "gemini-3.5-flash-lite",
+    "upstream_model": "gemini-3.5-flash-lite",
+    "cache": "miss",
+    "semantic_score": null,
+    "fellback": false,
+    "attempts": [
+      "gemini-3.5-flash-lite:ok"
+    ],
+    "ignored_parameters": [
+      "temperature"
     ],
     "cost_usd": 0.0000186,
     "cost_saved_usd": 0,
