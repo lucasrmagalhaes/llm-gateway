@@ -244,7 +244,7 @@ As descrições e os schemas de `tools` e de `response_format` e as sequências 
 - **Um `id` de chamada com dado sensível** vira `call_redacted_1`, `call_redacted_2` e assim por diante, para a chamada continuar ligada ao resultado.
 - **Os nomes** de ferramenta e de formato não são conferidos. Eles só têm letras, dígitos, `_` e `-`, e um marcador os invalidaria. Não ponha dado pessoal neles.
 
-**Sobre `MAX_INPUT_CHARS`.** Muitas ferramentas com descrição longa passam de 32 000 caracteres, e o limite pode subir até 128 000. O custo está na redação: um texto comum leva milissegundos, mas um feito para isso, como uma sequência enorme sem espaços, cresce com o quadrado do tamanho. Medido numa VPS de 6 núcleos: cerca de 0,9 s com 32 000 caracteres, 4 s com 64 000 e 17 s com 128 000, com o processo parado para os outros clientes. Suba só o necessário, e só com clientes de confiança.
+**Sobre `MAX_INPUT_CHARS`.** Muitas ferramentas com descrição longa passam de 32 000 caracteres, e o limite pode subir até 128 000. A redação lê cada trecho uma vez: medido numa VPS de 6 núcleos, 128 000 caracteres levam até algumas dezenas de milissegundos, mesmo num texto feito para ser lento, como uma sequência enorme sem espaços. O que cresce com o limite é o custo do pedido no provedor.
 
 ## Decisões da implementação
 

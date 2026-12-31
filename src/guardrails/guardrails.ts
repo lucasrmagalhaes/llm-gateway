@@ -27,7 +27,56 @@ export function addCounts(into: RedactionCounts, from: RedactionCounts): Redacti
   return into;
 }
 
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+type Replacer = (match: string, offset: number, whole: string) => string;
+
+/**
+ * Padrão achado a partir de um caractere obrigatório do meio, o `anchor`. Como expressão regular única, ele tentaria
+ * começar em cada posição de um texto sem espaços e releria o resto a cada vez: 128 mil caracteres levavam mais de
+ * dez segundos, com o processo parado. Partindo da âncora, cada trecho é lido uma vez, com o mesmo resultado.
+ */
+interface Anchored {
+  anchor: string;
+  /** Caracteres aceitos antes da âncora. Não inclui a própria âncora. */
+  head: RegExp;
+  /** Onde o padrão começa no trecho antes da âncora, ou -1. */
+  start(run: string): number;
+  /** O que vem depois da âncora. Precisa da marca `y`. */
+  tail: RegExp;
+}
+
+function replaceAnchored(text: string, { anchor, head, start, tail }: Anchored, replacer: Replacer): string {
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(anchor); at !== -1; at = text.indexOf(anchor, Math.max(at + 1, from))) {
+    let runStart = at;
+    while (runStart > from && head.test(text.charAt(runStart - 1))) runStart -= 1;
+    const skipped = start(text.slice(runStart, at));
+    tail.lastIndex = at + 1;
+    if (skipped === -1 || !tail.test(text)) continue;
+    const begin = runStart + skipped;
+    out += text.slice(from, begin) + replacer(text.slice(begin, tail.lastIndex), begin, text);
+    from = tail.lastIndex;
+  }
+  return out + text.slice(from);
+}
+
+/** [A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,} */
+const EMAIL: Anchored = {
+  anchor: "@",
+  head: /[A-Z0-9._%+-]/i,
+  start: (run) => (run ? 0 : -1),
+  tail: /[A-Z0-9.-]+\.[A-Z]{2,}/iy,
+};
+/**
+ * JWT: \beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?
+ * Casa a partir do primeiro ponto, para um token que chega aos pedaços ser retido desde o início.
+ */
+const JWT: Anchored = {
+  anchor: ".",
+  head: /[A-Za-z0-9_-]/,
+  start: (run) => run.search(/\beyJ[A-Za-z0-9_-]{8}/),
+  tail: /[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?/y,
+};
 // Os separadores são opcionais. Quem decide se é CPF ou cartão é o dígito verificador, não o formato.
 const CPF = /\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}\b/g;
 const CNPJ = /\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g;
@@ -47,8 +96,7 @@ const SECRETS = [
   /\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{36}\b/g, // GitHub
   /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack
-  // JWT. Casa a partir do primeiro ponto, para um token que chega aos pedaços ser retido desde o início.
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?/g,
+  JWT,
 ];
 
 // As regras rodam sobre o texto em minúsculas e sem acento (veja normalizeForMatch).
@@ -126,8 +174,8 @@ function redact(input: string, streaming: boolean): Redaction {
   let deferredTail = 0;
   let text = input;
   const byType: RedactionCounts = {};
-  const replaceAll = (pattern: RegExp, type: SensitiveType, accept?: (value: string) => boolean) => {
-    text = text.replace(pattern, (match: string, offset: number, whole: string) => {
+  const replaceAll = (pattern: RegExp | Anchored, type: SensitiveType, accept?: (value: string) => boolean) => {
+    const replacer: Replacer = (match, offset, whole) => {
       if (streaming && offset + match.length > whole.length - STREAM_LOOKAHEAD) {
         deferredTail = Math.max(deferredTail, whole.length - offset);
         return match;
@@ -136,7 +184,8 @@ function redact(input: string, streaming: boolean): Redaction {
       count += 1;
       byType[type] = (byType[type] ?? 0) + 1;
       return `[${type}]`;
-    });
+    };
+    text = pattern instanceof RegExp ? text.replace(pattern, replacer) : replaceAnchored(text, pattern, replacer);
   };
 
   replaceAll(EMAIL, "email");
