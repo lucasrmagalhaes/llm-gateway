@@ -24,7 +24,7 @@ O que o gateway aceita e devolve, campo por campo. As respostas completas de cad
 | `GET /health` | nenhuma | Store em uso e, por provedor, se há chave e o estado do disjuntor |
 | `GET /` e `GET /dashboard` | nenhuma | Painel HTML que consulta `/v1/gateway/stats` |
 
-A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GATEWAY_KEYS`. Fora de produção, sem essa variável, existe a chave de demonstração `sk-demo-lucas`.
+A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GATEWAY_KEYS`, com o orçamento e os pedidos por minuto em decimal. Fora de produção, sem essa variável, existe a chave de demonstração `sk-demo-lucas`.
 
 `GATEWAY_PUBLIC_STATS` vem ligada fora de produção e desligada em produção.
 
@@ -150,7 +150,7 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | 401 | `invalid_api_key` | `authentication_error` | Chave desconhecida |
 | 404 | `not_found` | `invalid_request_error` | Rota inexistente |
 | 413 | `body_too_large` | `invalid_request_error` | O corpo passa de 1 MB |
-| 415 | `unsupported_media_type` | `invalid_request_error` | O `content-type` não é `application/json` |
+| 415 | `unsupported_media_type` | `invalid_request_error` | O `content-type` não é `application/json`, ou não veio. Inclui `text/plain`, o padrão do `fetch` com um texto, e o formulário, o padrão do `curl -d` |
 | 429 | `rpm_exceeded` | `rate_limit_error` | Passou do limite de pedidos por minuto da chave |
 | 429 | `budget_exceeded` | `insufficient_quota` | O orçamento diário não comporta a reserva deste pedido |
 | 499 | `client_closed` | `api_error` | O cliente fechou a conexão antes do primeiro pedaço do stream. Ninguém recebe esta resposta. O código existe para o pedido ser contado como erro nas métricas |
@@ -162,7 +162,7 @@ Um teste confere que todo código de erro usado em `src/` está nesta tabela.
 
 Quem deve tentar de novo: 429 `rpm_exceeded` (no minuto seguinte) e 503. Os erros 400 e 401 e o 429 `budget_exceeded` não mudam com repetição.
 
-**O texto do provedor não vai ao cliente.** Ele pode repetir trecho do pedido ou da chave do gateway. A resposta traz só o provedor e o status, com os mesmos códigos HTTP. O texto fica no log do gateway, em `detail`, redigido e com até 500 caracteres, numa linha de nível `warn` por tentativa que falhou. Para achar a linha de um pedido, mande `x-request-id`: ele aparece no log como `reqId`.
+**O texto do provedor não vai ao cliente.** Ele pode repetir trecho do pedido ou da chave do gateway. A resposta traz só o provedor e o status, com os mesmos códigos HTTP. O texto fica no log do gateway, em `detail`, redigido e com até 500 caracteres. As chaves configuradas no gateway, com 8 caracteres ou mais, também saem redigidas, qualquer que seja o formato. Há uma linha de nível `warn` por tentativa que falhou. Para achar a linha de um pedido, mande `x-request-id`: ele aparece no log como `reqId`.
 
 ## Métricas
 
