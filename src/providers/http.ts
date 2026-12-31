@@ -43,9 +43,20 @@ export async function postJson(options: {
 }
 
 export function httpError(provider: string, status: number, payload: unknown): ProviderError {
-  const flags = classifyHttpStatus(status);
+  const flags =
+    status === 400 && isFailedGeneration(payload)
+      ? { retryable: true, tripCircuit: false }
+      : classifyHttpStatus(status);
   const message = extractMessage(payload) || `Provedor ${provider} respondeu HTTP ${status}.`;
   return new ProviderError(message, { ...flags, statusCode: status, provider });
+}
+
+/**
+ * A Groq manda `failed_generation` quando o modelo errou a chamada de ferramenta. O pedido estava certo e o
+ * provedor está de pé, então vale tentar a reserva sem contar para o disjuntor. O formato varia: objeto ou texto.
+ */
+export function isFailedGeneration(payload: unknown): boolean {
+  return (asRecord(asRecord(payload).error).failed_generation ?? null) !== null;
 }
 
 /** Erro de rede ou de tempo esgotado vira falha que abre o disjuntor e permite fallback. */

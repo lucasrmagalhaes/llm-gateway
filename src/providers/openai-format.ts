@@ -9,7 +9,7 @@ import type {
   ToolCall,
 } from "../types.js";
 import { outputChars } from "../util/tokens.js";
-import { asRecord, extractMessage, type FetchImpl } from "./http.js";
+import { asRecord, extractMessage, type FetchImpl, isFailedGeneration } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
 
 /** Formato Chat Completions, usado pela OpenAI, pela Groq e pela DeepSeek. */
@@ -98,10 +98,12 @@ export async function* streamOpenAICompatible(options: {
   for await (const message of messages) {
     if (message.data === "[DONE]") break;
     const chunk = asRecord(parseSseJson(provider, message.data));
-    if (chunk.error) throw streamError(provider, extractMessage(chunk));
+    if (chunk.error) throw streamError(provider, extractMessage(chunk), !isFailedGeneration(chunk));
+    const groq = asRecord(chunk.x_groq);
+    if (groq.error && typeof groq.error === "string") throw streamError(provider, groq.error);
     if (typeof chunk.model === "string") tally.upstreamModel = chunk.model;
     // A Groq manda o uso em x_groq.usage. A OpenAI manda em usage.
-    const usage = asRecord(chunk.usage ?? asRecord(chunk.x_groq).usage);
+    const usage = asRecord(chunk.usage ?? groq.usage);
     if (typeof usage.prompt_tokens === "number") tally.promptTokens = usage.prompt_tokens;
     if (typeof usage.completion_tokens === "number") tally.completionTokens = usage.completion_tokens;
     const choice = asRecord(Array.isArray(chunk.choices) ? chunk.choices[0] : undefined);
