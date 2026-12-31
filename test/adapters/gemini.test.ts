@@ -47,7 +47,7 @@ describe("Gemini: particularidades", () => {
   ];
 
   it("devolve a assinatura na chamada em que ela veio, com e sem stream", async () => {
-    const calls = [{ ...WEATHER_CALL, signature: "sig-1" }, CLOCK_CALL];
+    const calls = [{ ...WEATHER_CALL, state: { provider: "gemini", value: "sig-1" } }, CLOCK_CALL];
     const whole = await complete(response(signedParts, { finishReason: "STOP" }));
     const streamed = await stream(
       ...signedParts.map((part) => response([part])),
@@ -67,7 +67,7 @@ describe("Gemini: particularidades", () => {
     const parts: Json[] = signedParts.map(({ functionCall }) => ({ functionCall }));
     parts.splice(position, 0, { text: "", thoughtSignature: "sig-solta" });
     const streamed = await stream(...parts.map((part) => response([part], { finishReason: "STOP" })));
-    expect(streamed.toolCalls.map((call) => call.signature)).toEqual(["sig-solta", undefined]);
+    expect(streamed.toolCalls.map((call) => call.state?.value)).toEqual(["sig-solta", undefined]);
     expect(streamed.content).toBe("");
   });
 

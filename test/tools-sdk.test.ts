@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_CATALOG } from "../src/catalog.js";
 import type { AdapterFixture, FakeReply, SentRequest } from "./helpers/adapter-contract.js";
 import { choppedSse } from "./helpers/adapter-contract.js";
-import { anthropicFixture } from "./helpers/anthropic-fixture.js";
+import { anthropicFixture, sonnetFixture } from "./helpers/anthropic-fixture.js";
 import { createApp, DEMO_KEY, fakeUpstreams, jsonResponse, type UpstreamName } from "./helpers/app.js";
 import { geminiFixture } from "./helpers/gemini-fixture.js";
 import { openAIFormat } from "./helpers/openai-fixture.js";
@@ -16,6 +16,7 @@ type Fixture = Pick<AdapterFixture, "reply" | "stream" | "readRequest">;
 
 const PROVIDERS: Array<[upstream: UpstreamName, model: string, fixture: Fixture]> = [
   ["openai", "gpt-6-luna", openAIFormat],
+  ["anthropic", "claude-sonnet-5-6", sonnetFixture],
   ["anthropic", "claude-haiku-5-5", anthropicFixture],
   ["gemini", "gemini-3.5-flash-lite", geminiFixture],
   ["groq", "gpt-oss-120b", openAIFormat],
@@ -91,7 +92,7 @@ describe("ciclo de ferramenta com o SDK oficial da OpenAI", () => {
     ]);
   }
 
-  describe.each(PROVIDERS)("%s", (upstream, model, fixture) => {
+  describe.each(PROVIDERS)("%s, %s", (upstream, model, fixture) => {
     it("usa um modelo do catalogo padrao", () => {
       expect(DEFAULT_CATALOG.find((entry) => entry.id === model)?.provider).toBe(upstream);
     });

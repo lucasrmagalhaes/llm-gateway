@@ -9,11 +9,13 @@ import {
   model,
   readRequest,
   START,
+  sonnetFixture,
   toolFrames,
 } from "../helpers/anthropic-fixture.js";
 import { jsonResponse, sseResponse } from "../helpers/app.js";
 
 describeAdapterContract(anthropicFixture);
+describeAdapterContract(sonnetFixture);
 
 describe("Anthropic: particularidades", () => {
   const provider = create(async () => jsonResponse({}));
