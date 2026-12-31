@@ -123,6 +123,51 @@ describe("deteccao de injecao", () => {
   });
 });
 
+describe("custo da redacao", () => {
+  // As expressões que a varredura linear substituiu. Servem de gabarito: a detecção precisa ser a mesma.
+  const OLD_EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+  const OLD_JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?/g;
+
+  it("acha os mesmos emails e tokens que as expressoes regulares originais", () => {
+    // Pedaços escolhidos para cair nas bordas das expressões. O gerador tem semente fixa.
+    const pieces =
+      "a|Z|9|.|-|_|%|+|@|@@| |é|ſ|\n|co|com|.com|b@c.de|.x@c.de|a@b.com.|eyJ|-eyJ|eyJabcdefgh|eyJabcdefgh.|abcdefgh".split(
+        "|",
+      );
+    let seed = 7;
+    const next = (limit: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % limit;
+    };
+    const found = { email: 0, segredo: 0 };
+    for (let round = 0; round < 40_000; round += 1) {
+      const text = Array.from({ length: 1 + next(14) }, () => pieces[next(pieces.length)]).join("");
+      const emails = text.match(OLD_EMAIL)?.length ?? 0;
+      const afterEmails = text.replace(OLD_EMAIL, "[email]");
+      const tokens = afterEmails.match(OLD_JWT)?.length ?? 0;
+      const result = redactSensitive(text);
+      expect(result.text, JSON.stringify(text)).toBe(afterEmails.replace(OLD_JWT, "[segredo]"));
+      expect(result.count).toBe(emails + tokens);
+      found.email += emails;
+      found.segredo += tokens;
+    }
+    // Sem casos de verdade, a comparação não provaria nada.
+    expect(found.email).toBeGreaterThan(5_000);
+    expect(found.segredo).toBeGreaterThan(1_000);
+  });
+
+  it.each(["a", "a.", "a@", "@", "1", "-", "sk-", "eyJ-", "eyJabcdefgh-", "x@a."])(
+    "128 mil caracteres de %j nao param o processo",
+    (piece) => {
+      const text = piece.repeat(Math.ceil(128_000 / piece.length));
+      const started = performance.now();
+      redactSensitive(text);
+      // Fica em dezenas de milissegundos. Com as expressões originais, passava de dez segundos.
+      expect(performance.now() - started).toBeLessThan(1_500);
+    },
+  );
+});
+
 describe("modos do guardrail", () => {
   const sensitive = user("meu email e ana@example.com");
 

@@ -9,7 +9,7 @@ import { type ChatDeps, handleChat, handleChatStream } from "./chat/handle-chat.
 import { InFlight } from "./chat/in-flight.js";
 import { type AppConfig, authenticate, configWarnings, DEMO_KEY, loadConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
-import { Guardrails } from "./guardrails/guardrails.js";
+import { Guardrails, redactSensitive } from "./guardrails/guardrails.js";
 import { parseChatRequest } from "./http/chat-request.js";
 import { renderDashboard } from "./http/dashboard-html.js";
 import { Metrics } from "./metrics/metrics.js";
@@ -32,7 +32,36 @@ export interface BuildOptions {
    * testes. Sem ela, fica desligada.
    */
   telemetry?: Telemetry;
+  /** Destino do log. Sem ele, a saída padrão. */
+  logStream?: { write(line: string): void };
 }
+
+/** Bastante para o motivo de uma recusa, e pouco para uma resposta de erro enorme não encher o log. */
+const MAX_LOGGED_DETAIL = 500;
+
+/** O texto do provedor pode repetir o pedido ou a chave: sai redigido mesmo com GUARDRAIL_MODE=off. */
+function loggedDetail(detail: string | undefined): string | undefined {
+  // A sobra no corte evita que um dado partido no limite escape da redação.
+  return detail ? redactSensitive(detail.slice(0, 2 * MAX_LOGGED_DETAIL)).text.slice(0, MAX_LOGGED_DETAIL) : undefined;
+}
+
+const INVALID_JSON = { status: 400, message: "O corpo do pedido nao e um JSON valido.", code: "invalid_json" };
+/** Erros do Fastify na leitura do corpo. Um JSON com a chave __proto__ chega como inválido. */
+const BODY_ERRORS: Record<string, { status: number; message: string; code: string } | undefined> = {
+  FST_ERR_CTP_INVALID_JSON_BODY: INVALID_JSON,
+  FST_ERR_CTP_EMPTY_JSON_BODY: INVALID_JSON,
+  FST_ERR_CTP_INVALID_CONTENT_LENGTH: {
+    status: 400,
+    message: "O tamanho do corpo nao bate com o cabecalho Content-Length.",
+    code: "validation_error",
+  },
+  FST_ERR_CTP_BODY_TOO_LARGE: { status: 413, message: "O corpo do pedido passa de 1 MB.", code: "body_too_large" },
+  FST_ERR_CTP_INVALID_MEDIA_TYPE: {
+    status: 415,
+    message: "O corpo do pedido precisa ser application/json.",
+    code: "unsupported_media_type",
+  },
+};
 
 function requireKey(authorization: string | undefined, config: AppConfig): ApiKey {
   try {
@@ -97,7 +126,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   const telemetry = options.telemetry ?? Telemetry.disabled();
 
   const app = Fastify({
-    logger: config.logLevel === "silent" ? false : { level: config.logLevel },
+    logger: config.logLevel === "silent" ? false : { level: config.logLevel, stream: options.logStream },
     genReqId: () => randomUUID(),
     requestIdHeader: "x-request-id",
   });
@@ -140,6 +169,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       return reply.status(error.statusCode).send({
         error: { message: error.message, type: error.type, code: error.code },
       });
+    }
+    // O corpo que o Fastify recusa antes da rota é erro do cliente, e não do gateway.
+    const rejected = error instanceof Error && BODY_ERRORS[(error as { code?: string }).code ?? ""];
+    if (rejected) {
+      const { status, message, code } = rejected;
+      return reply.status(status).send({ error: { message, type: "invalid_request_error", code } });
     }
     request.log.error({ err: error }, "erro interno");
     return reply.status(500).send({
@@ -255,6 +290,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       fallback: headerValue(request.headers["x-gateway-fallback"]),
       cache: headerValue(request.headers["x-gateway-cache"]),
     };
+    const requestDeps: ChatDeps = {
+      ...deps,
+      onProviderError: ({ provider, errorType, message, detail }, model) =>
+        request.log.warn({ provider, model: model.id, errorType, detail: loggedDetail(detail) }, message),
+    };
     trace.describe({ model: chatRequest.model, stream: streaming, userId: apiKey.userId });
 
     if (streaming) {
@@ -263,7 +303,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       reply.raw.on("close", () => {
         if (!reply.raw.writableFinished) disconnect.abort();
       });
-      const stream = await handleChatStream(deps, apiKey, chatRequest, chatHeaders, disconnect.signal, trace);
+      const stream = await handleChatStream(requestDeps, apiKey, chatRequest, chatHeaders, disconnect.signal, trace);
       return reply
         .headers(stream.headers)
         .header("content-type", "text/event-stream; charset=utf-8")
@@ -272,7 +312,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
         .send(Readable.from(stream.frames));
     }
 
-    const result = await handleChat(deps, apiKey, chatRequest, chatHeaders, trace);
+    const result = await handleChat(requestDeps, apiKey, chatRequest, chatHeaders, trace);
     reply.headers(result.headers);
     return result.body;
   }

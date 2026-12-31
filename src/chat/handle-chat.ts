@@ -86,6 +86,8 @@ export interface ChatDeps {
   clock: Clock;
   fetchImpl: FetchImpl;
   onObservationError?: (error: unknown) => void;
+  /** Falha de uma tentativa, para o log do pedido. */
+  onProviderError?: RouteOptions["onProviderError"];
 }
 
 interface RateInfo {
@@ -209,6 +211,7 @@ async function prepare(
     // O texto que a telemetria grava passa pelos mesmos guardrails de saída da resposta.
     observer: trace.attempts((text) => deps.guardrails.inspectOutput(text).content),
     onObserverError: deps.onObservationError,
+    onProviderError: deps.onProviderError,
   };
   assertSupported(route);
   // Duas perguntas parecidas pedem a mesma ferramenta com argumentos diferentes. Só a igualdade serve aqui.
@@ -687,7 +690,7 @@ class LiveStream {
       // O que estava retido pelo redator já foi gerado: sai, redigido, antes do aviso de erro.
       const tail = redactor?.flush();
       if (tail) this.events.publish({ type: "delta", delta: { content: tail } });
-      const message = error instanceof Error ? error.message : "Falha no stream.";
+      const message = error instanceof ProviderError ? error.message : "Falha no stream.";
       await this.settleInterrupted(error).catch((failed: unknown) => this.context.deps.onObservationError?.(failed));
       this.events.publish({ type: "error", message });
     } finally {

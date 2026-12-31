@@ -386,7 +386,11 @@ export function describeAdapterContract(fixture: AdapterFixture): void {
     it("falha com ProviderError quando o stream traz um erro no meio da chamada", async () => {
       const frames = fixture.stream({ toolCalls: TWO_CALLS });
       const broken = [...frames.slice(0, 2), fixture.streamError("caiu no meio")];
-      await expect(stream(broken)).rejects.toMatchObject({ name: "ProviderError", message: "caiu no meio" });
+      await expect(stream(broken)).rejects.toMatchObject({
+        name: "ProviderError",
+        message: `O provedor ${model.provider} interrompeu o stream.`,
+        detail: "caiu no meio",
+      });
     });
 
     it("falha quando o stream acaba com uma chamada e sem motivo de parada", async () => {

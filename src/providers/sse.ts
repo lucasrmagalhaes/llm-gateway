@@ -138,23 +138,30 @@ export class StreamTally {
   }
 
   /**
-   * Fecha as chamadas no fim do stream. Uma chamada sem nenhum fragmento não tem argumentos: o cliente
-   * espera JSON, então recebe "{}". Sem motivo de parada, a conexão caiu e a última chamada pode estar
-   * cortada, e entregar isso como pronto faria o cliente executar uma chamada pela metade.
+   * Fim do stream. Sem motivo de parada, a resposta pode estar cortada: entregá-la como pronta enganaria o
+   * cliente, gravaria um texto pela metade no cache ou o faria executar uma chamada incompleta. Por isso é
+   * falha do provedor, com o uso que ele chegou a informar.
+   *
+   * Uma chamada sem nenhum fragmento não tem argumentos: o cliente espera JSON, então recebe "{}". Sem contagem do
+   * provedor, os tokens de saída são estimados em 4 caracteres por token, como no caminho sem streaming.
    */
-  *closeTools(provider: string): Generator<StreamEvent> {
-    if (this.toolChars.length > 0 && !this.finishReason) throw streamError(provider, "");
+  *finish(provider: string): Generator<StreamEvent> {
+    const { promptTokens } = this;
+    if (!this.finishReason) {
+      const { completionTokens } = outputTokens(this.completionTokens, this.chars);
+      const usage = promptTokens > 0 ? { promptTokens, completionTokens } : undefined;
+      throw streamError(provider, {
+        message: `O provedor ${provider} encerrou o stream antes do fim da resposta.`,
+        usage,
+      });
+    }
     for (const [index, chars] of this.toolChars.entries()) {
       if (chars === 0) yield this.toolArguments(index, "{}");
     }
-  }
-
-  /** Sem contagem do provedor, estima 4 caracteres por token, como no caminho sem streaming. */
-  done(): StreamEvent {
-    return {
+    yield {
       type: "done",
-      finishReason: finishWithTools(this.finishReason ?? "stop", this.toolChars.length > 0),
-      promptTokens: this.promptTokens,
+      finishReason: finishWithTools(this.finishReason, this.toolChars.length > 0),
+      promptTokens,
       ...outputTokens(this.completionTokens, this.chars),
       upstreamModel: this.upstreamModel,
     };
@@ -183,10 +190,16 @@ export function outputTokens(
   return { completionTokens: Math.max(1, Math.ceil(chars / 4)), completionTokensEstimated: true };
 }
 
-export function streamError(provider: string, message: string, tripCircuit = true, usage?: TokenUsage): ProviderError {
-  return new ProviderError(message || `O provedor ${provider} interrompeu o stream.`, {
+/** `message` vai ao cliente e é escrita pelo gateway. O texto do provedor vai em `detail`. */
+export function streamError(
+  provider: string,
+  options: { message?: string; detail?: string; tripCircuit?: boolean; usage?: TokenUsage },
+): ProviderError {
+  const { message = `O provedor ${provider} interrompeu o stream.`, detail, tripCircuit = true, usage } = options;
+  return new ProviderError(message, {
     retryable: true,
     tripCircuit,
+    detail,
     statusCode: 502,
     provider,
     errorType: "stream_error",
@@ -202,6 +215,6 @@ export function parseSseJson(provider: string, data: string): unknown {
   try {
     return JSON.parse(data);
   } catch {
-    throw streamError(provider, `O provedor ${provider} mandou um evento de stream que nao e JSON.`);
+    throw streamError(provider, { message: `O provedor ${provider} mandou um evento de stream que nao e JSON.` });
   }
 }

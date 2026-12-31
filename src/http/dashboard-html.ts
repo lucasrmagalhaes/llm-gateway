@@ -79,6 +79,7 @@ const dashboardHtml = `<!doctype html>
       .stat { background: var(--card); padding: 16px 18px 18px; }
       .stat span { display: block; color: var(--muted); font-family: "IBM Plex Sans", "Segoe UI", sans-serif; font-size: 13px; }
       .stat strong { display: block; margin-top: 8px; font-size: 28px; font-weight: 500; font-variant-numeric: tabular-nums; }
+      .table-wrap { overflow-x: auto; }
       table { width: 100%; border-collapse: collapse; font-family: "IBM Plex Sans", "Segoe UI", sans-serif; font-size: 14px; }
       th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
       th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -111,7 +112,7 @@ const dashboardHtml = `<!doctype html>
         <div class="status" id="status">Aguardando a primeira leitura.</div>
       </form>
       <section class="grid" id="cards"></section>
-      <section class="table-wrap">
+      <section class="table-wrap" tabindex="0" aria-label="Numeros por provedor">
         <table>
           <thead>
             <tr>

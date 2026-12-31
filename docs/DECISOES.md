@@ -24,7 +24,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 | [18](#18-um-span-por-tentativa-filho-do-span-do-pedido) | Um span por tentativa, filho do span do pedido | Os tokens aparecem em dois spans do mesmo trace |
 | [19](#19-telemetria-só-com-destino-configurado) | Telemetria só com destino configurado | Um SDK registrado de fora não recebe os spans do gateway |
 | [20](#20-langfuse-por-otlp-como-opção-com-exportador-próprio) | Langfuse por OTLP como opção, com exportador próprio | Autenticação e tradução seguem a documentação, sem teste contra um Langfuse real |
-| [21](#21-parâmetro-sem-suporte-é-erro) | Parâmetro sem suporte é erro, exceto `temperature` | Quem não lê o aviso não sabe que `temperature` foi ignorada |
+| [21](#21-parâmetro-sem-suporte-é-erro) | Parâmetro sem suporte é erro, exceto os de amostragem | Quem não lê o aviso não sabe que `temperature`, `top_p` ou `seed` foi ignorado |
 | [22](#22-o-estado-das-chamadas-fica-no-gateway) | O estado das chamadas fica no gateway | Mais um estado no store |
 | [23](#23-redação-nos-valores-do-json-dos-argumentos) | Redação nos valores do JSON dos argumentos | Argumentos saem de uma vez no streaming |
 | [24](#24-pedidos-idênticos-em-voo-dividem-a-chamada) | Pedidos idênticos em voo dividem a chamada | Uma falha chega a todos os que esperavam |

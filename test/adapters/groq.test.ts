@@ -72,7 +72,8 @@ describe("Groq: particularidades", () => {
     const frames = [chunk({ content: "um" }), sseData({ choices: [], x_groq: { error: "motor parou" } })];
     await expect(stream(frames)).rejects.toMatchObject({
       name: "ProviderError",
-      message: "motor parou",
+      message: "O provedor groq interrompeu o stream.",
+      detail: "motor parou",
       retryable: true,
       tripCircuit: true,
     });
@@ -85,7 +86,7 @@ describe("Groq: particularidades", () => {
     const body = { error: { message: "Invalid tool call generated", failed_generation } };
     const modelFailure = {
       name: "ProviderError",
-      message: "Invalid tool call generated",
+      detail: "Invalid tool call generated",
       retryable: true,
       tripCircuit: false,
     };
@@ -108,7 +109,12 @@ describe("Groq: particularidades", () => {
     ];
     for (const respond of responses) {
       const provider = create(async () => respond());
-      const rejected = { message: "invalido", retryable: false, tripCircuit: false };
+      const rejected = {
+        message: "Provedor groq respondeu HTTP 400.",
+        detail: "invalido",
+        retryable: false,
+        tripCircuit: false,
+      };
       await expect(provider.complete(call)).rejects.toMatchObject(rejected);
       await expect(collect(provider.stream(call))).rejects.toMatchObject(rejected);
     }

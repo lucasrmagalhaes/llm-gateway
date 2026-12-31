@@ -127,7 +127,7 @@ Com `stream: true` a resposta é `text/event-stream`. Cada evento é uma linha `
 3. Um pedaço final com `delta` vazio, `finish_reason`, `usage` e o objeto `gateway`.
 4. `data: [DONE]`.
 
-Se o provedor falhar depois do primeiro pedaço, o stream traz um quadro `data: {"error": {...}}` com o código `upstream_stream_error` e termina **sem** `[DONE]`. Um cliente que não vê `[DONE]` deve tratar a resposta como incompleta. Falhas antes do primeiro pedaço voltam como erro HTTP comum, em JSON.
+Se o provedor falhar depois do primeiro pedaço, ou encerrar o stream sem dizer o motivo de parada, o stream traz um quadro `data: {"error": {...}}` com o código `upstream_stream_error` e termina **sem** `[DONE]`. Um cliente que não vê `[DONE]` deve tratar a resposta como incompleta, e ela não entra no cache. Falhas antes do primeiro pedaço voltam como erro HTTP comum, em JSON.
 
 ## Erros
 
@@ -136,6 +136,7 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | Status | `code` | `type` | Quando |
 | --- | --- | --- | --- |
 | 400 | `validation_error` | `invalid_request_error` | Corpo fora do formato: campo obrigatório ausente, tipo errado, valor fora da faixa, schema com mais de 100 níveis |
+| 400 | `invalid_json` | `invalid_request_error` | O corpo não é JSON, está vazio ou tem a chave `__proto__`, que o servidor recusa em qualquer nível |
 | 400 | `empty_message` | `invalid_request_error` | Mensagem sem texto |
 | 400 | `unsupported_parameter` | `invalid_request_error` | O modelo pedido, ou o gateway, não aceita um campo do pedido ou um tipo de conteúdo, como imagem |
 | 400 | `invalid_tool_history` | `invalid_request_error` | Chamada de ferramenta sem resultado, ou resultado sem chamada |
@@ -143,11 +144,13 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | 400 | `unknown_model` | `invalid_request_error` | O `model` não está no catálogo |
 | 400 | `fallback_required` | `invalid_request_error` | `x-gateway-fallback: off` com o modelo `auto` |
 | 400 | `input_too_large` | `invalid_request_error` | As mensagens e as definições de ferramenta e de formato somam mais de `MAX_INPUT_CHARS` caracteres (32 000 por padrão) |
-| 400 | `guardrail_blocked` | `invalid_request_error` | Tentativa de injeção, ou dado sensível no modo `block` |
-| 400 | `upstream_rejected` | `invalid_request_error` | O provedor recusou o pedido com 400 ou 422. A mensagem dele vem junto |
+| 400 | `guardrail_blocked` | `invalid_request_error` | Tentativa de injeção, dado sensível no modo `block`, ou dado sensível num campo de schema que não pode ser redigido |
+| 400 | `upstream_rejected` | `invalid_request_error` | O provedor recusou o pedido com 400 ou 422. A resposta diz o provedor e o status, e o motivo fica no log do gateway |
 | 401 | `missing_api_key` | `authentication_error` | Sem `Authorization: Bearer` |
 | 401 | `invalid_api_key` | `authentication_error` | Chave desconhecida |
 | 404 | `not_found` | `invalid_request_error` | Rota inexistente |
+| 413 | `body_too_large` | `invalid_request_error` | O corpo passa de 1 MB |
+| 415 | `unsupported_media_type` | `invalid_request_error` | O `content-type` não é `application/json` |
 | 429 | `rpm_exceeded` | `rate_limit_error` | Passou do limite de pedidos por minuto da chave |
 | 429 | `budget_exceeded` | `insufficient_quota` | O orçamento diário não comporta a reserva deste pedido |
 | 499 | `client_closed` | `api_error` | O cliente fechou a conexão antes do primeiro pedaço do stream. Ninguém recebe esta resposta. O código existe para o pedido ser contado como erro nas métricas |
@@ -158,6 +161,8 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 Um teste confere que todo código de erro usado em `src/` está nesta tabela.
 
 Quem deve tentar de novo: 429 `rpm_exceeded` (no minuto seguinte) e 503. Os erros 400 e 401 e o 429 `budget_exceeded` não mudam com repetição.
+
+**O texto do provedor não vai ao cliente.** Ele pode repetir trecho do pedido ou da chave do gateway. A resposta traz só o provedor e o status, com os mesmos códigos HTTP. O texto fica no log do gateway, em `detail`, redigido e com até 500 caracteres, numa linha de nível `warn` por tentativa que falhou. Para achar a linha de um pedido, mande `x-request-id`: ele aparece no log como `reqId`.
 
 ## Métricas
 

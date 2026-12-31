@@ -14,7 +14,7 @@ import type {
 } from "../types.js";
 import { outputChars } from "../util/tokens.js";
 import { restoreThinking, savedThinking, ThinkingCollector, thinkingState } from "./anthropic-thinking.js";
-import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
+import { asRecord, extractMessage, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
 import { firstRejected, ignoredSampling, type SamplingParameter } from "./support.js";
 
@@ -308,13 +308,12 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
       const usage = asRecord(event.usage);
       if (typeof usage.output_tokens === "number") tally.completionTokens = usage.output_tokens;
     } else if (event.type === "error") {
-      throw streamError("anthropic", String(asRecord(event.error).message ?? ""));
+      throw streamError("anthropic", { detail: extractMessage(event) });
     } else if (event.type === "message_stop") {
       break;
     }
   }
-  yield* tally.closeTools("anthropic");
-  yield tally.done();
+  yield* tally.finish("anthropic");
 }
 
 function readToolCalls(blocks: Record<string, unknown>[], prefix: string): ToolCall[] {

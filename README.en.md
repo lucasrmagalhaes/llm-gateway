@@ -22,7 +22,7 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 755, with no external network, covering 97.6% of statements and 91.8% of branches |
+| Tests | 792, with no external network, covering 97.6% of statements and 92.2% of branches |
 | Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming, and completes the tool cycle on the five simulated providers |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
@@ -452,7 +452,7 @@ The ones that matter most, with the cost of each. The context, the discarded alt
 
 ## Configuration
 
-All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env` if it exists. Numeric values out of range stop startup with a clear message.
+All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env` if it exists. Numeric values out of range, or not written in decimal (`0x10`, `1e5`), stop startup with a clear message.
 
 | Variable | What for |
 | --- | --- |
@@ -540,7 +540,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9095 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 755 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 792 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode
