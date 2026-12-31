@@ -213,7 +213,8 @@ describe("streaming", () => {
   it("troca de provedor quando a falha vem antes do primeiro pedaco", async () => {
     const upstreams = fakeUpstreams({
       openai: () => upstreamError(503),
-      gemini: () => sseResponse([sseData({ candidates: [{ content: { parts: [{ text: "reserva" }] } }] })]),
+      gemini: () =>
+        sseResponse([sseData({ candidates: [{ content: { parts: [{ text: "reserva" }] }, finishReason: "STOP" }] })]),
     });
     const app = track(
       await createApp({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl }),
@@ -283,6 +284,78 @@ describe("streaming", () => {
     // Nada foi gravado no cache: o pedido seguinte nao acerta (e encontra o circuito aberto).
     const next = await postChat(app, ask("gpt-6-luna", "oi"));
     expect(next.headers["x-gateway-cache"]).not.toBe("exact");
+  });
+
+  it.each<[string, string, string[]]>([
+    [
+      "OpenAI, com conexao fechada",
+      "gpt-6-luna",
+      [sseData({ model: "upstream", choices: [{ delta: { content: "resposta pela metade" } }] })],
+    ],
+    [
+      "OpenAI, com [DONE] e sem finish_reason",
+      "gpt-6-luna",
+      [
+        sseData({ model: "upstream", choices: [{ delta: { content: "resposta pela metade" } }] }),
+        sseData({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 40 } }),
+        "data: [DONE]\n\n",
+      ],
+    ],
+    [
+      "Anthropic",
+      "claude-haiku-5-5",
+      [
+        sseData({ type: "message_start", message: { model: "upstream", usage: { input_tokens: 100 } } }),
+        sseData({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "resposta pela metade" } }),
+      ],
+    ],
+    [
+      "Gemini",
+      "gemini-3.5-flash-lite",
+      [sseData({ candidates: [{ content: { parts: [{ text: "resposta pela metade" }] } }] })],
+    ],
+  ])("texto sem motivo de parada termina em erro e nao vai para o cache: %s", async (_title, model, chunks) => {
+    const upstreams = fakeUpstreams({
+      openai: () => sseResponse(chunks),
+      anthropic: () => sseResponse(chunks),
+      gemini: () => sseResponse(chunks),
+    });
+    const keys = { OPENAI_API_KEY: "a", ANTHROPIC_API_KEY: "b", GEMINI_API_KEY: "c" };
+    const app = track(await createApp(keys, { fetchImpl: upstreams.fetchImpl }));
+    for (const calls of [1, 2]) {
+      const response = await postChat(app, ask(model, "conta uma historia"));
+      const stream = parseStream(response.body);
+      // O texto que ja existia chega ao cliente, seguido do aviso de que esta incompleto.
+      expect(stream.content).toBe("resposta pela metade");
+      expect(stream.error).toMatchObject({ code: "upstream_stream_error" });
+      expect(stream.done).toBe(false);
+      expect(response.headers["x-gateway-cache"]).toBe("miss");
+      expect(upstreams.calls).toHaveLength(calls);
+    }
+    expect(await spent(app)).toBeGreaterThan(0);
+  });
+
+  it("cobra o uso que o provedor informou antes de cortar o texto", async () => {
+    const chunks = [
+      sseData({ model: "upstream", choices: [{ delta: { content: "metade" } }] }),
+      sseData({ choices: [], usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 } }),
+    ];
+    const upstreams = fakeUpstreams({ openai: () => sseResponse(chunks) });
+    const app = track(await createApp({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
+    await postChat(app, ask("gpt-6-luna", "oi"));
+    expect(await spent(app)).toBeCloseTo(0.6, 6);
+  });
+
+  it("um stream vazio passa para a reserva", async () => {
+    const upstreams = fakeUpstreams({
+      openai: () => sseResponse(["data: [DONE]\n\n"]),
+      groq: () => sseResponse(openAiSse(["da reserva"])),
+    });
+    const keys = { OPENAI_API_KEY: "a", GROQ_API_KEY: "b" };
+    const app = track(await createApp(keys, { fetchImpl: upstreams.fetchImpl }));
+    const stream = parseStream((await postChat(app, ask("gpt-6-luna", "oi"))).body);
+    expect(stream.content).toBe("da reserva");
+    expect(stream.done).toBe(true);
   });
 
   it("trata o provedor que para de responder no meio como tempo esgotado", async () => {

@@ -313,8 +313,7 @@ async function* streamAnthropic(apiKey: string, fetchImpl: FetchImpl, call: Stre
       break;
     }
   }
-  yield* tally.closeTools("anthropic");
-  yield tally.done();
+  yield* tally.finish("anthropic");
 }
 
 function readToolCalls(blocks: Record<string, unknown>[], prefix: string): ToolCall[] {

@@ -234,10 +234,9 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
     yield start;
     yield tally.toolArguments(start.index, toolCall.arguments);
   }
-  yield* tally.closeTools("gemini");
   tally.promptTokens = reader.promptTokens;
   tally.completionTokens = reader.completionTokens;
-  yield tally.done();
+  yield* tally.finish("gemini");
 }
 
 function unsupported(_model: CatalogModel, options: RequestedOptions): string | null {

@@ -130,12 +130,12 @@ describe("Gemini: particularidades", () => {
   it("nao mostra o raciocinio como texto, com e sem stream", async () => {
     const parts = [{ text: "deixa eu pensar", thought: true }, { text: "resposta" }];
     expect((await complete(response(parts))).content).toBe("resposta");
-    expect((await stream(...parts.map((part) => response([part])))).content).toBe("resposta");
+    expect((await stream(...parts.map((part) => response([part], { finishReason: "STOP" })))).content).toBe("resposta");
   });
 
   it("soma os tokens de raciocinio na saida, com e sem stream", async () => {
     const payload = {
-      ...response([{ text: "ok" }]),
+      ...response([{ text: "ok" }], { finishReason: "STOP" }),
       usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 2, thoughtsTokenCount: 30 },
     };
     expect(await complete(payload)).toMatchObject({ promptTokens: 4, completionTokens: 32 });

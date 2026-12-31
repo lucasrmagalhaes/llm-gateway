@@ -133,8 +133,7 @@ export async function* streamOpenAICompatible(options: {
       if (typeof fn.arguments === "string" && fn.arguments.length > 0) yield tally.toolArguments(index, fn.arguments);
     }
   }
-  yield* tally.closeTools(provider);
-  yield tally.done();
+  yield* tally.finish(provider);
 }
 
 function readToolCalls(value: unknown): ToolCall[] {

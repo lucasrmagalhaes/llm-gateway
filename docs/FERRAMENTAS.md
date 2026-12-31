@@ -255,7 +255,7 @@ Pontos que só apareceram ao escrever os adaptadores:
 - **`stop`** é limitado a 4 sequências para todos, inclusive o Gemini, que aceita 5. Assim o pedido serve em toda a cadeia.
 - **Gemini no stream.** As chamadas saem no fim da resposta, porque a assinatura pode vir numa parte separada. Uma assinatura solta fica com a primeira chamada.
 - **Tokens de raciocínio do Gemini** agora entram na saída e no custo. Antes ficavam de fora.
-- **Stream com chamada e sem motivo de parada** é tratado como falha do provedor, porque os argumentos podem estar cortados.
+- **Stream sem motivo de parada** é tratado como falha do provedor, com ou sem chamada, porque o texto ou os argumentos podem estar cortados.
 - **`schema_enforcement_failed`**, da Anthropic, vira `length`.
 - **Cache.** O semântico fica fora dos pedidos com `tools`, e uma resposta com `content_filter` não é gravada em nenhum dos dois.
 

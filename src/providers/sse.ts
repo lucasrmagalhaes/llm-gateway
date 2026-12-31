@@ -138,23 +138,27 @@ export class StreamTally {
   }
 
   /**
-   * Fecha as chamadas no fim do stream. Uma chamada sem nenhum fragmento não tem argumentos: o cliente
-   * espera JSON, então recebe "{}". Sem motivo de parada, a conexão caiu e a última chamada pode estar
-   * cortada, e entregar isso como pronto faria o cliente executar uma chamada pela metade.
+   * Fim do stream. Sem motivo de parada, a resposta pode estar cortada: entregá-la como pronta enganaria o
+   * cliente, gravaria um texto pela metade no cache ou o faria executar uma chamada incompleta. Por isso é
+   * falha do provedor, com o uso que ele chegou a informar.
+   *
+   * Uma chamada sem nenhum fragmento não tem argumentos: o cliente espera JSON, então recebe "{}". Sem contagem do
+   * provedor, os tokens de saída são estimados em 4 caracteres por token, como no caminho sem streaming.
    */
-  *closeTools(provider: string): Generator<StreamEvent> {
-    if (this.toolChars.length > 0 && !this.finishReason) throw streamError(provider, "");
+  *finish(provider: string): Generator<StreamEvent> {
+    const { promptTokens } = this;
+    if (!this.finishReason) {
+      const { completionTokens } = outputTokens(this.completionTokens, this.chars);
+      const usage = promptTokens > 0 ? { promptTokens, completionTokens } : undefined;
+      throw streamError(provider, `O provedor ${provider} encerrou o stream antes do fim da resposta.`, true, usage);
+    }
     for (const [index, chars] of this.toolChars.entries()) {
       if (chars === 0) yield this.toolArguments(index, "{}");
     }
-  }
-
-  /** Sem contagem do provedor, estima 4 caracteres por token, como no caminho sem streaming. */
-  done(): StreamEvent {
-    return {
+    yield {
       type: "done",
-      finishReason: finishWithTools(this.finishReason ?? "stop", this.toolChars.length > 0),
-      promptTokens: this.promptTokens,
+      finishReason: finishWithTools(this.finishReason, this.toolChars.length > 0),
+      promptTokens,
       ...outputTokens(this.completionTokens, this.chars),
       upstreamModel: this.upstreamModel,
     };

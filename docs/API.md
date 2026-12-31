@@ -127,7 +127,7 @@ Com `stream: true` a resposta é `text/event-stream`. Cada evento é uma linha `
 3. Um pedaço final com `delta` vazio, `finish_reason`, `usage` e o objeto `gateway`.
 4. `data: [DONE]`.
 
-Se o provedor falhar depois do primeiro pedaço, o stream traz um quadro `data: {"error": {...}}` com o código `upstream_stream_error` e termina **sem** `[DONE]`. Um cliente que não vê `[DONE]` deve tratar a resposta como incompleta. Falhas antes do primeiro pedaço voltam como erro HTTP comum, em JSON.
+Se o provedor falhar depois do primeiro pedaço, ou encerrar o stream sem dizer o motivo de parada, o stream traz um quadro `data: {"error": {...}}` com o código `upstream_stream_error` e termina **sem** `[DONE]`. Um cliente que não vê `[DONE]` deve tratar a resposta como incompleta, e ela não entra no cache. Falhas antes do primeiro pedaço voltam como erro HTTP comum, em JSON.
 
 ## Erros
 
