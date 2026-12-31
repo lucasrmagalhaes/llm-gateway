@@ -246,6 +246,9 @@ describe("API compativel com chat completions", () => {
     const dashboard = await app.inject({ method: "GET", url: "/" });
     expect(dashboard.statusCode).toBe(200);
     expect(dashboard.body).toContain("Gateway de LLM");
+    // Numa tela estreita, quem rola para o lado é a tabela, e não a página. Ela precisa aceitar o foco do teclado.
+    expect(dashboard.body).toMatch(/\.table-wrap \{ overflow-x: auto; \}/);
+    expect(dashboard.body).toMatch(/<section class="table-wrap" tabindex="0" aria-label="[^"]+">/);
     expect(dashboard.headers["content-type"]).toContain("text/html");
   });
 
