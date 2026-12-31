@@ -92,6 +92,8 @@ export interface RequestOutcome {
 export interface InterruptedStream {
   provider: string;
   servedModel: string;
+  /** `coalesced` para quem pegou carona na chamada de outro pedido. */
+  cache: CacheKind;
   fellback: boolean;
   attempts: Attempt[];
   /** Estimativa do custo do que o provedor já tinha gerado. */
@@ -486,7 +488,7 @@ class RecordingTrace implements RequestTrace {
 
   interrupt(stream: InterruptedStream, cause: unknown): void {
     const attributes: Attributes = {
-      "gateway.cache": "miss",
+      "gateway.cache": stream.cache,
       "gateway.fallback": stream.fellback,
       "gateway.cost_usd": nanoToUsd(stream.costNano),
       "gateway.redactions": stream.redactions,
@@ -502,7 +504,7 @@ class RecordingTrace implements RequestTrace {
     this.recordRequest(stream.provider, stream.servedModel, {
       costNano: stream.costNano,
       savedNano: 0,
-      cache: "miss",
+      cache: stream.cache,
       fellback: stream.fellback,
     });
     // A resposta já era 200: o status HTTP fica, e o motivo vai em error.type e gateway.error.code.
