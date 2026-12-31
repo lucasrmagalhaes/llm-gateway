@@ -1,7 +1,7 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
 import { type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
-import { firstRejected, ignoredTemperature } from "./support.js";
+import { firstRejected, ignoredSampling } from "./support.js";
 
 /** Modelos que só aceitam ferramentas na Responses API, que o gateway não fala. */
 const TOOLS_ONLY_IN_RESPONSES = /^gpt-6(?:\.[23])?-astra|^gpt-6\.[12]-sol|^gpt-6\.1-terra/;
@@ -21,7 +21,7 @@ export function createOpenAIProvider(options: { apiKey: string; baseUrl: string;
     server: serverOf(options.baseUrl),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
-    ignored: ignoredTemperature,
+    ignored: (model, requested) => ignoredSampling(model, requested),
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         url: `${options.baseUrl.replace(/\/$/, "")}/chat/completions`,

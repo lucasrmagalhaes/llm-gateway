@@ -38,7 +38,7 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | `messages[].content` | texto ou lista de partes | Numa lista de partes, só o campo `text` de cada parte é usado. Mensagem sem texto é recusada, exceto `tool` e `assistant` com `tool_calls` |
 | `messages[].tool_calls` | lista | Só em `assistant`. As chamadas que o modelo fez, como vieram na resposta |
 | `messages[].tool_call_id` | texto | Obrigatório em `tool`. O `id` da chamada respondida |
-| `temperature` | número | Opcional, de 0 a 2. Padrão 0. Um modelo que não aceita o campo atende sem ele, e a resposta avisa em `gateway.ignored_parameters` |
+| `temperature` | número | Opcional, de 0 a 2. Padrão 0. Um modelo que não usa o campo atende sem ele, e a resposta avisa em `gateway.ignored_parameters` |
 | `max_tokens` | inteiro | Opcional, de 1 a 8192. Padrão `DEFAULT_MAX_TOKENS` (256). Um modelo com `minOutputTokens` no catálogo recebe pelo menos esse valor: no `claude-sonnet-5-6`, 2048, porque o thinking conta no limite |
 | `max_completion_tokens` | inteiro | Nome atual do mesmo limite. Se vierem os dois, vale este |
 | `stream` | booleano | Opcional. `true` devolve Server-Sent Events |
@@ -47,14 +47,14 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | `tool_choice` | texto ou objeto | Só com `tools`. `auto`, `none`, `required` ou `{"type":"function","function":{"name":"..."}}` |
 | `parallel_tool_calls` | booleano | Só com `tools`. `false` limita a uma chamada por resposta |
 | `response_format` | objeto | `text`, `json_object` ou `json_schema` |
-| `top_p` | número | De 0 a 1 |
+| `top_p` | número | De 0 a 1. Como `temperature`, um modelo que não usa o campo atende sem ele e avisa |
 | `stop` | texto ou lista | Até 4 sequências |
-| `seed` | inteiro | |
+| `seed` | inteiro | Igual a `top_p` |
 | `user`, `stream_options` | texto, objeto | Aceitos sem efeito. O uso de tokens já vem sempre no último pedaço do stream |
 
-**Nada é descartado em silêncio.** Um campo que o modelo pedido não aceita dá 400 `unsupported_parameter`, com o nome do campo e do modelo, sem chamar o provedor. A lista por provedor está em [FERRAMENTAS.md](FERRAMENTAS.md#o-que-cada-provedor-não-aceita). Um modelo de reserva que não aceita o campo é pulado, e `auto` usa o primeiro que aceita tudo. Se nenhum provedor com chave aceita, `auto` também dá 400, mesmo com o mock na cadeia.
+**Nada é descartado em silêncio.** Um campo que o modelo pedido não aceita dá 400 `unsupported_parameter`, com o nome do campo e do modelo, sem chamar o provedor. A lista por provedor está em [FERRAMENTAS.md](FERRAMENTAS.md#o-que-cada-provedor-não-aceita). Um modelo de reserva que não aceita o campo é pulado, e `auto` usa o primeiro que aceita tudo. Se nenhum provedor com chave aceita, `auto` e um modelo sem chave também dão 400, mesmo com o mock na cadeia. Sem chave nenhuma, vale o que o mock aceita.
 
-A exceção é `temperature`: o modelo que não a aceita (Anthropic e Gemini, no catálogo padrão) atende sem ela, e a resposta traz `gateway.ignored_parameters: ["temperature"]` e o cabeçalho `x-gateway-ignored-parameters`.
+A exceção são os parâmetros de amostragem, `temperature`, `top_p` e `seed`, com qualquer valor: o modelo que não os usa atende sem eles, e a resposta diz quais em `gateway.ignored_parameters`, como `["temperature","top_p"]`, e no cabeçalho `x-gateway-ignored-parameters`. Quem depende do valor deve conferir esse campo, porque o gateway não recusa o pedido.
 
 Um campo que o gateway não conhece também dá 400. Campos `null` e os valores que não mudam nada (`n: 1`, `frequency_penalty: 0`, `presence_penalty: 0`, `logprobs: false`, `store: false`) são aceitos.
 
@@ -102,7 +102,7 @@ O corpo segue o formato `chat.completion` da OpenAI, com um objeto a mais, `gate
 | `semantic_score` | Semelhança do acerto semântico, ou `null` |
 | `fellback` | `true` se a resposta não veio de onde o cliente pediu |
 | `attempts` | Uma entrada por modelo da cadeia, no formato `modelo:desfecho`. Desfechos: `ok`, `error`, `skipped_unconfigured`, `skipped_circuit_open`, `skipped_unsupported` |
-| `ignored_parameters` | Parâmetros do pedido que o modelo que atendeu não usou. Hoje, só `temperature`. Ausente quando não há nenhum |
+| `ignored_parameters` | Parâmetros do pedido que o modelo que atendeu não usou. Podem ser `temperature`, `top_p` e `seed`. Ausente quando não há nenhum |
 | `cost_usd` | Custo estimado cobrado da chave. Soma uma tentativa anterior que falhou, se o provedor informou os tokens que ela gastou. Zero em acerto de cache |
 | `cost_saved_usd` | O que o acerto de cache evitou |
 | `latency_ms` | Tempo dentro do gateway |
