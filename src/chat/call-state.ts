@@ -1,5 +1,5 @@
 import { asRecord, safeJson } from "../providers/http.js";
-import type { Store } from "../store/store.js";
+import { STATE_PREFIX, type Store } from "../store/store.js";
 import type { ChatMessage, ProviderState, ToolCall } from "../types.js";
 
 /** Uma conversa com ferramenta pode esperar horas por uma aprovação humana. Depois disso ela segue sem o estado. */
@@ -44,5 +44,5 @@ function parseState(text: string | null | undefined): ProviderState | undefined 
 }
 
 function key(tenantId: string, callId: string): string {
-  return `toolstate:${JSON.stringify([tenantId, callId])}`;
+  return `${STATE_PREFIX}${JSON.stringify([tenantId, callId])}`;
 }

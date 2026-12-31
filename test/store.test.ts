@@ -58,6 +58,31 @@ describe("store em memoria", () => {
     expect(await store.keys("v:")).toEqual(kept);
   });
 
+  it("tira o cache antes do estado das chamadas, que so sai para dar lugar a outro estado", async () => {
+    vi.useFakeTimers();
+    const store = new MemoryStore(100);
+    const put = (key: string, chars: number, ttl = 60) => store.set(key, "x".repeat(chars - key.length), ttl);
+    await put("toolstate:1", 40);
+    await put("exact:1", 30);
+    await put("sem:1", 30);
+    // O estado e o mais antigo, mas quem sai e o cache.
+    await put("exact:2", 30);
+    expect(await store.keys("")).toEqual(["toolstate:1", "sem:1", "exact:2"]);
+    await put("toolstate:2", 40);
+    expect(await store.keys("")).toEqual(["toolstate:1", "toolstate:2"]);
+    // Uma resposta que so caberia tirando estado nao entra, e nao expulsa o cache que ja estava la.
+    await put("exact:3", 20);
+    await put("exact:4", 21);
+    expect(await store.keys("")).toEqual(["toolstate:1", "toolstate:2", "exact:3"]);
+    // Entre estados, sai o mais antigo.
+    await put("toolstate:3", 50, 120);
+    expect(await store.keys("")).toEqual(["toolstate:2", "toolstate:3"]);
+    // Estado vencido devolve o espaco ao cache sem ninguem o ler.
+    vi.advanceTimersByTime(60_000);
+    await put("exact:5", 50);
+    expect(await store.keys("")).toEqual(["toolstate:3", "exact:5"]);
+  });
+
   it("devolve o espaco do que venceu", async () => {
     vi.useFakeTimers();
     const store = new MemoryStore(100);
