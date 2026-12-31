@@ -216,11 +216,15 @@ Isso tem dois custos:
 
 ### Dados pessoais nas definições
 
-As descrições e os schemas de `tools` e de `response_format` e as sequências de `stop` passam pelos guardrails de entrada, como as mensagens, e contam no limite de 32 000 caracteres. Três cuidados:
+As descrições e os schemas de `tools` e de `response_format` e as sequências de `stop` passam pelos guardrails de entrada, como as mensagens, e contam no limite de `MAX_INPUT_CHARS`, 32 000 caracteres por padrão. Os cuidados:
 
+- **Só o texto do schema é redigido:** `title`, `description`, `$comment` e `examples`. Em qualquer outro lugar, como `enum`, `const`, `pattern`, `default` e os nomes de propriedade, trocar o valor mudaria o sentido: dois emails num `enum` virariam duas opções iguais. Aí a resposta é 400 `guardrail_blocked`, com o caminho do campo (`tools[0].function.parameters.properties.para.enum`) e sem repetir o dado. Quem precisa de um email num `enum` tem que desligar a redação ou trocar o valor por um código.
+- **Nomes não contam como injeção.** Uma propriedade chamada `show_system_prompt` passa. Descrições e qualquer valor com espaços continuam na busca.
 - **Limites do schema** (`minimum`, `maximum`, `multipleOf`) ficam como vieram. Um inteiro grande pode parecer um cartão, e trocá-lo por texto invalidaria o schema.
 - **Um `id` de chamada com dado sensível** vira `call_redacted_1`, `call_redacted_2` e assim por diante, para a chamada continuar ligada ao resultado.
 - **Os nomes** de ferramenta e de formato não são conferidos. Eles só têm letras, dígitos, `_` e `-`, e um marcador os invalidaria. Não ponha dado pessoal neles.
+
+**Sobre `MAX_INPUT_CHARS`.** Muitas ferramentas com descrição longa passam de 32 000 caracteres, e o limite pode subir até 128 000. O custo está na redação: um texto comum leva milissegundos, mas um feito para isso, como uma sequência enorme sem espaços, cresce com o quadrado do tamanho. Medido numa VPS de 6 núcleos: cerca de 0,9 s com 32 000 caracteres, 4 s com 64 000 e 17 s com 128 000, com o processo parado para os outros clientes. Suba só o necessário, e só com clientes de confiança.
 
 ## O que não foi confirmado
 

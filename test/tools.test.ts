@@ -328,7 +328,7 @@ describe("ferramentas no gateway", () => {
           description: `avise ${EMAIL}`,
           parameters: {
             type: "object",
-            properties: { para: { type: "string", enum: [EMAIL], description: `padrao ${EMAIL}` } },
+            properties: { para: { type: "string", description: `padrao ${EMAIL}` } },
           },
         }),
       ],
@@ -354,12 +354,24 @@ describe("ferramentas no gateway", () => {
         description: "avise [email]",
         parameters: {
           type: "object",
-          properties: { para: { type: "string", enum: ["[email]"], description: "padrao [email]" } },
+          properties: { para: { type: "string", description: "padrao [email]" } },
         },
       });
       // A chamada e o resultado continuam ligados.
       expect(body.messages[1]?.tool_calls?.[0]?.id).toBe("call_redacted_1");
       expect(body.messages[2]?.tool_call_id).toBe("call_redacted_1");
+    });
+
+    it.each([false, true])("um enum com dado sensivel da 400 com o nome do campo, stream=%s", async (stream) => {
+      const upstreams = openAI({ text: "ok" });
+      const app = await start({ OPENAI_API_KEY: "a" }, { ...upstreams });
+      const parameters = { type: "object", properties: { para: { enum: [EMAIL, "bia@example.com"] } } };
+      const response = await postChat(app, { ...plain, stream, tools: [tool("avisar", { parameters })] });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.code).toBe("guardrail_blocked");
+      expect(response.json().error.message).toContain("tools[0].function.parameters.properties.para.enum");
+      expect(response.body).not.toContain("@example.com");
+      expect(upstreams.calls).toHaveLength(0);
     });
 
     it("em block, recusa sem chamar o provedor", async () => {
@@ -390,6 +402,18 @@ describe("ferramentas no gateway", () => {
       expect(response.statusCode).toBe(400);
       expect(response.json().error.code).toBe(code);
       expect(upstreams.calls).toHaveLength(0);
+    });
+
+    it("MAX_INPUT_CHARS muda o limite de mensagens e definicoes juntas", async () => {
+      const tools = [tool("a", { description: "x".repeat(40_000) })];
+      const larger = await start({ MAX_INPUT_CHARS: "50000" });
+      expect((await postChat(larger, { ...plain, model: "mock", tools })).statusCode).toBe(200);
+      const smaller = await start({ MAX_INPUT_CHARS: "100" });
+      const refused = await postChat(smaller, { ...plain, model: "mock", tools });
+      expect(refused.json().error).toMatchObject({
+        code: "input_too_large",
+        message: "O pedido passa de 100 caracteres.",
+      });
     });
   });
 
