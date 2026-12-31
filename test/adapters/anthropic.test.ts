@@ -156,13 +156,16 @@ describe("Anthropic: particularidades", () => {
     expect((await collect(streamed.stream(call({})))).finishReason).toBe(expected);
   });
 
-  it("recusa temperature diferente de 1 so nos modelos que nao aceitam o campo", () => {
-    const check = (temperature: number, acceptsTemperature?: boolean) =>
-      provider.unsupported({ ...model, acceptsTemperature }, { stream: false, temperature });
-    expect(check(0, false)).toBe("temperature");
-    expect(check(1, false)).toBeNull();
-    expect(check(0, true)).toBeNull();
-    expect(check(0)).toBeNull();
+  it("ignora temperature diferente de 1 so nos modelos que nao aceitam o campo", () => {
+    const check = (temperature: number, acceptsTemperature?: boolean, upstreamModel = model.upstreamModel) =>
+      provider.ignored({ ...model, acceptsTemperature, upstreamModel }, { stream: false, temperature });
+    expect(check(0, false)).toEqual(["temperature"]);
+    expect(check(1, false)).toEqual([]);
+    expect(check(0, true)).toEqual([]);
+    expect(check(0)).toEqual([]);
+    // Nos modelos 5.6 o adaptador tira o campo mesmo que o catalogo nao diga nada.
+    expect(check(0, undefined, "claude-sonnet-5-6")).toEqual(["temperature"]);
+    expect(provider.unsupported({ ...model, acceptsTemperature: false }, { stream: false, temperature: 0 })).toBeNull();
   });
 
   it("recusa json_schema sem schema, que seria o mesmo que json_object", () => {

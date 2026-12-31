@@ -33,12 +33,12 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | Campo | Tipo | Regra |
 | --- | --- | --- |
 | `model` | texto | Obrigatório. Um id de `GET /v1/models`. O id `auto` escolhe o primeiro provedor configurado e saudável |
-| `messages` | lista | Obrigatório. De 1 a 100 mensagens. No total, até 32 000 caracteres |
+| `messages` | lista | Obrigatório. De 1 a 100 mensagens. No total, até 32 000 caracteres, contando também as definições de `tools` e de `response_format` |
 | `messages[].role` | texto | `system`, `developer`, `user`, `assistant` ou `tool`. `developer` é tratado como `system` |
 | `messages[].content` | texto ou lista de partes | Numa lista, só partes `type: "text"` são aceitas. Imagem, áudio e arquivo dão 400 `unsupported_parameter`. Mensagem sem texto é recusada, exceto `tool` e `assistant` com `tool_calls` |
 | `messages[].tool_calls` | lista | Só em `assistant`. As chamadas que o modelo fez, como vieram na resposta |
 | `messages[].tool_call_id` | texto | Obrigatório em `tool`. O `id` da chamada respondida |
-| `temperature` | número | Opcional, de 0 a 2. Padrão 0 |
+| `temperature` | número | Opcional, de 0 a 2. Padrão 0. Um modelo que não aceita o campo atende sem ele, e a resposta avisa em `gateway.ignored_parameters` |
 | `max_tokens` | inteiro | Opcional, de 1 a 8192. Padrão `DEFAULT_MAX_TOKENS` (256). Um modelo com `minOutputTokens` no catálogo recebe pelo menos esse valor: no `claude-sonnet-5-6`, 2048, porque o thinking conta no limite |
 | `max_completion_tokens` | inteiro | Nome atual do mesmo limite. Se vierem os dois, vale este |
 | `stream` | booleano | Opcional. `true` devolve Server-Sent Events |
@@ -52,7 +52,9 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | `seed` | inteiro | |
 | `user`, `stream_options` | texto, objeto | Aceitos sem efeito. O uso de tokens já vem sempre no último pedaço do stream |
 
-**Nada é descartado em silêncio.** Um campo que o modelo pedido não aceita dá 400 `unsupported_parameter`, com o nome do campo e do modelo, sem chamar o provedor. A lista por provedor, que inclui `temperature` na Anthropic e no Gemini, está em [FERRAMENTAS.md](FERRAMENTAS.md#o-que-cada-provedor-não-aceita). Um modelo de reserva que não aceita o campo é pulado, e `auto` usa o primeiro que aceita tudo.
+**Nada é descartado em silêncio.** Um campo que o modelo pedido não aceita dá 400 `unsupported_parameter`, com o nome do campo e do modelo, sem chamar o provedor. A lista por provedor está em [FERRAMENTAS.md](FERRAMENTAS.md#o-que-cada-provedor-não-aceita). Um modelo de reserva que não aceita o campo é pulado, e `auto` usa o primeiro que aceita tudo. Se nenhum provedor com chave aceita, `auto` também dá 400, mesmo com o mock na cadeia.
+
+A exceção é `temperature`: o modelo que não a aceita (Anthropic e Gemini, no catálogo padrão) atende sem ela, e a resposta traz `gateway.ignored_parameters: ["temperature"]` e o cabeçalho `x-gateway-ignored-parameters`.
 
 Um campo que o gateway não conhece também dá 400. Campos `null` e os valores que não mudam nada (`n: 1`, `frequency_penalty: 0`, `presence_penalty: 0`, `logprobs: false`, `store: false`) são aceitos.
 
@@ -66,7 +68,7 @@ O ciclo é o da OpenAI, igual para os quatro provedores:
 
 - **Histórico.** Cada chamada precisa de um resultado logo depois dela, e não há resultado sem chamada. Fora disso, a resposta é 400 `invalid_tool_history`.
 - **Argumentos.** `function.arguments` é texto e pode não ser JSON válido, porque quem escreve é o modelo. O gateway entrega como veio e não guarda essa resposta no cache.
-- **Dados pessoais.** Com `GUARDRAIL_MODE=redact`, a ferramenta recebe `[email]` no lugar do endereço. No modo `block`, uma chamada com dado sensível é retida e a resposta termina com `content_filter`.
+- **Dados pessoais.** As descrições e os schemas de `tools` e de `response_format`, `stop` e os ids das chamadas passam pelos mesmos guardrails das mensagens, inclusive a busca por injeção. Os nomes não passam. Com `GUARDRAIL_MODE=redact`, a ferramenta recebe `[email]` no lugar do endereço. No modo `block`, uma chamada com dado sensível é retida e a resposta termina com `content_filter`.
 - **Cache.** Ferramentas, `tool_choice` e os outros parâmetros entram na chave do cache exato. O semântico não é usado com `tools`.
 
 A tradução para cada provedor está em [FERRAMENTAS.md](FERRAMENTAS.md), e um exemplo completo em [EXEMPLOS.md](EXEMPLOS.md#ferramentas).
@@ -100,7 +102,8 @@ O corpo segue o formato `chat.completion` da OpenAI, com um objeto a mais, `gate
 | `semantic_score` | Semelhança do acerto semântico, ou `null` |
 | `fellback` | `true` se a resposta não veio de onde o cliente pediu |
 | `attempts` | Uma entrada por modelo da cadeia, no formato `modelo:desfecho`. Desfechos: `ok`, `error`, `skipped_unconfigured`, `skipped_circuit_open`, `skipped_unsupported` |
-| `cost_usd` | Custo estimado cobrado da chave. Zero em acerto de cache e em `coalesced` |
+| `ignored_parameters` | Parâmetros do pedido que o modelo que atendeu não usou. Hoje, só `temperature`. Ausente quando não há nenhum |
+| `cost_usd` | Custo estimado cobrado da chave. Soma uma tentativa anterior que falhou, se o provedor informou os tokens que ela gastou. Zero em acerto de cache e em `coalesced` |
 | `cost_saved_usd` | O que o cache, ou a chamada dividida, evitou |
 | `latency_ms` | Tempo dentro do gateway |
 | `redactions` | Trechos redigidos pelos guardrails, na entrada e na saída |
@@ -111,6 +114,7 @@ Cabeçalhos da resposta:
 | --- | --- |
 | `x-gateway-provider` | Igual a `gateway.provider` |
 | `x-gateway-cache` | Igual a `gateway.cache` |
+| `x-gateway-ignored-parameters` | Igual a `gateway.ignored_parameters`, separado por vírgula. Vem também no streaming, antes do primeiro pedaço |
 | `x-gateway-cost-usd`, `x-gateway-cost-saved-usd`, `x-gateway-latency-ms` | Só no pedido sem streaming. No streaming esses valores só existem no fim e vêm no último pedaço |
 | `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests` | Limite por minuto da chave e quanto resta neste minuto |
 
@@ -138,7 +142,7 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | 400 | `n_unsupported` | `invalid_request_error` | `n` diferente de 1 |
 | 400 | `unknown_model` | `invalid_request_error` | O `model` não está no catálogo |
 | 400 | `fallback_required` | `invalid_request_error` | `x-gateway-fallback: off` com o modelo `auto` |
-| 400 | `input_too_large` | `invalid_request_error` | As mensagens somam mais de 32 000 caracteres |
+| 400 | `input_too_large` | `invalid_request_error` | As mensagens e as definições de ferramenta e de formato somam mais de 32 000 caracteres |
 | 400 | `guardrail_blocked` | `invalid_request_error` | Tentativa de injeção, ou dado sensível no modo `block` |
 | 400 | `upstream_rejected` | `invalid_request_error` | O provedor recusou o pedido com 400 ou 422. A mensagem dele vem junto |
 | 401 | `missing_api_key` | `authentication_error` | Sem `Authorization: Bearer` |

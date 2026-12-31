@@ -11,6 +11,7 @@ import type {
   RequestedOptions,
   StreamEvent,
 } from "../types.js";
+import { costNano } from "../util/money.js";
 import type { BreakerRegistry } from "./circuit-breaker.js";
 
 export interface RouteSuccess {
@@ -114,6 +115,11 @@ export interface AttemptTracker {
   end(error?: unknown): void;
 }
 
+/** Custo das tentativas que falharam depois de gastar tokens. O provedor cobra por elas. */
+export function failedCostNano(attempts: Attempt[] = []): number {
+  return attempts.reduce((sum, attempt) => sum + (attempt.costNano ?? 0), 0);
+}
+
 export interface RouteOptions {
   requested: CatalogModel;
   chain: CatalogModel[];
@@ -138,11 +144,16 @@ export function effectiveMaxTokens(model: CatalogModel, requested: number): numb
 }
 
 /**
- * Recusa o pedido quando o modelo pedido não aceita algum parâmetro. Com o modelo auto, só quando
- * nenhum da cadeia aceita. Os modelos de reserva que não aceitam são pulados depois, em runChain.
+ * Recusa o pedido quando o modelo pedido não aceita algum parâmetro. Com o modelo auto, só quando nenhum dos
+ * que podem atender aceita: os com chave, sem contar o mock, que esconderia a recusa com um eco. Os modelos de
+ * reserva que não aceitam são pulados depois, em runChain.
  */
 export function assertSupported(options: RouteOptions): void {
-  const candidates = options.requested.provider === "virtual" ? options.chain : [options.requested];
+  const configured = options.chain.filter(
+    (model) => model.provider !== "mock" && options.providers.get(model.provider)?.isConfigured(),
+  );
+  const auto = configured.length > 0 ? configured : options.chain;
+  const candidates = options.requested.provider === "virtual" ? auto : [options.requested];
   const rejected = candidates.map((model) =>
     options.providers.get(model.provider)?.unsupported(model, options.requestedOptions),
   );
@@ -154,6 +165,12 @@ export function assertSupported(options: RouteOptions): void {
     "invalid_request_error",
     "unsupported_parameter",
   );
+}
+
+/** Parâmetros do pedido que o modelo que atendeu não usou. */
+export function ignoredParameters(options: RouteOptions, servedModel: string): string[] {
+  const model = options.chain.find(({ id }) => id === servedModel);
+  return (model && options.providers.get(model.provider)?.ignored(model, options.requestedOptions)) ?? [];
 }
 
 function asProviderError(error: unknown, provider: string): ProviderError {
@@ -284,12 +301,16 @@ async function runChain<T>(
       const providerError = asProviderError(error, model.provider);
       if (providerError.tripCircuit) breaker.recordFailure();
       else breaker.recordInconclusive();
+      const { usage } = providerError;
       attempts.push({
         provider: model.provider,
         modelId: model.id,
         outcome: "error",
         latencyMs: performance.now() - started,
         message: providerError.message,
+        ...(usage && {
+          costNano: costNano(model.inputPerMillion, model.outputPerMillion, usage.promptTokens, usage.completionTokens),
+        }),
       });
       tracker?.end(providerError);
       lastError = providerError;

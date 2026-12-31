@@ -22,7 +22,7 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 627, with no external network, covering 97.4% of statements and 91.4% of branches |
+| Tests | 654, with no external network, covering 97.5% of statements and 91.4% of branches |
 | Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming, and completes the tool cycle on the four simulated providers |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
@@ -85,7 +85,7 @@ The path of a request, in `src/chat/handle-chat.ts`:
 3. **Cache.** Exact first (SHA-256 of the request), then semantic, if enabled. A hit answers here, at zero cost.
 4. **Budget reservation.** The estimated cost is reserved against the key's daily budget before the call.
 5. **Routing.** The router walks the model's fallback chain, skipping providers without a key or with an open circuit breaker.
-6. **Settlement.** The reservation is adjusted to the real cost, or fully refunded if every provider fails. The response goes through the output guardrails and into the cache.
+6. **Settlement.** The reservation is adjusted to the real cost, or refunded if every provider fails, minus the tokens a provider reported spending before it failed. The response goes through the output guardrails and into the cache.
 
 With `stream: true` the path is the same up to step 5. The difference is described in [Streaming](#streaming).
 
@@ -222,7 +222,7 @@ npm run docs:examples  # rewrites docs/EXEMPLOS.md with the current responses
 | API | `POST /v1/chat/completions` and `GET /v1/models` in the OpenAI format. Extras go in the `gateway` object and the `x-gateway-*` headers. Errors follow the `{ error: { message, type, code } }` format |
 | Streaming | `stream: true` returns Server-Sent Events in the OpenAI format for all six providers, with quotas, cache, guardrails and fallback |
 | Tools | `tools`, `tool_choice` and `parallel_tool_calls` translated for the four providers, with and without streaming |
-| Parameters | `top_p`, `stop`, `seed`, `response_format` and `temperature` are passed on or rejected with `unsupported_parameter`. Nothing is silently dropped |
+| Parameters | `top_p`, `stop`, `seed` and `response_format` are passed on or rejected with `unsupported_parameter`. `temperature` is passed on, or ignored with a notice in `gateway.ignored_parameters`. Nothing is silently dropped |
 | Fallback | Each model has a fallback chain. `auto` uses the first configured, healthy provider. `x-gateway-fallback: off` turns the chain off. A 400 from the provider goes back to the client without trying another one |
 | Circuit breaker | Per provider. Opens after consecutive failures (timeout, 429, 5xx), waits, lets one probe through and closes if it succeeds. 401 and 403 do not open the circuit |
 | Quota | Requests per minute and a daily USD budget per key. The reservation uses integer nano-dollars and the most expensive model in the chain |
@@ -439,7 +439,7 @@ The ones that matter most, with the cost of each. The context, the discarded alt
 | Cache isolated per API key | The response depends on the whole prompt. One client cannot receive text generated from another client's prompt | Two clients with the same question pay twice |
 | Semantic cache off by default | I measured before deciding: 57.1% precision with the lexical embedder on the original 90 pairs, 56.9% on the current 120 | The default demo shows no semantic hit |
 | Fallback responses are not cached | Otherwise the cache would return the fallback model's text after the original came back | During an outage, repeated requests pay again |
-| An unsupported parameter is an error | A 200 that ignored `top_p` or `seed` misleads whoever asked for it | Clients that used to send `temperature` to Claude now get a 400 |
+| An unsupported parameter is an error | A 200 that ignored `top_p` or `seed` misleads whoever asked for it | Clients that used to send `top_p` to Claude now get a 400. `temperature` is the exception: it is ignored with a notice |
 | Identical in-flight requests share the call | The cache only helps after the first response ends | A failure reaches everyone who was waiting |
 | Budget reserved before the call, at worst case | An atomic `INCRBY` stops concurrent requests from blowing through the cap together | May reject a request that would fit at the real cost |
 | Money in integer nano-dollars | Summing fractions of a cent in floating point accumulates error | Conversion at the edges |
@@ -490,7 +490,7 @@ Without `DEEPSEEK_API_KEY` nothing changes for current users: DeepSeek is skippe
 | Model | `claude-sonnet-5-6` in the gateway and at the provider. It replaces `claude-haiku-5-5` in the `auto` and `gpt-6-luna` chains. Haiku stays in the default catalog as a legacy entry |
 | Reference price | US$ 2 input and US$ 10 output per million tokens |
 | Thinking | Always on: the gateway sends `{"thinking": {"type": "adaptive"}}` and `{"output_config": {"effort": "low"}}`, the cheapest level. `disabled`, `between_tools` and `budget_tokens` return 400 on this model, and the Anthropic adapter replaces any of them with `adaptive`, wherever it came from |
-| `temperature`, `top_p`, `top_k` | Never sent to the model. If the client sends them, the response is a 400 `unsupported_parameter`. Only `temperature: 1`, the default, is accepted |
+| `temperature`, `top_p`, `top_k` | Never sent to the model. `temperature` is ignored, with a notice in `gateway.ignored_parameters` when it is not 1, the default. `top_p` and `top_k` get a 400 `unsupported_parameter` |
 | Output limit | Thinking counts toward `max_tokens`. With the default of 256, reasoning could use up the limit before the text. So the entry has `minOutputTokens: 2048`: a request with a lower limit goes to Anthropic with 2048, a request with a higher limit stays as is. The quota reservation uses the limit actually sent to the provider, and the charged cost is the usage Anthropic returns, reasoning included |
 | Response | It may start with `thinking` blocks. The text is read only from blocks of type `text`, in the plain path and in streaming |
 | Prefill | A trailing `assistant` turn returns 400 on this model. The adapter closes the dialog with a `user` turn (`.`), as it already does when the conversation does not start with `user` |
@@ -536,7 +536,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9095 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 627 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 654 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode

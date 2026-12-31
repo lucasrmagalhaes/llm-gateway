@@ -20,7 +20,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 627, sem rede externa, com 97,4% de statements e 91,4% de branches cobertos |
+| Testes | 654, sem rede externa, com 97,5% de statements e 91,4% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming, e completa o ciclo de ferramentas nos quatro provedores simulados |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga, avaliações com pisos de qualidade, `npm audit` e smoke test da demo com Docker Compose |
 | Avaliação | cache semântico em 120 pares rotulados e guardrails em 93 casos de injeção e 77 textos com e sem dado sensível, com intervalo de confiança e pisos que o CI cobra: [resultados](#resultados-das-avaliações) |
@@ -83,7 +83,7 @@ O caminho de um pedido, em `src/chat/handle-chat.ts`:
 3. **Cache.** Primeiro o exato (SHA-256 do pedido), depois o semântico, se estiver ligado. Um acerto responde aqui, com custo zero. Um pedido idêntico a outro em andamento espera a resposta dele.
 4. **Reserva de orçamento.** O custo estimado é reservado no orçamento diário da chave antes da chamada.
 5. **Roteamento.** O roteador percorre a cadeia de fallback do modelo, pulando provedor sem chave ou com o disjuntor aberto.
-6. **Acerto de contas.** A reserva é ajustada para o custo real, ou devolvida inteira se todos falharem. A resposta passa pelos guardrails de saída e entra no cache.
+6. **Acerto de contas.** A reserva é ajustada para o custo real, ou devolvida se todos falharem, menos os tokens que um provedor informou ter gasto antes de falhar. A resposta passa pelos guardrails de saída e entra no cache.
 
 Com `stream: true` o caminho é o mesmo até o passo 5. A diferença está em [Streaming](#streaming).
 
@@ -221,7 +221,7 @@ npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 | API | `POST /v1/chat/completions` e `GET /v1/models` no formato da OpenAI. Os extras vão no objeto `gateway` e nos cabeçalhos `x-gateway-*`. Erros seguem o formato `{ error: { message, type, code } }` |
 | Streaming | `stream: true` devolve Server-Sent Events no formato da OpenAI para os seis provedores, com cota, cache, guardrails e fallback |
 | Ferramentas | `tools`, `tool_choice` e `parallel_tool_calls` traduzidos para os quatro provedores, com e sem streaming |
-| Parâmetros | `top_p`, `stop`, `seed`, `response_format` e `temperature` são repassados ou recusados com `unsupported_parameter`. Nada é descartado em silêncio |
+| Parâmetros | `top_p`, `stop`, `seed` e `response_format` são repassados ou recusados com `unsupported_parameter`. `temperature` é repassada ou ignorada com aviso em `gateway.ignored_parameters`. Nada é descartado em silêncio |
 | Fallback | Cada modelo tem uma cadeia de reserva. `auto` usa o primeiro provedor configurado e saudável. `x-gateway-fallback: off` desliga a cadeia. Um 400 do provedor volta ao cliente sem tentar outro |
 | Disjuntor | Por provedor. Abre após falhas seguidas (timeout, 429, 5xx), espera, deixa passar uma sonda e fecha se ela der certo. 401 e 403 não abrem o circuito |
 | Cota | Pedidos por minuto e orçamento diário em USD por chave. A reserva usa nano-dólar inteiro e o modelo mais caro da cadeia |
@@ -440,7 +440,7 @@ As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas des
 | Cache isolado por chave de API | A resposta depende do prompt inteiro. Um cliente não pode receber texto gerado a partir do prompt de outro | Dois clientes com a mesma pergunta pagam duas vezes |
 | Cache semântico desligado por padrão | Medi antes de decidir: 57,1% de precisão com o embedder léxico nos 90 pares originais, 56,9% nos 120 atuais | A demonstração padrão não mostra acerto semântico |
 | Resposta de fallback não entra no cache | Senão o cache devolveria texto do modelo reserva depois de o original voltar | Durante uma queda, pedidos repetidos pagam de novo |
-| Parâmetro sem suporte é erro | Um 200 que ignorou `top_p` ou `seed` engana quem pediu | Cliente que mandava `temperature` ao Claude passa a receber 400 |
+| Parâmetro sem suporte é erro | Um 200 que ignorou `top_p` ou `seed` engana quem pediu | Cliente que mandava `top_p` ao Claude passa a receber 400. `temperature` é a exceção: é ignorada com aviso |
 | Pedidos idênticos em voo dividem a chamada | O cache só ajuda depois que a primeira resposta termina | Uma falha chega a todos os que esperavam |
 | Reserva de orçamento antes da chamada, pelo pior caso | Um `INCRBY` atômico impede pedidos concorrentes de estourarem o teto juntos | Pode recusar um pedido que caberia pelo custo real |
 | Dinheiro em nano-dólar inteiro | Somar frações de centavo em ponto flutuante acumula erro | Conversão nas bordas |
@@ -491,7 +491,7 @@ Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pula
 | Modelo | `claude-sonnet-5-6` no gateway e no provedor. Substitui o `claude-haiku-5-5` nas cadeias do `auto` e do `gpt-6-luna`. O haiku segue no catálogo padrão como entrada legada |
 | Preço de referência | US$ 2 de entrada e US$ 10 de saída por milhão de tokens |
 | Thinking | Sempre ligado: o gateway manda `{"thinking": {"type": "adaptive"}}` e `{"output_config": {"effort": "low"}}`, o nível mais barato. `disabled`, `between_tools` e `budget_tokens` dão 400 nesse modelo, e o adaptador Anthropic troca qualquer um deles por `adaptive`, venha de onde vier |
-| `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. Se o cliente mandar, a resposta é 400 `unsupported_parameter`. Só `temperature: 1`, o padrão, é aceito |
+| `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. `temperature` é ignorada, com aviso em `gateway.ignored_parameters` se for diferente de 1, o padrão. `top_p` e `top_k` dão 400 `unsupported_parameter` |
 | Limite de saída | O thinking conta em `max_tokens`. Com o padrão de 256, o raciocínio poderia gastar o limite antes do texto. Por isso a entrada tem `minOutputTokens: 2048`: um pedido com limite menor sai para a Anthropic com 2048, um pedido com limite maior fica como está. A reserva de cota usa o limite que de fato vai ao provedor, e o custo cobrado é o uso que a Anthropic devolve, raciocínio incluído |
 | Resposta | Pode começar com blocos `thinking`. O texto é lido só dos blocos do tipo `text`, no caminho comum e no streaming |
 | Prefill | Um turno `assistant` no fim dá 400 nesse modelo. O adaptador fecha o diálogo com um turno `user` (`.`), como já faz quando a conversa não começa por `user` |
@@ -537,7 +537,7 @@ Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana 
 ## Testes e CI
 
 ```bash
-npm test               # 627 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
+npm test               # 654 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict
