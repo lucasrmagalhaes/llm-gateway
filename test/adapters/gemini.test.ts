@@ -178,7 +178,7 @@ describe("Gemini: particularidades", () => {
     const finishMessage = "chamada invalida";
     await expect(stream(response([], { finishReason, finishMessage }))).rejects.toMatchObject({
       ...failure,
-      message: finishMessage,
+      message: `O Gemini parou com ${finishReason}.`,
     });
   });
 

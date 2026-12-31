@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CacheHit, CacheLookup, ResponseCache } from "../cache/cache.js";
 import type { Catalog } from "../catalog.js";
 import type { AppConfig } from "../config.js";
-import { GatewayError } from "../errors.js";
+import { GatewayError, ProviderError } from "../errors.js";
 import {
   addCounts,
   type Guardrails,
@@ -21,6 +21,7 @@ import {
   assertSupported,
   completeWithFallback,
   effectiveMaxTokens,
+  failedCostNano,
   type RouteOptions,
   resolveChain,
   type StreamRoute,
@@ -146,6 +147,13 @@ function estimateUsd({ chain, providers, messages, maxTokens, options, requested
         1_000_000,
     ),
   );
+}
+
+/** Pedido que nenhum provedor atendeu. A reserva volta, menos o que alguma tentativa já gastou. */
+async function settleFailure(deps: ChatDeps, reservation: Reservation, error: unknown): Promise<void> {
+  const spentNano = error instanceof GatewayError ? failedCostNano(error.attempts) : 0;
+  if (spentNano > 0) await deps.budget.adjust(reservation, nanoToUsd(spentNano));
+  else await deps.budget.refund(reservation);
 }
 
 function modelCostNano(model: CatalogModel, promptTokens: number, completionTokens: number): number {
@@ -304,7 +312,7 @@ function recordRejection(deps: ChatDeps, error: unknown, redactions: number, sta
     latencyMs: Math.max(0, performance.now() - started),
     provider: "none",
     cache: "miss",
-    costNano: 0,
+    costNano: failedCostNano(error.attempts),
     savedNano: 0,
     fellback: false,
     redactions,
@@ -348,7 +356,8 @@ export async function handleChat(
           toolCalls: tools.toolCalls.length > 0 ? tools.toolCalls : undefined,
           finishReason: tools.finishReason,
         };
-        const actualNano = modelCostNano(routed.model, result.promptTokens, result.completionTokens);
+        const actualNano =
+          modelCostNano(routed.model, result.promptTokens, result.completionTokens) + failedCostNano(routed.attempts);
         await deps.budget.adjust(reservation, nanoToUsd(actualNano));
         if (prepared.cacheEnabled && isCacheable(result, routed.fellback)) {
           await deps.cache.save(prepared.lookup, routed.model, result);
@@ -366,7 +375,7 @@ export async function handleChat(
           latencyMs: Math.max(0, performance.now() - started),
         };
       } catch (error) {
-        await deps.budget.refund(reservation);
+        await settleFailure(deps, reservation, error);
         throw error;
       }
     }
@@ -449,7 +458,7 @@ export async function handleChatStream(
     try {
       routed = await streamWithFallback({ ...route, signal: disconnect });
     } catch (error) {
-      await deps.budget.refund(reservation);
+      await settleFailure(deps, reservation, error);
       throw error;
     }
 
@@ -518,7 +527,7 @@ class LiveStream {
 
   /**
    * Stream interrompido, pelo provedor ou pelo cliente. O provedor cobra o que já gerou,
-   * então a reserva é ajustada para uma estimativa do parcial em vez de ser devolvida inteira.
+   * então a reserva é ajustada para o uso informado, ou uma estimativa do parcial, em vez de ser devolvida inteira.
    */
   private async settleInterrupted(cause: unknown, reason: InterruptedStream["reason"]): Promise<void> {
     if (this.settled) return;
@@ -527,11 +536,11 @@ class LiveStream {
     let partialNano = 0;
     try {
       await routed.events.return(undefined);
-      partialNano = modelCostNano(
-        routed.model,
-        estimatePromptTokens(prepared.messages, prepared.route.options.tools),
-        this.partialTokens(),
-      );
+      const { promptTokens, completionTokens } = (cause instanceof ProviderError && cause.usage) || {
+        promptTokens: estimatePromptTokens(prepared.messages, prepared.route.options.tools),
+        completionTokens: this.partialTokens(),
+      };
+      partialNano = modelCostNano(routed.model, promptTokens, completionTokens) + failedCostNano(routed.attempts);
       await deps.budget.adjust(reservation, nanoToUsd(partialNano));
       deps.metrics.record({
         ok: false,
@@ -545,8 +554,8 @@ class LiveStream {
         redactionTypes: this.redactionTypes,
         attempts: routed.attempts,
         model: routed.model.id,
-        promptTokens: estimatePromptTokens(prepared.messages, prepared.route.options.tools),
-        completionTokens: this.partialTokens(),
+        promptTokens,
+        completionTokens,
         ttftMs: this.context.ttftMs,
       });
     } finally {
@@ -649,7 +658,8 @@ class LiveStream {
         provider: routed.provider,
         upstreamModel: done?.upstreamModel ?? model.upstreamModel,
       };
-      const actualNano = modelCostNano(model, result.promptTokens, result.completionTokens);
+      const actualNano =
+        modelCostNano(model, result.promptTokens, result.completionTokens) + failedCostNano(routed.attempts);
       await deps.budget.adjust(reservation, nanoToUsd(actualNano));
       if (prepared.cacheEnabled && isCacheable(result, routed.fellback)) {
         await deps.cache.save(prepared.lookup, model, result);

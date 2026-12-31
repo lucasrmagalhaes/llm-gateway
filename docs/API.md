@@ -100,7 +100,7 @@ O corpo segue o formato `chat.completion` da OpenAI, com um objeto a mais, `gate
 | `semantic_score` | Semelhança do acerto semântico, ou `null` |
 | `fellback` | `true` se a resposta não veio de onde o cliente pediu |
 | `attempts` | Uma entrada por modelo da cadeia, no formato `modelo:desfecho`. Desfechos: `ok`, `error`, `skipped_unconfigured`, `skipped_circuit_open`, `skipped_unsupported` |
-| `cost_usd` | Custo estimado cobrado da chave. Zero em acerto de cache |
+| `cost_usd` | Custo estimado cobrado da chave. Soma uma tentativa anterior que falhou, se o provedor informou os tokens que ela gastou. Zero em acerto de cache |
 | `cost_saved_usd` | O que o acerto de cache evitou |
 | `latency_ms` | Tempo dentro do gateway |
 | `redactions` | Trechos redigidos pelos guardrails, na entrada e na saída |
