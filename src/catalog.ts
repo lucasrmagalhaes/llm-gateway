@@ -90,6 +90,8 @@ export const DEFAULT_CATALOG: readonly CatalogModel[] = [
     outputPerMillion: 2.5,
     fallbacks: ["gpt-6-luna", "gpt-oss-120b", "deepseek-flash", "mock"],
     description: "Google Gemini generateContent.",
+    // temperature e top_p estao obsoletos nesse modelo, e o provedor os ignora.
+    acceptsTemperature: false,
   },
   {
     id: "gpt-oss-120b",

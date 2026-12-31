@@ -72,7 +72,10 @@ export interface CatalogModel {
   outputPerMillion: number;
   fallbacks: string[];
   description: string;
-  /** false quando o provedor recusa temperature nesse modelo. O gateway então não manda o campo. */
+  /**
+   * false quando o provedor recusa ou ignora temperature nesse modelo. O gateway então não manda o campo.
+   * No Gemini vale também para top_p.
+   */
   acceptsTemperature?: boolean;
   /**
    * Campos fixos somados ao corpo enviado ao provedor, como reasoning_effort.
@@ -84,6 +87,11 @@ export interface CatalogModel {
    * conta no limite: abaixo do piso, o pedido sobe para ele. Acima, vale o limite do pedido.
    */
   minOutputTokens?: number;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
 }
 
 export interface CompletionResult {
@@ -158,4 +166,6 @@ export interface Attempt {
   outcome: "ok" | "error" | "skipped_unconfigured" | "skipped_circuit_open";
   latencyMs: number;
   message?: string;
+  /** Só na tentativa que falhou depois de gastar tokens: o custo do que o provedor informou. */
+  costNano?: number;
 }
