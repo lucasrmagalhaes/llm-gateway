@@ -281,9 +281,7 @@ describe("parametros da DeepSeek", () => {
     ["tools", { tools: [{ name: "buscar_clima" }] }],
     ["tool_choice", { toolChoice: "auto" }],
     ["parallel_tool_calls", { parallelToolCalls: false }],
-    ["top_p", { topP: 0.5 }],
     ["stop", { stop: ["fim"] }],
-    ["seed", { seed: 7 }],
     ["response_format", { responseFormat: { type: "json_object" } }],
   ])("recusa %s em vez de descartar", (param, options) => {
     expect(provider.unsupported(model, { ...options, stream: false })).toBe(param);
@@ -291,5 +289,12 @@ describe("parametros da DeepSeek", () => {
 
   it("aceita um pedido so com temperature", () => {
     expect(provider.unsupported(model, { temperature: 0.3, stream: false })).toBeNull();
+  });
+
+  it("ignora seed e top_p, menos o top_p 1, que e o valor que ela usa", () => {
+    const ignored = (options: Partial<RequestedOptions>) => provider.ignored(model, { ...options, stream: false });
+    expect(ignored({ topP: 0.5, seed: 7, temperature: 0.3 })).toEqual(["top_p", "seed"]);
+    expect(ignored({ topP: 1 })).toEqual([]);
+    expect(provider.unsupported(model, { topP: 0.5, seed: 7, stream: false })).toBeNull();
   });
 });

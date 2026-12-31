@@ -473,7 +473,7 @@ content-type: application/json; charset=utf-8
 curl -si http://localhost:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-demo-lucas" \
   -H "Content-Type: application/json" \
-  -d '{"model":"claude-haiku-5-5","top_p":0.7,"messages":[{"role":"user","content":"oi"}]}'
+  -d '{"model":"claude-haiku-5-5","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"oi"}]}'
 ```
 
 ```http
@@ -482,7 +482,7 @@ content-type: application/json; charset=utf-8
 
 {
   "error": {
-    "message": "O modelo claude-haiku-5-5 nao aceita o parametro top_p neste pedido.",
+    "message": "O modelo claude-haiku-5-5 nao aceita o parametro response_format neste pedido.",
     "type": "invalid_request_error",
     "code": "unsupported_parameter"
   }

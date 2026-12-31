@@ -144,24 +144,34 @@ export function effectiveMaxTokens(model: CatalogModel, requested: number): numb
 }
 
 /**
- * Recusa o pedido quando o modelo pedido não aceita algum parâmetro. Com o modelo auto, só quando nenhum dos
- * que podem atender aceita: os com chave, sem contar o mock, que esconderia a recusa com um eco. Os modelos de
- * reserva que não aceitam são pulados depois, em runChain.
+ * Modelos da cadeia que podem atender: os com chave, sem contar o mock, que esconderia a recusa com um eco. Ele só
+ * conta quando é o único. Sem nenhum, vale a cadeia inteira.
+ */
+function ableToServe({ chain, providers }: RouteOptions): CatalogModel[] {
+  const configured = chain.filter((model) => providers.get(model.provider)?.isConfigured());
+  const real = configured.filter((model) => model.provider !== "mock");
+  return [real, configured, chain].find((models) => models.length > 0) ?? [];
+}
+
+/**
+ * Recusa o pedido quando o modelo pedido não aceita algum parâmetro. Com o modelo auto, ou com um modelo sem
+ * chave, também quando nenhum dos que podem atender aceita: sem isso a resposta seria um 503, que manda o cliente
+ * tentar de novo um pedido que nunca vai passar. Os modelos de reserva que não aceitam são pulados depois, em
+ * runChain.
  */
 export function assertSupported(options: RouteOptions): void {
-  const configured = options.chain.filter(
-    (model) => model.provider !== "mock" && options.providers.get(model.provider)?.isConfigured(),
-  );
-  const auto = configured.length > 0 ? configured : options.chain;
-  const candidates = options.requested.provider === "virtual" ? auto : [options.requested];
-  const rejected = candidates.map((model) =>
-    options.providers.get(model.provider)?.unsupported(model, options.requestedOptions),
-  );
+  const { requested, providers } = options;
+  const rejects = (model: CatalogModel) => providers.get(model.provider)?.unsupported(model, options.requestedOptions);
+  const own = requested.provider === "virtual" ? undefined : rejects(requested);
+  if (!own && providers.get(requested.provider)?.isConfigured()) return;
+  const rejected = own ? [own] : ableToServe(options).map(rejects);
   const [param] = rejected;
   if (!param || !rejected.every(Boolean)) return;
   throw new GatewayError(
     400,
-    `O modelo ${options.requested.id} nao aceita o parametro ${param} neste pedido.`,
+    own || requested.provider === "virtual"
+      ? `O modelo ${requested.id} nao aceita o parametro ${param} neste pedido.`
+      : `O modelo ${requested.id} esta sem chave neste gateway, e nenhuma reserva aceita o parametro ${param} neste pedido.`,
     "invalid_request_error",
     "unsupported_parameter",
   );
@@ -269,8 +279,11 @@ async function runChain<T>(
       continue;
     }
 
+    const ignored = provider.ignored(model, options.requestedOptions);
     const call: ProviderCall = {
       ...options.options,
+      ...(ignored.includes("top_p") && { topP: undefined }),
+      ...(ignored.includes("seed") && { seed: undefined }),
       model: model.upstreamModel,
       messages: options.messages,
       temperature: model.acceptsTemperature === false ? undefined : options.temperature,

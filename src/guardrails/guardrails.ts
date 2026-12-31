@@ -1,5 +1,6 @@
 import { GatewayError } from "../errors.js";
 import type { ChatMessage, GenerationOptions, ToolCall } from "../types.js";
+import { isTooDeep, visitSchema } from "./schema.js";
 
 export type GuardrailMode = "off" | "redact" | "block";
 
@@ -166,15 +167,11 @@ export function redactJson(input: string): { text: string; count: number; byType
 }
 
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g;
-/** Limite numérico de um JSON Schema. É um inteiro grande, não um dado, e trocá-lo por texto invalidaria o schema. */
-const SCHEMA_LIMIT = /"(?:m(?:in|ax)imum|exclusiveM(?:in|ax)imum|multipleOf)":-?\d[\d.eE+-]*/;
-const SCHEMA_TOKEN = new RegExp(`${SCHEMA_LIMIT.source}|${JSON_TOKEN.source}`, "g");
 
-function redactTokens(json: string, tokens = JSON_TOKEN): { text: string; count: number; byType: RedactionCounts } {
+function redactTokens(json: string): { text: string; count: number; byType: RedactionCounts } {
   let count = 0;
   const byType: RedactionCounts = {};
-  const text = json.replace(tokens, (token) => {
-    if (tokens === SCHEMA_TOKEN && SCHEMA_LIMIT.test(token)) return token;
+  const text = json.replace(JSON_TOKEN, (token) => {
     const value = token.startsWith('"') ? (JSON.parse(token) as string) : token;
     const result = redactSensitive(value);
     if (result.count === 0) return token;
@@ -189,6 +186,12 @@ function redactTokens(json: string, tokens = JSON_TOKEN): { text: string; count:
 function jsonStrings(json: string): string[] {
   return (json.match(/"(?:[^"\\]|\\.)*"/g) ?? []).map((token) => JSON.parse(token) as string);
 }
+
+/**
+ * Nome de campo ou valor de lista, como show_system_prompt. No schema, só o que tem mais que isso conta como texto
+ * na busca por injeção.
+ */
+const IDENTIFIER = /^[\p{L}\p{N}_$.-]{1,64}$/u;
 
 export function isJson(text: string): boolean {
   try {
@@ -285,10 +288,18 @@ export class Guardrails {
       format?.description ?? "",
       ...(options.stop ?? []),
     ].filter(Boolean);
-    const schemas = [...(options.tools ?? []).map((tool) => tool.parameters), format?.schema]
-      .filter((schema) => schema !== undefined)
-      .map((schema) => JSON.stringify(schema));
-    if ([...texts, ...schemas].join("\n").length > this.maxChars) {
+    const schemas = [...(options.tools ?? []).map((tool) => tool.parameters), format?.schema].filter(
+      (schema) => schema !== undefined,
+    );
+    if (schemas.some((schema) => isTooDeep(schema))) {
+      throw new GatewayError(
+        400,
+        "Um schema de tools ou de response_format tem niveis demais.",
+        "invalid_request_error",
+        "validation_error",
+      );
+    }
+    if ([...texts, ...schemas.map((schema) => JSON.stringify(schema))].join("\n").length > this.maxChars) {
       throw new GatewayError(
         400,
         `O pedido passa de ${this.maxChars} caracteres.`,
@@ -297,11 +308,6 @@ export class Guardrails {
       );
     }
     if (this.mode === "off") return { messages, options, redactions: 0, byType: {} };
-
-    const injection = findInjection([...texts, ...schemas.flatMap(jsonStrings)].join("\n"));
-    if (injection) {
-      throw new GatewayError(400, injection, "invalid_request_error", "guardrail_blocked");
-    }
 
     let redactions = 0;
     const byType: RedactionCounts = {};
@@ -318,8 +324,25 @@ export class Guardrails {
       ids.set(id, safe);
       return safe;
     };
-    const cleanSchema = (schema: Record<string, unknown> | undefined) =>
-      schema && (JSON.parse(clean(redactTokens(JSON.stringify(schema), SCHEMA_TOKEN))) as Record<string, unknown>);
+    // Num schema, só o texto pode ser trocado. Com um marcador no lugar, dois itens de um enum virariam o mesmo, e um
+    // pattern ou um nome de propriedade passaria a valer outra coisa. Nesses, o pedido é recusado com o campo.
+    let refused: { path: string; type: string } | undefined;
+    const cleanSchema = (schema: Record<string, unknown> | undefined, path: string) =>
+      schema &&
+      (visitSchema(schema, path, {
+        annotation: (value) => {
+          const json = JSON.stringify(value);
+          texts.push(...jsonStrings(json));
+          return JSON.parse(clean(redactTokens(json)));
+        },
+        literal: (value, at) => {
+          const json = JSON.stringify(value);
+          texts.push(...jsonStrings(json).filter((text) => !IDENTIFIER.test(text)));
+          const [type] = Object.keys(redactTokens(json).byType);
+          if (type) refused ??= { path: at, type };
+        },
+        label: (name) => redactSensitive(name).text,
+      }) as Record<string, unknown>);
     const next = messages.map((message): ChatMessage => {
       if (message.role === "tool") {
         const content = clean(redactJson(message.content));
@@ -337,16 +360,34 @@ export class Guardrails {
     const cleanText = (text: string | undefined) => text && clean(redactSensitive(text));
     const nextOptions: GenerationOptions = {
       ...options,
-      tools: options.tools?.map((tool) => ({
+      tools: options.tools?.map((tool, index) => ({
         ...tool,
         description: cleanText(tool.description),
-        parameters: cleanSchema(tool.parameters),
+        parameters: cleanSchema(tool.parameters, `tools[${index}].function.parameters`),
       })),
       stop: options.stop?.map((stop) => clean(redactSensitive(stop))),
       responseFormat: format
-        ? { ...format, description: cleanText(format.description), schema: cleanSchema(format.schema) }
+        ? {
+            ...format,
+            description: cleanText(format.description),
+            schema: cleanSchema(format.schema, "response_format.json_schema.schema"),
+          }
         : options.responseFormat,
     };
+
+    // Depois dos schemas, porque é o percurso deles que separa os textos dos nomes.
+    const injection = findInjection(texts.join("\n"));
+    if (injection) {
+      throw new GatewayError(400, injection, "invalid_request_error", "guardrail_blocked");
+    }
+    if (refused) {
+      throw new GatewayError(
+        400,
+        `O campo ${refused.path} contem dado sensivel (${refused.type}). Trocar o valor mudaria o sentido do schema, entao o pedido foi recusado. Tire o dado desse campo.`,
+        "invalid_request_error",
+        "guardrail_blocked",
+      );
+    }
 
     if (this.mode === "block") {
       if (redactions > 0) {

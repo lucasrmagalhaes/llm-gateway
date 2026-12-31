@@ -15,7 +15,7 @@ import type {
 import { outputChars } from "../util/tokens.js";
 import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
-import { firstRejected, ignoredTemperature } from "./support.js";
+import { firstRejected, ignoredSampling, type SamplingParameter } from "./support.js";
 
 type AnthropicBlock =
   | { type: "text"; text: string }
@@ -140,8 +140,6 @@ function unsupported(model: CatalogModel, options: RequestedOptions): string | n
   const { toolChoice, responseFormat } = options;
   const forcesTool = toolChoice === "required" || typeof toolChoice === "object";
   return firstRejected([
-    ["top_p", options.topP !== undefined],
-    ["seed", options.seed !== undefined],
     // json_schema sem schema equivale a json_object, que a Anthropic não tem.
     ["response_format", responseFormat !== undefined && !("schema" in responseFormat && responseFormat.schema)],
     ["tool_choice", forcesTool && NO_FORCED_TOOL.test(model.upstreamModel)],
@@ -150,7 +148,14 @@ function unsupported(model: CatalogModel, options: RequestedOptions): string | n
 
 function ignored(model: CatalogModel, options: RequestedOptions): string[] {
   // 1 é o padrão da API e o único valor que ela aceita nesses modelos, então não mandar o campo dá no mesmo.
-  return options.temperature === 1 ? [] : ignoredTemperature(model, options, hasAlwaysOnThinking(model.upstreamModel));
+  const requested = options.temperature === 1 ? { ...options, temperature: undefined } : options;
+  // A API não tem seed. De top_p, os modelos atuais só aceitam 0.99, e o adaptador não o manda a nenhum.
+  const never: SamplingParameter[] = ["top_p", "seed"];
+  return ignoredSampling(
+    model,
+    requested,
+    hasAlwaysOnThinking(model.upstreamModel) ? [...never, "temperature"] : never,
+  );
 }
 
 function finishReason(value: unknown): FinishReason {
