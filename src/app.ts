@@ -45,6 +45,24 @@ function loggedDetail(detail: string | undefined): string | undefined {
   return detail ? redactSensitive(detail.slice(0, 2 * MAX_LOGGED_DETAIL)).text.slice(0, MAX_LOGGED_DETAIL) : undefined;
 }
 
+const INVALID_JSON = { status: 400, message: "O corpo do pedido nao e um JSON valido.", code: "invalid_json" };
+/** Erros do Fastify na leitura do corpo. Um JSON com a chave __proto__ chega como inválido. */
+const BODY_ERRORS: Record<string, { status: number; message: string; code: string } | undefined> = {
+  FST_ERR_CTP_INVALID_JSON_BODY: INVALID_JSON,
+  FST_ERR_CTP_EMPTY_JSON_BODY: INVALID_JSON,
+  FST_ERR_CTP_INVALID_CONTENT_LENGTH: {
+    status: 400,
+    message: "O tamanho do corpo nao bate com o cabecalho Content-Length.",
+    code: "validation_error",
+  },
+  FST_ERR_CTP_BODY_TOO_LARGE: { status: 413, message: "O corpo do pedido passa de 1 MB.", code: "body_too_large" },
+  FST_ERR_CTP_INVALID_MEDIA_TYPE: {
+    status: 415,
+    message: "O corpo do pedido precisa ser application/json.",
+    code: "unsupported_media_type",
+  },
+};
+
 function requireKey(authorization: string | undefined, config: AppConfig): ApiKey {
   try {
     return authenticate(authorization, config.keys);
@@ -151,6 +169,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
       return reply.status(error.statusCode).send({
         error: { message: error.message, type: error.type, code: error.code },
       });
+    }
+    // O corpo que o Fastify recusa antes da rota é erro do cliente, e não do gateway.
+    const rejected = error instanceof Error && BODY_ERRORS[(error as { code?: string }).code ?? ""];
+    if (rejected) {
+      const { status, message, code } = rejected;
+      return reply.status(status).send({ error: { message, type: "invalid_request_error", code } });
     }
     request.log.error({ err: error }, "erro interno");
     return reply.status(500).send({

@@ -136,6 +136,7 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | Status | `code` | `type` | Quando |
 | --- | --- | --- | --- |
 | 400 | `validation_error` | `invalid_request_error` | Corpo fora do formato: campo obrigatório ausente, tipo errado, valor fora da faixa, schema com mais de 100 níveis |
+| 400 | `invalid_json` | `invalid_request_error` | O corpo não é JSON, está vazio ou tem a chave `__proto__`, que o servidor recusa em qualquer nível |
 | 400 | `empty_message` | `invalid_request_error` | Mensagem sem texto |
 | 400 | `unsupported_parameter` | `invalid_request_error` | O modelo pedido, ou o gateway, não aceita um campo do pedido ou um tipo de conteúdo, como imagem |
 | 400 | `invalid_tool_history` | `invalid_request_error` | Chamada de ferramenta sem resultado, ou resultado sem chamada |
@@ -148,6 +149,8 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | 401 | `missing_api_key` | `authentication_error` | Sem `Authorization: Bearer` |
 | 401 | `invalid_api_key` | `authentication_error` | Chave desconhecida |
 | 404 | `not_found` | `invalid_request_error` | Rota inexistente |
+| 413 | `body_too_large` | `invalid_request_error` | O corpo passa de 1 MB |
+| 415 | `unsupported_media_type` | `invalid_request_error` | O `content-type` não é `application/json` |
 | 429 | `rpm_exceeded` | `rate_limit_error` | Passou do limite de pedidos por minuto da chave |
 | 429 | `budget_exceeded` | `insufficient_quota` | O orçamento diário não comporta a reserva deste pedido |
 | 499 | `client_closed` | `api_error` | O cliente fechou a conexão antes do primeiro pedaço do stream. Ninguém recebe esta resposta. O código existe para o pedido ser contado como erro nas métricas |

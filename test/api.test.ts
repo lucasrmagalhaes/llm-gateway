@@ -10,6 +10,32 @@ describe("API compativel com chat completions", () => {
     await Promise.all(apps.splice(0).map((app) => app.close()));
   });
 
+  it.each<[string, string, string, number, string]>([
+    ["JSON quebrado", "application/json", '{"model":"mock","messages":[', 400, "invalid_json"],
+    ["corpo vazio", "application/json", "", 400, "invalid_json"],
+    ["chave __proto__", "application/json", '{"model":"mock","__proto__":{"a":1}}', 400, "invalid_json"],
+    [
+      "chave __proto__ num schema",
+      "application/json",
+      '{"model":"mock","tools":[{"type":"function","function":{"name":"a","parameters":{"__proto__":{}}}}]}',
+      400,
+      "invalid_json",
+    ],
+    ["corpo grande demais", "application/json", JSON.stringify("x".repeat(1_100_000)), 413, "body_too_large"],
+    ["tipo que nao e JSON", "text/xml", "<a/>", 415, "unsupported_media_type"],
+  ])("%s e erro do cliente, e nao 500", async (_title, type, payload, status, code) => {
+    const app = await createApp();
+    apps.push(app);
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: "Bearer sk-demo-lucas", "content-type": type },
+      payload,
+    });
+    expect(response.statusCode).toBe(status);
+    expect(response.json().error).toMatchObject({ code, type: "invalid_request_error" });
+  });
+
   it("recusa pedido sem chave e aceita o formato da OpenAI no mock", async () => {
     const app = await createApp();
     apps.push(app);
