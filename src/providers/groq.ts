@@ -1,7 +1,7 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
 import { type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
-import { firstRejected, ignoredTemperature } from "./support.js";
+import { firstRejected, ignoredSampling } from "./support.js";
 
 function unsupported(_model: CatalogModel, options: RequestedOptions): string | null {
   return firstRejected([
@@ -19,7 +19,7 @@ export function createGroqProvider(options: { apiKey: string; baseUrl: string; f
     server: serverOf(options.baseUrl),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
-    ignored: ignoredTemperature,
+    ignored: (model, requested) => ignoredSampling(model, requested),
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         url: `${options.baseUrl.replace(/\/$/, "")}/chat/completions`,

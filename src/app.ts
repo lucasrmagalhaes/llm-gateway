@@ -92,7 +92,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
   );
   await cache.load();
   const budget = new BudgetService(store, clock);
-  const guardrails = new Guardrails(config.guardrailMode, 32_000);
+  const guardrails = new Guardrails(config.guardrailMode, config.maxInputChars);
   const catalog = loadCatalog(config.catalogFile);
   const telemetry = options.telemetry ?? Telemetry.disabled();
 

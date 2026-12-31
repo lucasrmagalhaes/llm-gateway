@@ -10,7 +10,7 @@ const model = DEFAULT_CATALOG.find((entry) => entry.id === "gpt-oss-120b") as Ca
 const create: AdapterFixture["create"] = (fetchImpl) =>
   createGroqProvider({ apiKey: "falsa", baseUrl: "https://api.groq.com/openai/v1", fetchImpl });
 
-describeAdapterContract({ ...openAIFormat, name: "groq", model, create, rejects: [] });
+describeAdapterContract({ ...openAIFormat, name: "groq", model, create, rejects: [], ignores: [] });
 
 describe("Groq: particularidades", () => {
   const call: ProviderCall = {
@@ -127,11 +127,11 @@ describe("Groq: particularidades", () => {
     expect(check(object, { stream: true, tools: [WEATHER] })).toBeNull();
   });
 
-  it("ignora temperature so quando o catalogo diz que o modelo nao aceita", () => {
+  it("ignora temperature e top_p so quando o catalogo diz que o modelo nao aceita", () => {
     const provider = create(async () => jsonResponse({}));
-    const options = { stream: false, temperature: 0.2 };
+    const options = { stream: false, temperature: 0.2, topP: 1, seed: 7 };
     expect(provider.ignored(model, options)).toEqual([]);
-    expect(provider.ignored({ ...model, acceptsTemperature: false }, options)).toEqual(["temperature"]);
+    expect(provider.ignored({ ...model, acceptsTemperature: false }, options)).toEqual(["temperature", "top_p"]);
     expect(provider.ignored({ ...model, acceptsTemperature: false }, { stream: false })).toEqual([]);
     expect(provider.unsupported({ ...model, acceptsTemperature: false }, options)).toBeNull();
   });

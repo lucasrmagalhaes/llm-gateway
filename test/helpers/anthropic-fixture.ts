@@ -85,7 +85,8 @@ export const anthropicFixture: AdapterFixture = {
   name: "anthropic",
   model,
   create,
-  rejects: ["top_p", "seed", "response_format json_object"],
+  rejects: ["response_format json_object"],
+  ignores: ["top_p", "seed"],
 
   reply: (reply) => ({
     id: "msg_1",
