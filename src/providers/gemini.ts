@@ -197,11 +197,17 @@ class GeminiReader {
   private readFinish(candidate: Record<string, unknown>): void {
     const reason = String(candidate.finishReason ?? "");
     if (MODEL_FAILURES.has(reason)) {
-      throw new ProviderError(String(candidate.finishMessage || `O Gemini parou com ${reason}.`), {
+      // finishMessage fica de fora: ele pode repetir a chamada que o modelo escreveu, com dado pessoal, e a
+      // mensagem do erro vai ao cliente sem passar pelos guardrails.
+      throw new ProviderError(`O Gemini parou com ${reason}.`, {
         retryable: true,
         tripCircuit: false,
         statusCode: 502,
         provider: "gemini",
+        usage:
+          this.promptTokens > 0 || this.completionTokens !== undefined
+            ? { promptTokens: this.promptTokens, completionTokens: this.completionTokens ?? 0 }
+            : undefined,
       });
     }
     if (reason === "MAX_TOKENS") this.finishReason = "length";

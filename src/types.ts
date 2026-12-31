@@ -89,6 +89,11 @@ export interface CatalogModel {
   minOutputTokens?: number;
 }
 
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+}
+
 export interface CompletionResult {
   content: string;
   /** Ausente quando o modelo não chamou ferramenta. */
@@ -161,4 +166,6 @@ export interface Attempt {
   outcome: "ok" | "error" | "skipped_unconfigured" | "skipped_circuit_open";
   latencyMs: number;
   message?: string;
+  /** Só na tentativa que falhou depois de gastar tokens: o custo do que o provedor informou. */
+  costNano?: number;
 }
