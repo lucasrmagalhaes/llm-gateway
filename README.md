@@ -463,6 +463,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | `REDIS_URL` | Compartilha cota e cache exato entre instâncias. Sem ela, vale a memória do processo |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Ligam e ajustam o cache semântico. Padrão: desligado, 0,82 |
 | `GUARDRAIL_MODE` | `off`, `redact` ou `block` |
+| `MAX_INPUT_CHARS` | Limite de caracteres das mensagens e das definições de ferramenta, somadas. Padrão 32000, máximo 128000 |
 | `MOCK_FALLBACK_ENABLED` | Mock como última reserva. Padrão: ligado fora de produção, desligado em produção |
 | `GATEWAY_PUBLIC_STATS` | Libera `/metrics` e `/v1/gateway/stats` sem chave. Padrão: só fora de produção |
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Falhas até abrir o disjuntor e tempo até a sonda |

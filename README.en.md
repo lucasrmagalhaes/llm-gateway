@@ -462,6 +462,7 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | `REDIS_URL` | Shares quotas and the exact cache across instances. Without it, process memory is used |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Turn on and tune the semantic cache. Default: off, 0.82 |
 | `GUARDRAIL_MODE` | `off`, `redact` or `block` |
+| `MAX_INPUT_CHARS` | Character limit for messages and tool definitions, added together. Default 32000, maximum 128000 |
 | `MOCK_FALLBACK_ENABLED` | Mock as the last fallback. Default: on outside production, off in production |
 | `GATEWAY_PUBLIC_STATS` | Exposes `/metrics` and `/v1/gateway/stats` without a key. Default: only outside production |
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Failures before the breaker opens and time until the probe |

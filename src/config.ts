@@ -24,6 +24,8 @@ export interface AppConfig {
   mockFallbackEnabled: boolean;
   providerTimeoutMs: number;
   defaultMaxTokens: number;
+  /** Limite de caracteres das mensagens e das definições de ferramenta e de formato, somadas. */
+  maxInputChars: number;
   guardrailMode: "off" | "redact" | "block";
   /** Valor bruto de OTEL_EXPORTER_OTLP_ENDPOINT. As URLs de cada sinal ficam nos dois campos abaixo. */
   otelEndpoint: string;
@@ -443,6 +445,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mockFallbackEnabled: readBool(env, "MOCK_FALLBACK_ENABLED", nodeEnv !== "production"),
     providerTimeoutMs: readNumber(env, "PROVIDER_TIMEOUT_MS", 20_000, { min: 1 }),
     defaultMaxTokens: readNumber(env, "DEFAULT_MAX_TOKENS", 256, { min: 1, max: 8192 }),
+    // O teto existe porque a redação de um texto feito para isso cresce com o quadrado do tamanho.
+    maxInputChars: readNumber(env, "MAX_INPUT_CHARS", 32_000, { min: 1, max: 128_000 }),
     guardrailMode,
     otelEndpoint: read(env, "OTEL_EXPORTER_OTLP_ENDPOINT", ""),
     otelTracesEndpoint: otlpSignalUrl(env, "traces"),
