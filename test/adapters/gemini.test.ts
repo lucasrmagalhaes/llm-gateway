@@ -196,13 +196,12 @@ describe("Gemini: particularidades", () => {
     expect((await stream(payload)).toolCalls).toEqual(expected);
   });
 
-  it("recusa amostragem so nos modelos que nao aceitam, e nome que nao comeca por letra ou _", () => {
+  it("ignora amostragem so nos modelos que nao aceitam, e recusa nome que nao comeca por letra ou _", () => {
     const provider = create(async () => jsonResponse({}));
     const older: CatalogModel = { ...model, acceptsTemperature: undefined };
-    expect(provider.unsupported(model, { stream: false, topP: 0.5 })).toBe("top_p");
-    expect(provider.unsupported(model, { stream: false, temperature: 0 })).toBeNull();
-    expect(provider.ignored(model, { stream: false, temperature: 0 })).toEqual(["temperature"]);
-    const sampling = { stream: false, temperature: 0, topP: 0.5 };
+    const sampling = { stream: false, temperature: 0, topP: 1, seed: 7 };
+    expect(provider.unsupported(model, sampling)).toBeNull();
+    expect(provider.ignored(model, sampling)).toEqual(["temperature", "top_p"]);
     expect(provider.unsupported(older, sampling)).toBeNull();
     expect(provider.ignored(older, sampling)).toEqual([]);
     for (const name of ["1clima", "-clima"]) {

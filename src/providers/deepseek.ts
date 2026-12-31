@@ -1,7 +1,7 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
 import { asRecord, type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
-import { firstRejected, ignoredTemperature } from "./support.js";
+import { firstRejected, ignoredSampling } from "./support.js";
 
 /**
  * DeepSeek fala o formato de chat da OpenAI. A base oficial é https://api.deepseek.com,
@@ -26,11 +26,17 @@ function unsupported(model: CatalogModel, options: RequestedOptions): string | n
       "tools",
       options.tools !== undefined && (usesThinking(model) || options.tools.some((tool) => tool.strict === true)),
     ],
-    // Sem raciocínio, a DeepSeek ignora o valor e usa 1.
-    ["top_p", options.topP !== undefined && options.topP !== 1],
-    ["seed", options.seed !== undefined],
     ["parallel_tool_calls", options.parallelToolCalls === false],
     ["response_format", options.responseFormat?.type === "json_schema"],
+  ]);
+}
+
+function ignored(model: CatalogModel, options: RequestedOptions): string[] {
+  // A DeepSeek não tem seed. Sem raciocínio, ela usa sempre top_p 1, então pedir 1 não perde nada.
+  return ignoredSampling(model, options, [
+    "seed",
+    ...(options.topP === 1 ? [] : (["top_p"] as const)),
+    ...(usesThinking(model) ? (["temperature"] as const) : []),
   ]);
 }
 
@@ -41,7 +47,7 @@ export function createDeepSeekProvider(options: { apiKey: string; baseUrl: strin
     server: serverOf(url),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
-    ignored: (model, requested) => ignoredTemperature(model, requested, usesThinking(model)),
+    ignored,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         url,

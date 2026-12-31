@@ -20,7 +20,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 730, sem rede externa, com 97,5% de statements e 91,7% de branches cobertos |
+| Testes | 754, sem rede externa, com 97,6% de statements e 91,8% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming, e completa o ciclo de ferramentas nos cinco provedores simulados |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga, avaliações com pisos de qualidade, `npm audit` e smoke test da demo com Docker Compose |
 | Avaliação | cache semântico em 120 pares rotulados e guardrails em 93 casos de injeção e 77 textos com e sem dado sensível, com intervalo de confiança e pisos que o CI cobra: [resultados](#resultados-das-avaliações) |
@@ -221,7 +221,7 @@ npm run docs:examples  # regrava docs/EXEMPLOS.md com as respostas atuais
 | API | `POST /v1/chat/completions` e `GET /v1/models` no formato da OpenAI. Os extras vão no objeto `gateway` e nos cabeçalhos `x-gateway-*`. Erros seguem o formato `{ error: { message, type, code } }` |
 | Streaming | `stream: true` devolve Server-Sent Events no formato da OpenAI para os seis provedores, com cota, cache, guardrails e fallback |
 | Ferramentas | `tools`, `tool_choice` e `parallel_tool_calls` traduzidos para os cinco provedores, com e sem streaming |
-| Parâmetros | `top_p`, `stop`, `seed` e `response_format` são repassados ou recusados com `unsupported_parameter`. `temperature` é repassada ou ignorada com aviso em `gateway.ignored_parameters`. Nada é descartado em silêncio |
+| Parâmetros | `stop` e `response_format` são repassados ou recusados com `unsupported_parameter`. `temperature`, `top_p` e `seed` são repassados ou ignorados com aviso em `gateway.ignored_parameters`. Nada é descartado em silêncio |
 | Fallback | Cada modelo tem uma cadeia de reserva. `auto` usa o primeiro provedor configurado e saudável. `x-gateway-fallback: off` desliga a cadeia. Um 400 do provedor volta ao cliente sem tentar outro |
 | Disjuntor | Por provedor. Abre após falhas seguidas (timeout, 429, 5xx), espera, deixa passar uma sonda e fecha se ela der certo. 401 e 403 não abrem o circuito |
 | Cota | Pedidos por minuto e orçamento diário em USD por chave. A reserva usa nano-dólar inteiro e o modelo mais caro da cadeia |
@@ -264,7 +264,7 @@ console.log(await runner.finalContent());
 - **Assinatura do Gemini.** O Gemini exige de volta um dado que o formato da OpenAI não tem. O gateway guarda e recoloca sozinho.
 - **Raciocínio do Sonnet 5.6.** Os blocos de raciocínio de uma chamada voltam ao modelo com o resultado dela, também pelo gateway. Se o cliente muda o `system`, as ferramentas ou o histórico no meio, eles ficam de fora, porque a Anthropic responderia 400.
 - **JSON inválido do modelo** chega ao cliente como veio, e não entra no cache.
-- **Dados pessoais.** No modo `redact`, a ferramenta recebe `[email]` no lugar do endereço. Para receber o dado real, use `GUARDRAIL_MODE=off`.
+- **Dados pessoais.** No modo `redact`, a ferramenta recebe `[email]` no lugar do endereço. Para receber o dado real, use `GUARDRAIL_MODE=off`. Nas definições, só as descrições são redigidas: um dado sensível num `enum`, por exemplo, dá 400 com o nome do campo.
 
 A tabela de tradução, o que cada provedor não aceita e o que a documentação não confirma estão em [docs/FERRAMENTAS.md](docs/FERRAMENTAS.md).
 
@@ -441,7 +441,7 @@ As que mais pesam, com o custo que cada uma tem. O contexto, as alternativas des
 | Cache isolado por chave de API | A resposta depende do prompt inteiro. Um cliente não pode receber texto gerado a partir do prompt de outro | Dois clientes com a mesma pergunta pagam duas vezes |
 | Cache semântico desligado por padrão | Medi antes de decidir: 57,1% de precisão com o embedder léxico nos 90 pares originais, 56,9% nos 120 atuais | A demonstração padrão não mostra acerto semântico |
 | Resposta de fallback não entra no cache | Senão o cache devolveria texto do modelo reserva depois de o original voltar | Durante uma queda, pedidos repetidos pagam de novo |
-| Parâmetro sem suporte é erro | Um 200 que ignorou `top_p` ou `seed` engana quem pediu | Cliente que mandava `top_p` ao Claude passa a receber 400. `temperature` é a exceção: é ignorada com aviso |
+| Parâmetro sem suporte é erro | Um 200 que ignorou `stop` ou `response_format` engana quem pediu | Cliente que mandava um deles a um modelo que não aceita passa a receber 400. A amostragem (`temperature`, `top_p` e `seed`) é a exceção: é ignorada com aviso |
 | Pedidos idênticos em voo dividem a chamada | O cache só ajuda depois que a primeira resposta termina | Uma falha chega a todos os que esperavam |
 | Reserva de orçamento antes da chamada, pelo pior caso | Um `INCRBY` atômico impede pedidos concorrentes de estourarem o teto juntos | Pode recusar um pedido que caberia pelo custo real |
 | Dinheiro em nano-dólar inteiro | Somar frações de centavo em ponto flutuante acumula erro | Conversão nas bordas |
@@ -464,6 +464,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | `REDIS_URL` | Compartilha cota e cache exato entre instâncias. Sem ela, vale a memória do processo, com limite de 32 milhões de caracteres para o cache e o estado das chamadas |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Ligam e ajustam o cache semântico. Padrão: desligado, 0,82 |
 | `GUARDRAIL_MODE` | `off`, `redact` ou `block` |
+| `MAX_INPUT_CHARS` | Limite de caracteres das mensagens e das definições de ferramenta, somadas. Padrão 32000, máximo 128000 |
 | `MOCK_FALLBACK_ENABLED` | Mock como última reserva. Padrão: ligado fora de produção, desligado em produção |
 | `GATEWAY_PUBLIC_STATS` | Libera `/metrics` e `/v1/gateway/stats` sem chave. Padrão: só fora de produção |
 | `CIRCUIT_FAILURE_THRESHOLD`, `CIRCUIT_RESET_MS` | Falhas até abrir o disjuntor e tempo até a sonda |
@@ -493,7 +494,7 @@ Sem `DEEPSEEK_API_KEY` nada muda para quem já usa o gateway: a DeepSeek é pula
 | Modelo | `claude-sonnet-5-6` no gateway e no provedor. Substitui o `claude-haiku-5-5` nas cadeias do `auto` e do `gpt-6-luna`. O haiku segue no catálogo padrão como entrada legada |
 | Preço de referência | US$ 2 de entrada e US$ 10 de saída por milhão de tokens |
 | Thinking | Sempre ligado: o gateway manda `{"thinking": {"type": "adaptive"}}` e `{"output_config": {"effort": "low"}}`, o nível mais barato. `disabled`, `between_tools` e `budget_tokens` dão 400 nesse modelo, e o adaptador Anthropic troca qualquer um deles por `adaptive`, venha de onde vier |
-| `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. `temperature` é ignorada, com aviso em `gateway.ignored_parameters` se for diferente de 1, o padrão. `top_p` e `top_k` dão 400 `unsupported_parameter` |
+| `temperature`, `top_p`, `top_k` | Nunca vão ao modelo. `temperature` e `top_p` são ignorados, com aviso em `gateway.ignored_parameters`, menos `temperature: 1`, que é o padrão. `top_k` dá 400 `unsupported_parameter` |
 | Limite de saída | O thinking conta em `max_tokens`. Com o padrão de 256, o raciocínio poderia gastar o limite antes do texto. Por isso a entrada tem `minOutputTokens: 2048`: um pedido com limite menor sai para a Anthropic com 2048, um pedido com limite maior fica como está. A reserva de cota usa o limite que de fato vai ao provedor, e o custo cobrado é o uso que a Anthropic devolve, raciocínio incluído |
 | Resposta | Pode começar com blocos `thinking`. O texto é lido só dos blocos do tipo `text`, no caminho comum e no streaming |
 | Ferramentas | `tool_choice` só com `auto` e `none`. `required` e função nomeada dão 400 `unsupported_parameter`, porque o modelo não aceita ser obrigado a chamar |
@@ -540,7 +541,7 @@ Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana 
 ## Testes e CI
 
 ```bash
-npm test               # 730 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
+npm test               # 754 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict

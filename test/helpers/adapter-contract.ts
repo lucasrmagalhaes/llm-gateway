@@ -70,6 +70,8 @@ export interface AdapterFixture {
   readRequest(body: Record<string, unknown>): SentRequest;
   /** Parâmetros que o provedor não aceita, no vocabulário da OpenAI. Precisa bater com docs/FERRAMENTAS.md. */
   rejects: string[];
+  /** Parâmetros de amostragem que o modelo do teste atende sem usar. Quem os tira do pedido é o roteador. */
+  ignores: string[];
 }
 
 export const WEATHER: ToolDefinition = {
@@ -250,7 +252,7 @@ export function describeAdapterContract(fixture: AdapterFixture): void {
     });
 
     it.each(OPTIONS)(
-      "repassa ou recusa, sem descartar calado: $title",
+      "repassa, recusa ou avisa que ignora, sem descartar calado: $title",
       async ({ param, title, options, sent, expected }) => {
         const provider = fixture.create(async () => jsonResponse({}));
         const requested: RequestedOptions = { ...options, stream: false };
@@ -259,6 +261,8 @@ export function describeAdapterContract(fixture: AdapterFixture): void {
           return;
         }
         expect(provider.unsupported(model, requested)).toBeNull();
+        expect(provider.ignored(model, requested)).toEqual(fixture.ignores.includes(title) ? [param] : []);
+        if (fixture.ignores.includes(title)) return;
         expect(sent((await complete(options)).sent)).toEqual(expected);
       },
     );

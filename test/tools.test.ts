@@ -137,8 +137,7 @@ describe("ferramentas no gateway", () => {
   describe("parametro sem suporte", () => {
     it.each<[string, string, Json]>([
       ["gpt-6-luna", "stop", { stop: "FIM" }],
-      ["claude-haiku-5-5", "seed", { seed: 1 }],
-      ["gemini-3.5-flash-lite", "top_p", { top_p: 0.5 }],
+      ["claude-haiku-5-5", "response_format", { response_format: { type: "json_object" } }],
       ["gemini-3.5-flash-lite", "parallel_tool_calls", { tools: TOOLS, parallel_tool_calls: false }],
       [
         "gpt-oss-120b",
@@ -166,7 +165,12 @@ describe("ferramentas no gateway", () => {
       });
       const keys = { OPENAI_API_KEY: "a", GEMINI_API_KEY: "c", GROQ_API_KEY: "d" };
       const app = await start(keys, { fetchImpl: upstreams.fetchImpl });
-      const response = await postChat(app, { model: "gpt-6-luna", messages: [QUESTION], top_p: 0.5 });
+      const response = await postChat(app, {
+        model: "gpt-6-luna",
+        messages: [QUESTION],
+        tools: TOOLS,
+        parallel_tool_calls: false,
+      });
       expect(response.json().gateway.attempts).toEqual([
         "gpt-6-luna:error",
         "gemini-3.5-flash-lite:skipped_unsupported",
@@ -178,7 +182,12 @@ describe("ferramentas no gateway", () => {
     it("com auto, usa o primeiro que aceita, e so recusa quando nenhum aceita", async () => {
       const upstreams = fakeUpstreams({ groq: () => jsonResponse(openAIFormat.reply({ text: "ok" })) });
       const app = await start({ GEMINI_API_KEY: "c", GROQ_API_KEY: "d" }, { fetchImpl: upstreams.fetchImpl });
-      const served = await postChat(app, { model: "auto", messages: [QUESTION], top_p: 0.5 });
+      const served = await postChat(app, {
+        model: "auto",
+        messages: [QUESTION],
+        tools: TOOLS,
+        parallel_tool_calls: false,
+      });
       expect(served.json().gateway).toMatchObject({ served_model: "gpt-oss-120b", fellback: false });
 
       const strict = await start({ MOCK_FALLBACK_ENABLED: "false" });
@@ -188,7 +197,8 @@ describe("ferramentas no gateway", () => {
         parallel_tool_calls: false,
         tools: TOOLS,
         stream: true,
-        response_format: { type: "json_schema", json_schema: { name: "x", schema: {} } },
+        // Sem schema, nem a Anthropic aceita.
+        response_format: { type: "json_schema", json_schema: { name: "x" } },
       };
       const refused = await postChat(strict, { model: "auto", messages: [QUESTION], ...everything });
       expect(refused.json().error.code).toBe("unsupported_parameter");
@@ -198,10 +208,67 @@ describe("ferramentas no gateway", () => {
       const upstreams = fakeUpstreams({});
       const env = { DEEPSEEK_API_KEY: "a", NODE_ENV: nodeEnv, GATEWAY_KEYS: `${DEMO_KEY}:ana:5:60` };
       const app = await start(env, { fetchImpl: upstreams.fetchImpl });
-      const response = await postChat(app, { model: "auto", messages: [QUESTION], seed: 1 });
+      const response_format = { type: "json_schema", json_schema: { name: "x", schema: {} } };
+      const response = await postChat(app, { model: "auto", messages: [QUESTION], response_format });
       expect(response.statusCode).toBe(400);
       expect(response.json().error).toMatchObject({ code: "unsupported_parameter" });
-      expect(response.json().error.message).toContain("seed");
+      expect(response.json().error.message).toContain("response_format");
+      expect(upstreams.calls).toHaveLength(0);
+    });
+
+    it.each<[string, Json, Record<string, string>]>([
+      ["auto", { stop: "FIM" }, {}],
+      ["auto", { response_format: { type: "json_object" } }, {}],
+      ["claude-haiku-5-5", { stop: "FIM" }, {}],
+      ["gpt-oss-120b", { tools: TOOLS, parallel_tool_calls: false }, { GEMINI_API_KEY: "a" }],
+    ])("%s sem chave da 400, e nao 503, quando nenhum que pode atender aceita %j", async (model, extra, keys) => {
+      const upstreams = fakeUpstreams({});
+      const app = await start(keys, { fetchImpl: upstreams.fetchImpl });
+      const response = await postChat(app, { model, messages: [QUESTION], ...extra });
+      expect(response.statusCode).toBe(400);
+      const { code, message } = response.json().error;
+      expect(code).toBe("unsupported_parameter");
+      expect(message).toContain(Object.keys(extra).at(-1));
+      if (model !== "auto") expect(message).toContain(`${model} esta sem chave`);
+      expect(upstreams.calls).toHaveLength(0);
+    });
+
+    it("sem chave nenhuma e sem mock, continua 503: o parametro nao e o problema", async () => {
+      const app = await start({ MOCK_FALLBACK_ENABLED: "false" });
+      for (const model of ["auto", "claude-haiku-5-5"]) {
+        const response = await postChat(app, { model, messages: [QUESTION], stop: "FIM" });
+        expect(response.statusCode).toBe(503);
+      }
+    });
+  });
+
+  describe("top_p e seed num modelo que nao aceita", () => {
+    const sampling = { top_p: 1, seed: 7 };
+
+    it.each<[string, string, string[]]>([
+      ["GEMINI_API_KEY", "gemini-3.5-flash-lite", ["temperature", "top_p"]],
+      ["ANTHROPIC_API_KEY", "claude-sonnet-5-6", ["temperature", "top_p", "seed"]],
+      ["DEEPSEEK_API_KEY", "deepseek-flash", ["seed"]],
+      ["GROQ_API_KEY", "gpt-oss-120b", []],
+    ])("so com %s, auto atende pelo %s e avisa %j", async (key, served, ignored) => {
+      const openAIReply = () => jsonResponse(openAIFormat.reply({ text: "ok" }));
+      const upstreams = fakeUpstreams({
+        gemini: () => jsonResponse(geminiFixture.reply({ text: "ok" })),
+        anthropic: () => jsonResponse(anthropicFixture.reply({ text: "ok" })),
+        deepseek: openAIReply,
+        groq: openAIReply,
+      });
+      const app = await start({ [key]: "a", MOCK_FALLBACK_ENABLED: "false" }, { fetchImpl: upstreams.fetchImpl });
+      for (const model of ["auto", "gpt-6-luna"]) {
+        const response = await postChat(app, { model, messages: [QUESTION], temperature: 0.7, ...sampling });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().gateway.served_model).toBe(served);
+        expect(response.json().gateway.ignored_parameters ?? []).toEqual(ignored);
+        expect(response.headers["x-gateway-ignored-parameters"] ?? "").toBe(ignored.join(", "));
+        const body = JSON.stringify(upstreams.calls.at(-1)?.body);
+        for (const name of ignored) expect(body).not.toMatch(new RegExp(`"(?:${name}|${name.replace("_p", "P")})"`));
+        if (ignored.length === 0) expect(upstreams.calls.at(-1)?.body).toMatchObject({ ...sampling, temperature: 0.7 });
+      }
     });
   });
 
@@ -262,7 +329,7 @@ describe("ferramentas no gateway", () => {
           description: `avise ${EMAIL}`,
           parameters: {
             type: "object",
-            properties: { para: { type: "string", enum: [EMAIL], description: `padrao ${EMAIL}` } },
+            properties: { para: { type: "string", description: `padrao ${EMAIL}` } },
           },
         }),
       ],
@@ -288,12 +355,24 @@ describe("ferramentas no gateway", () => {
         description: "avise [email]",
         parameters: {
           type: "object",
-          properties: { para: { type: "string", enum: ["[email]"], description: "padrao [email]" } },
+          properties: { para: { type: "string", description: "padrao [email]" } },
         },
       });
       // A chamada e o resultado continuam ligados.
       expect(body.messages[1]?.tool_calls?.[0]?.id).toBe("call_redacted_1");
       expect(body.messages[2]?.tool_call_id).toBe("call_redacted_1");
+    });
+
+    it.each([false, true])("um enum com dado sensivel da 400 com o nome do campo, stream=%s", async (stream) => {
+      const upstreams = openAI({ text: "ok" });
+      const app = await start({ OPENAI_API_KEY: "a" }, { ...upstreams });
+      const parameters = { type: "object", properties: { para: { enum: [EMAIL, "bia@example.com"] } } };
+      const response = await postChat(app, { ...plain, stream, tools: [tool("avisar", { parameters })] });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.code).toBe("guardrail_blocked");
+      expect(response.json().error.message).toContain("tools[0].function.parameters.properties.para.enum");
+      expect(response.body).not.toContain("@example.com");
+      expect(upstreams.calls).toHaveLength(0);
     });
 
     it("em block, recusa sem chamar o provedor", async () => {
@@ -324,6 +403,18 @@ describe("ferramentas no gateway", () => {
       expect(response.statusCode).toBe(400);
       expect(response.json().error.code).toBe(code);
       expect(upstreams.calls).toHaveLength(0);
+    });
+
+    it("MAX_INPUT_CHARS muda o limite de mensagens e definicoes juntas", async () => {
+      const tools = [tool("a", { description: "x".repeat(40_000) })];
+      const larger = await start({ MAX_INPUT_CHARS: "50000" });
+      expect((await postChat(larger, { ...plain, model: "mock", tools })).statusCode).toBe(200);
+      const smaller = await start({ MAX_INPUT_CHARS: "100" });
+      const refused = await postChat(smaller, { ...plain, model: "mock", tools });
+      expect(refused.json().error).toMatchObject({
+        code: "input_too_large",
+        message: "O pedido passa de 100 caracteres.",
+      });
     });
   });
 

@@ -267,7 +267,11 @@ async function basics(): Promise<Section[]> {
         }),
         await run(app, {
           path: "/v1/chat/completions",
-          body: { model: "claude-haiku-5-5", top_p: 0.7, messages: [{ role: "user", content: "oi" }] },
+          body: {
+            model: "claude-haiku-5-5",
+            response_format: { type: "json_object" },
+            messages: [{ role: "user", content: "oi" }],
+          },
         }),
         await run(app, {
           path: "/v1/chat/completions",

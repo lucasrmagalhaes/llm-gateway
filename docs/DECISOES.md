@@ -225,11 +225,11 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Decisão.** Cada adaptador declara o que não aceita. Se o modelo pedido não aceita um campo, a resposta é 400 com o nome do campo, sem chamar ninguém. Uma reserva que não aceita é pulada e aparece em `gateway.attempts`. Um campo que o gateway não conhece também dá 400.
 
-**Exceção: `temperature`.** O modelo que não a aceita atende sem ela, e a resposta avisa em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`. A primeira versão a recusava. Como muitos clientes mandam `temperature` em todo pedido, isso tirava o Gemini e a Anthropic da reserva deles, e uma queda da OpenAI virava 503 com os outros provedores de pé.
+**Exceção: a amostragem (`temperature`, `top_p` e `seed`).** O modelo que não usa um desses campos atende sem ele, e a resposta avisa em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`. A primeira versão os recusava. Como muitos clientes os mandam em todo pedido, até com o valor padrão (`top_p: 1`), isso tirava o Gemini, a Anthropic e a DeepSeek da reserva deles, e uma queda da OpenAI virava 503 com os outros provedores de pé.
 
-**Alternativa descartada.** Aceitar tudo e só avisar. Quem não lê o aviso continua enganado. Isso é tolerável na `temperature`, que muda a variação da resposta, e não em `response_format`, `stop` ou `seed`, que mudam o que o cliente pode fazer com ela.
+**Alternativa descartada.** Aceitar tudo e só avisar. Quem não lê o aviso continua enganado. Isso é tolerável na amostragem, que muda a variação da resposta, e não em `response_format`, `stop` ou nas ferramentas, que mudam o que o cliente pode fazer com ela. O `seed` ficou com a amostragem porque a própria OpenAI só promete repetir a resposta na medida do possível.
 
-**Custo.** Quebra clientes que funcionavam por acaso: um pedido com `top_p` ao `claude-sonnet-5-6`, ao `claude-haiku-5-5` ou ao `gemini-3.5-flash-lite` passou de 200 a 400. Com `temperature`, quem não lê o aviso não sabe que ela não valeu. Um campo novo da OpenAI também dá 400 até alguém o acrescentar aqui.
+**Custo.** Quebra clientes que funcionavam por acaso: um pedido com `stop` ao `gpt-6-luna` ou com `json_object` ao `claude-sonnet-5-6` passou de 200 a 400. Na amostragem, quem não lê o aviso não sabe que o valor não valeu: um teste que depende de `seed` precisa conferir o campo. Um campo novo da OpenAI também dá 400 até alguém o acrescentar aqui.
 
 ## 22. O estado das chamadas fica no gateway
 

@@ -43,10 +43,17 @@ describe("configuracao", () => {
     ["SEMANTIC_THRESHOLD", "-0.1"],
     ["PROVIDER_TIMEOUT_MS", "0"],
     ["DEFAULT_MAX_TOKENS", "100000"],
+    ["MAX_INPUT_CHARS", "0"],
+    ["MAX_INPUT_CHARS", "128001"],
     ["GUARDRAIL_MODE", "talvez"],
     ["EXACT_CACHE_ENABLED", "sim"],
   ])("recusa %s=%s", (name, value) => {
     expect(() => loadConfig({ [name]: value })).toThrow(name);
+  });
+
+  it("limita a entrada a 32 mil caracteres por padrao", () => {
+    expect(loadConfig({}).maxInputChars).toBe(32_000);
+    expect(loadConfig({ MAX_INPUT_CHARS: "128000" }).maxInputChars).toBe(128_000);
   });
 
   it("aceita limiar semantico fracionario", () => {
