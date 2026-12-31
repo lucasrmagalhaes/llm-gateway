@@ -33,7 +33,7 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | Campo | Tipo | Regra |
 | --- | --- | --- |
 | `model` | texto | Obrigatório. Um id de `GET /v1/models`. O id `auto` escolhe o primeiro provedor configurado e saudável |
-| `messages` | lista | Obrigatório. De 1 a 100 mensagens. No total, até 32 000 caracteres |
+| `messages` | lista | Obrigatório. De 1 a 100 mensagens. No total, até 32 000 caracteres, contando também as definições de `tools` e de `response_format` |
 | `messages[].role` | texto | `system`, `developer`, `user`, `assistant` ou `tool`. `developer` é tratado como `system` |
 | `messages[].content` | texto ou lista de partes | Numa lista de partes, só o campo `text` de cada parte é usado. Mensagem sem texto é recusada, exceto `tool` e `assistant` com `tool_calls` |
 | `messages[].tool_calls` | lista | Só em `assistant`. As chamadas que o modelo fez, como vieram na resposta |
@@ -70,7 +70,7 @@ O ciclo é o da OpenAI, igual para os quatro provedores:
 
 - **Histórico.** Cada chamada precisa de um resultado logo depois dela, e não há resultado sem chamada. Fora disso, a resposta é 400 `invalid_tool_history`.
 - **Argumentos.** `function.arguments` é texto e pode não ser JSON válido, porque quem escreve é o modelo. O gateway entrega como veio e não guarda essa resposta no cache.
-- **Dados pessoais.** Com `GUARDRAIL_MODE=redact`, a ferramenta recebe `[email]` no lugar do endereço. No modo `block`, uma chamada com dado sensível é retida e a resposta termina com `content_filter`.
+- **Dados pessoais.** As descrições e os schemas de `tools` e de `response_format`, `stop` e os ids das chamadas passam pelos mesmos guardrails das mensagens, inclusive a busca por injeção. Os nomes não passam. Com `GUARDRAIL_MODE=redact`, a ferramenta recebe `[email]` no lugar do endereço. No modo `block`, uma chamada com dado sensível é retida e a resposta termina com `content_filter`.
 - **Cache.** Ferramentas, `tool_choice` e os outros parâmetros entram na chave do cache exato. O semântico não é usado com `tools`.
 
 A tradução para cada provedor está em [FERRAMENTAS.md](FERRAMENTAS.md), e um exemplo completo em [EXEMPLOS.md](EXEMPLOS.md#ferramentas).
@@ -142,7 +142,7 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | 400 | `n_unsupported` | `invalid_request_error` | `n` diferente de 1 |
 | 400 | `unknown_model` | `invalid_request_error` | O `model` não está no catálogo |
 | 400 | `fallback_required` | `invalid_request_error` | `x-gateway-fallback: off` com o modelo `auto` |
-| 400 | `input_too_large` | `invalid_request_error` | As mensagens somam mais de 32 000 caracteres |
+| 400 | `input_too_large` | `invalid_request_error` | As mensagens e as definições de ferramenta e de formato somam mais de 32 000 caracteres |
 | 400 | `guardrail_blocked` | `invalid_request_error` | Tentativa de injeção, ou dado sensível no modo `block` |
 | 400 | `upstream_rejected` | `invalid_request_error` | O provedor recusou o pedido com 400 ou 422. A mensagem dele vem junto |
 | 401 | `missing_api_key` | `authentication_error` | Sem `Authorization: Bearer` |

@@ -207,6 +207,14 @@ Isso tem dois custos:
 - **No streaming**, com a redação ligada, os argumentos ficam retidos e saem de uma vez, no fim da resposta. Com `GUARDRAIL_MODE=off`, passam em fragmentos.
 - **A ferramenta recebe o marcador.** Uma função `enviar_email` recebe `[email]` no lugar do endereço. Quem precisa do dado real tem que desligar a redação.
 
+### Dados pessoais nas definições
+
+As descrições e os schemas de `tools` e de `response_format` e as sequências de `stop` passam pelos guardrails de entrada, como as mensagens, e contam no limite de 32 000 caracteres. Três cuidados:
+
+- **Limites do schema** (`minimum`, `maximum`, `multipleOf`) ficam como vieram. Um inteiro grande pode parecer um cartão, e trocá-lo por texto invalidaria o schema.
+- **Um `id` de chamada com dado sensível** vira `call_redacted_1`, `call_redacted_2` e assim por diante, para a chamada continuar ligada ao resultado.
+- **Os nomes** de ferramenta e de formato não são conferidos. Eles só têm letras, dígitos, `_` e `-`, e um marcador os invalidaria. Não ponha dado pessoal neles.
+
 ## O que não foi confirmado
 
 A documentação não responde a estes pontos. A última coluna é o que o adaptador faz para não depender da resposta.

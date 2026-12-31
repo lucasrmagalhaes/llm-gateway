@@ -172,7 +172,7 @@ async function prepare(
   trace: RequestTrace,
 ): Promise<Prepared> {
   const rpm = await deps.budget.assertRpm(apiKey);
-  const inspected = deps.guardrails.inspectInput(request.messages);
+  const inspected = deps.guardrails.inspectInput(request.messages, request.options);
   const temperature = request.temperature ?? 0;
   const maxTokens = request.maxTokens ?? deps.config.defaultMaxTokens;
   const flags = cacheFlags(headers.cache, deps.config);
@@ -188,7 +188,7 @@ async function prepare(
       "providers_unavailable",
     );
   }
-  const { options } = request;
+  const { options } = inspected;
   const route: RouteOptions = {
     requested,
     chain,

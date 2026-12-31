@@ -1,5 +1,5 @@
 import { GatewayError } from "../errors.js";
-import type { ChatMessage, ToolCall } from "../types.js";
+import type { ChatMessage, GenerationOptions, ToolCall } from "../types.js";
 
 export type GuardrailMode = "off" | "redact" | "block";
 
@@ -10,6 +10,8 @@ export type RedactionCounts = Partial<Record<SensitiveType, number>>;
 
 export interface InputInspection {
   messages: ChatMessage[];
+  /** Os parâmetros do pedido, com as definições de ferramenta e de formato já redigidas. */
+  options: GenerationOptions;
   redactions: number;
   /** Quantos trechos de cada tipo foram redigidos. Só tem os tipos que apareceram. */
   byType: RedactionCounts;
@@ -160,10 +162,19 @@ export function redactSensitive(input: string): { text: string; count: number; b
  * Percorre o texto em vez de usar JSON.parse para não perder dígitos de números longos nem mudar a formatação.
  */
 export function redactJson(input: string): { text: string; count: number; byType: RedactionCounts } {
-  if (!isJson(input)) return redactSensitive(input);
+  return isJson(input) ? redactTokens(input) : redactSensitive(input);
+}
+
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g;
+/** Limite numérico de um JSON Schema. É um inteiro grande, não um dado, e trocá-lo por texto invalidaria o schema. */
+const SCHEMA_LIMIT = /"(?:m(?:in|ax)imum|exclusiveM(?:in|ax)imum|multipleOf)":-?\d[\d.eE+-]*/;
+const SCHEMA_TOKEN = new RegExp(`${SCHEMA_LIMIT.source}|${JSON_TOKEN.source}`, "g");
+
+function redactTokens(json: string, tokens = JSON_TOKEN): { text: string; count: number; byType: RedactionCounts } {
   let count = 0;
   const byType: RedactionCounts = {};
-  const text = input.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, (token) => {
+  const text = json.replace(tokens, (token) => {
+    if (tokens === SCHEMA_TOKEN && SCHEMA_LIMIT.test(token)) return token;
     const value = token.startsWith('"') ? (JSON.parse(token) as string) : token;
     const result = redactSensitive(value);
     if (result.count === 0) return token;
@@ -172,6 +183,11 @@ export function redactJson(input: string): { text: string; count: number; byType
     return JSON.stringify(result.text);
   });
   return { text, count, byType };
+}
+
+/** Todos os textos de um JSON, inclusive as chaves, sem os escapes. */
+function jsonStrings(json: string): string[] {
+  return (json.match(/"(?:[^"\\]|\\.)*"/g) ?? []).map((token) => JSON.parse(token) as string);
 }
 
 export function isJson(text: string): boolean {
@@ -256,11 +272,23 @@ export class Guardrails {
     private readonly maxChars: number,
   ) {}
 
-  inspectInput(messages: ChatMessage[]): InputInspection {
-    const joined = messages
-      .flatMap((message) => [message.content, ...(message.toolCalls ?? []).map((call) => call.arguments)])
-      .join("\n");
-    if (joined.length > this.maxChars) {
+  /**
+   * Confere tudo que o cliente escreve e o provedor lê: as mensagens, os ids das chamadas, as definições de
+   * ferramenta e de formato e as sequências de parada. Ficam de fora os nomes, que só têm letras, dígitos, "_" e "-".
+   */
+  inspectInput(messages: ChatMessage[], options: GenerationOptions = {}): InputInspection {
+    const format = options.responseFormat?.type === "json_schema" ? options.responseFormat : undefined;
+    const texts = [
+      ...messages.flatMap((message) => [message.content, ...(message.toolCalls ?? []).map((call) => call.arguments)]),
+      ...messages.flatMap((message) => [message.toolCallId ?? "", ...(message.toolCalls ?? []).map((call) => call.id)]),
+      ...(options.tools ?? []).map((tool) => tool.description ?? ""),
+      format?.description ?? "",
+      ...(options.stop ?? []),
+    ].filter(Boolean);
+    const schemas = [...(options.tools ?? []).map((tool) => tool.parameters), format?.schema]
+      .filter((schema) => schema !== undefined)
+      .map((schema) => JSON.stringify(schema));
+    if ([...texts, ...schemas].join("\n").length > this.maxChars) {
       throw new GatewayError(
         400,
         `O pedido passa de ${this.maxChars} caracteres.`,
@@ -268,9 +296,9 @@ export class Guardrails {
         "input_too_large",
       );
     }
-    if (this.mode === "off") return { messages, redactions: 0, byType: {} };
+    if (this.mode === "off") return { messages, options, redactions: 0, byType: {} };
 
-    const injection = findInjection(joined);
+    const injection = findInjection([...texts, ...schemas.flatMap(jsonStrings)].join("\n"));
     if (injection) {
       throw new GatewayError(400, injection, "invalid_request_error", "guardrail_blocked");
     }
@@ -282,13 +310,43 @@ export class Guardrails {
       addCounts(byType, result.byType);
       return result.text;
     };
+    // Dois ids com dado sensível não podem virar o mesmo marcador, porque é o id que liga a chamada ao resultado.
+    const ids = new Map<string, string>();
+    const cleanId = (id: string) => {
+      if (clean(redactSensitive(id)) === id) return id;
+      const safe = ids.get(id) ?? `call_redacted_${ids.size + 1}`;
+      ids.set(id, safe);
+      return safe;
+    };
+    const cleanSchema = (schema: Record<string, unknown> | undefined) =>
+      schema && (JSON.parse(clean(redactTokens(JSON.stringify(schema), SCHEMA_TOKEN))) as Record<string, unknown>);
     const next = messages.map((message): ChatMessage => {
-      if (message.role === "tool") return { ...message, content: clean(redactJson(message.content)) };
+      if (message.role === "tool") {
+        const content = clean(redactJson(message.content));
+        return { ...message, content, toolCallId: message.toolCallId && cleanId(message.toolCallId) };
+      }
       const content = clean(redactSensitive(message.content));
       if (!message.toolCalls) return { ...message, content };
-      const toolCalls = message.toolCalls.map((call) => ({ ...call, arguments: clean(redactJson(call.arguments)) }));
+      const toolCalls = message.toolCalls.map((call) => ({
+        ...call,
+        id: cleanId(call.id),
+        arguments: clean(redactJson(call.arguments)),
+      }));
       return { ...message, content, toolCalls };
     });
+    const cleanText = (text: string | undefined) => text && clean(redactSensitive(text));
+    const nextOptions: GenerationOptions = {
+      ...options,
+      tools: options.tools?.map((tool) => ({
+        ...tool,
+        description: cleanText(tool.description),
+        parameters: cleanSchema(tool.parameters),
+      })),
+      stop: options.stop?.map((stop) => clean(redactSensitive(stop))),
+      responseFormat: format
+        ? { ...format, description: cleanText(format.description), schema: cleanSchema(format.schema) }
+        : options.responseFormat,
+    };
 
     if (this.mode === "block") {
       if (redactions > 0) {
@@ -299,9 +357,9 @@ export class Guardrails {
           "guardrail_blocked",
         );
       }
-      return { messages, redactions: 0, byType: {} };
+      return { messages, options, redactions: 0, byType: {} };
     }
-    return { messages: next, redactions, byType };
+    return { messages: next, options: nextOptions, redactions, byType };
   }
 
   inspectOutput(content: string): { content: string; redactions: number; byType: RedactionCounts } {
