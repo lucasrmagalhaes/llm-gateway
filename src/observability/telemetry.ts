@@ -655,12 +655,12 @@ class AttemptSpan implements AttemptTracker {
     const now = performance.now();
     if (this.firstChunk === undefined) {
       this.firstChunk = (now - this.started) / 1000;
-    } else if (event.type === "delta") {
+    } else if (event.type !== "done") {
       this.chunkGaps.push((now - this.lastChunkAt) / 1000);
     }
     this.lastChunkAt = now;
-    if (event.type === "delta") {
-      if (this.core.captureContent) this.text += event.text;
+    if (event.type !== "done") {
+      if (event.type === "delta" && this.core.captureContent) this.text += event.text;
       return;
     }
     this.responseModel = event.upstreamModel;

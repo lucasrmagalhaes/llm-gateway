@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { ProviderError } from "../errors.js";
-import type { StreamEvent } from "../types.js";
+import type { FinishReason, StreamEvent } from "../types.js";
 import { type FetchImpl, httpError, safeJson, toProviderError } from "./http.js";
 
 export interface SseMessage {
@@ -101,7 +102,10 @@ export async function* postSse(options: {
 /** Acumula o que os provedores informam ao longo do stream para montar o evento final. */
 export class StreamTally {
   private chars = 0;
-  finishReason: "stop" | "length" = "stop";
+  /** Tamanho dos argumentos recebidos de cada chamada, na ordem em que elas começaram. */
+  private readonly toolChars: number[] = [];
+  /** Motivo de parada informado pelo provedor. Ausente enquanto ele não avisa que terminou. */
+  finishReason: FinishReason | undefined;
   promptTokens = 0;
   completionTokens: number | undefined;
   upstreamModel: string;
@@ -115,16 +119,56 @@ export class StreamTally {
     return { type: "delta", text };
   }
 
+  toolStart(call: { id?: unknown; name: string; signature?: string }): StreamEvent & { type: "tool_start" } {
+    this.chars += call.name.length;
+    const index = this.toolChars.push(0) - 1;
+    return {
+      type: "tool_start",
+      index,
+      id: toolCallId(call.id),
+      name: call.name,
+      ...(call.signature === undefined ? {} : { signature: call.signature }),
+    };
+  }
+
+  toolArguments(index: number, text: string): StreamEvent {
+    this.chars += text.length;
+    this.toolChars[index] = (this.toolChars[index] ?? 0) + text.length;
+    return { type: "tool_arguments", index, text };
+  }
+
+  /**
+   * Fecha as chamadas no fim do stream. Uma chamada sem nenhum fragmento não tem argumentos: o cliente
+   * espera JSON, então recebe "{}". Sem motivo de parada, a conexão caiu e a última chamada pode estar
+   * cortada, e entregar isso como pronto faria o cliente executar uma chamada pela metade.
+   */
+  *closeTools(provider: string): Generator<StreamEvent> {
+    if (this.toolChars.length > 0 && !this.finishReason) throw streamError(provider, "");
+    for (const [index, chars] of this.toolChars.entries()) {
+      if (chars === 0) yield this.toolArguments(index, "{}");
+    }
+  }
+
   /** Sem contagem do provedor, estima 4 caracteres por token, como no caminho sem streaming. */
   done(): StreamEvent {
     return {
       type: "done",
-      finishReason: this.finishReason,
+      finishReason: finishWithTools(this.finishReason ?? "stop", this.toolChars.length > 0),
       promptTokens: this.promptTokens,
       ...outputTokens(this.completionTokens, this.chars),
       upstreamModel: this.upstreamModel,
     };
   }
+}
+
+/** Quem decide se houve chamada é a presença dela, porque nem todo provedor tem um motivo próprio. */
+export function finishWithTools(reason: FinishReason, hasTools: boolean): FinishReason {
+  return hasTools && reason === "stop" ? "tool_calls" : reason;
+}
+
+/** Id vindo do provedor, ou um novo quando ele não manda nenhum. */
+export function toolCallId(id: unknown): string {
+  return typeof id === "string" && id.length > 0 ? id : `call_${randomUUID().replaceAll("-", "")}`;
 }
 
 /**

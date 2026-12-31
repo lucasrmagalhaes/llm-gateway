@@ -31,6 +31,7 @@ function provider(name: string, options: { brokenReturn?: boolean } = {}): Provi
     name,
     calls: 0,
     isConfigured: () => true,
+    unsupported: () => null,
     async complete() {
       fake.calls += 1;
       return {

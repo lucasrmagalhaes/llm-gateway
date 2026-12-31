@@ -73,6 +73,7 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
     name: "gemini",
     server: serverOf(GEMINI_BASE_URL),
     isConfigured: () => options.apiKey.length > 0,
+    unsupported: () => null,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         ...geminiRequest(options.apiKey, call, "generateContent"),

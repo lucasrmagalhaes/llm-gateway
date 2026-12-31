@@ -1,6 +1,6 @@
 import type { CompletionResult, Provider, ProviderCall } from "../types.js";
 import { type FetchImpl, postJson, serverOf } from "./http.js";
-import { readOpenAICompletion, streamOpenAICompatible } from "./openai.js";
+import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
 
 /**
  * DeepSeek fala o formato de chat da OpenAI. A base oficial é https://api.deepseek.com,
@@ -16,17 +16,12 @@ export function createDeepSeekProvider(options: { apiKey: string; baseUrl: strin
     name: "deepseek",
     server: serverOf(url),
     isConfigured: () => options.apiKey.length > 0,
+    unsupported: () => null,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         url,
         headers: { authorization: `Bearer ${options.apiKey}` },
-        body: {
-          ...call.upstreamParams,
-          model: call.model,
-          messages: call.messages,
-          temperature: call.temperature,
-          max_tokens: call.maxTokens,
-        },
+        body: openAIBody(call, "max_tokens"),
         timeoutMs: call.timeoutMs,
         provider: "deepseek",
         fetchImpl: options.fetchImpl,
