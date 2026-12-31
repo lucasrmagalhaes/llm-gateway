@@ -15,7 +15,8 @@ describeAdapterContract({
   name: "deepseek",
   model,
   create,
-  rejects: ["top_p", "seed", "response_format json_schema", "parallel_tool_calls false"],
+  rejects: ["response_format json_schema", "parallel_tool_calls false"],
+  ignores: ["top_p", "seed"],
 });
 
 describe("DeepSeek: particularidades", () => {
@@ -30,7 +31,7 @@ describe("DeepSeek: particularidades", () => {
 
   it("aceita temperature e o valor neutro de top_p", () => {
     expect(provider.unsupported(model, { temperature: 0.3, topP: 1, stream: false })).toBeNull();
-    expect(provider.ignored(model, { temperature: 0.3, stream: false })).toEqual([]);
+    expect(provider.ignored(model, { temperature: 0.3, topP: 1, stream: false })).toEqual([]);
     expect(provider.ignored({ ...model, acceptsTemperature: false }, { temperature: 0.3, stream: false })).toEqual([
       "temperature",
     ]);
@@ -50,6 +51,7 @@ describe("DeepSeek: particularidades", () => {
     expect(provider.unsupported(reasoning, { tools: [WEATHER], stream: false })).toBe("tools");
     expect(provider.unsupported(reasoning, { temperature: 0.3, stream: false })).toBeNull();
     expect(provider.ignored(reasoning, { temperature: 0.3, stream: false })).toEqual(["temperature"]);
+    expect(provider.ignored(reasoning, { topP: 0.5, stream: false })).toEqual(["top_p"]);
     expect(provider.unsupported(reasoning, { stream: false })).toBeNull();
   });
 

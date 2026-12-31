@@ -104,5 +104,6 @@ export const geminiFixture: AdapterFixture = {
   ],
   streamError: (message) => sseData({ error: { code: 503, message, status: "UNAVAILABLE" } }),
   readRequest,
-  rejects: ["top_p", "parallel_tool_calls false"],
+  rejects: ["parallel_tool_calls false"],
+  ignores: ["top_p"],
 };

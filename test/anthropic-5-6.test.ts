@@ -88,7 +88,6 @@ describe("Claude 5.6: thinking sempre ligado", () => {
   });
 
   it.each([
-    ["top_p", { top_p: 0.5 }],
     ["top_k", { top_k: 3 }],
     ["thinking", { thinking: { type: "disabled" } }],
     ["output_config", { output_config: { effort: "max" } }],
