@@ -3,7 +3,8 @@ import type { ChatRequest } from "../chat/handle-chat.js";
 import { GatewayError } from "../errors.js";
 import type { ChatMessage, ResponseFormat, ToolCall, ToolChoice, ToolDefinition } from "../types.js";
 
-const contentPartSchema = z.object({ type: z.string().optional(), text: z.string().optional() }).passthrough();
+// Os outros tipos de parte são recusados antes, com um erro próprio, em rejectOtherContentTypes.
+const contentPartSchema = z.object({ type: z.literal("text").optional(), text: z.string() });
 const contentSchema = z.union([z.string(), z.array(contentPartSchema).min(1)]);
 /** Regra da OpenAI e da Groq. Conferida aqui para o pedido servir em toda a cadeia de reserva. */
 const functionNameSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
@@ -116,11 +117,25 @@ function rejectOtherToolTypes(fields: Record<string, unknown>): void {
   if (choice === "allowed_tools" || choice === "custom") throw unsupportedParameter(`tool_choice do tipo ${choice}`);
 }
 
-function textOf(content: string | Array<{ text?: string }> | null | undefined): string {
+/** Imagem, áudio e arquivo não têm tradução. Responder só ao texto esconderia do cliente que o resto foi perdido. */
+function rejectOtherContentTypes(fields: Record<string, unknown>): void {
+  const messages: unknown[] = Array.isArray(fields.messages) ? fields.messages : [];
+  for (const [index, message] of messages.entries()) {
+    const content = (message as { content?: unknown } | null)?.content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content as Array<{ type?: unknown } | null>) {
+      if (typeof part?.type === "string" && part.type !== "text") {
+        throw unsupportedParameter(`messages.${index}.content do tipo ${part.type}`);
+      }
+    }
+  }
+}
+
+function textOf(content: string | Array<{ text: string }> | null | undefined): string {
   if (!content) return "";
   if (typeof content === "string") return content;
   return content
-    .map((part) => part.text ?? "")
+    .map((part) => part.text)
     .join("\n")
     .trim();
 }
@@ -196,6 +211,7 @@ function assertToolOptions(tools: ToolDefinition[] | undefined, choice: ToolChoi
 export function parseChatRequest(raw: unknown): { request: ChatRequest; stream: boolean } {
   const fields = knownFields(raw);
   rejectOtherToolTypes(fields);
+  rejectOtherContentTypes(fields);
   const parsed = bodySchema.safeParse(fields);
   if (!parsed.success) {
     const path = parsed.error.issues[0]?.path.join(".");

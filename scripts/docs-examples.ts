@@ -273,6 +273,15 @@ async function basics(): Promise<Section[]> {
             messages: [{ role: "user", content: "oi" }],
           },
         }),
+        await run(app, {
+          path: "/v1/chat/completions",
+          body: {
+            model: "mock",
+            messages: [
+              { role: "user", content: [{ type: "image_url", image_url: { url: "https://example.com/foto.png" } }] },
+            ],
+          },
+        }),
       ],
     },
     {

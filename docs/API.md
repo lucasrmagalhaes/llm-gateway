@@ -35,7 +35,7 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 | `model` | texto | Obrigatório. Um id de `GET /v1/models`. O id `auto` escolhe o primeiro provedor configurado e saudável |
 | `messages` | lista | Obrigatório. De 1 a 100 mensagens. No total, até `MAX_INPUT_CHARS` caracteres (32 000 por padrão), contando também as definições de `tools` e de `response_format` |
 | `messages[].role` | texto | `system`, `developer`, `user`, `assistant` ou `tool`. `developer` é tratado como `system` |
-| `messages[].content` | texto ou lista de partes | Numa lista de partes, só o campo `text` de cada parte é usado. Mensagem sem texto é recusada, exceto `tool` e `assistant` com `tool_calls` |
+| `messages[].content` | texto ou lista de partes | Numa lista, só partes `type: "text"` são aceitas. Imagem, áudio e arquivo dão 400 `unsupported_parameter`. Mensagem sem texto é recusada, exceto `tool` e `assistant` com `tool_calls` |
 | `messages[].tool_calls` | lista | Só em `assistant`. As chamadas que o modelo fez, como vieram na resposta |
 | `messages[].tool_call_id` | texto | Obrigatório em `tool`. O `id` da chamada respondida |
 | `temperature` | número | Opcional, de 0 a 2. Padrão 0. Um modelo que não usa o campo atende sem ele, e a resposta avisa em `gateway.ignored_parameters` |
@@ -57,8 +57,6 @@ A chave vai em `Authorization: Bearer <chave>`. As chaves são definidas em `GAT
 A exceção são os parâmetros de amostragem, `temperature`, `top_p` e `seed`, com qualquer valor: o modelo que não os usa atende sem eles, e a resposta diz quais em `gateway.ignored_parameters`, como `["temperature","top_p"]`, e no cabeçalho `x-gateway-ignored-parameters`. Quem depende do valor deve conferir esse campo, porque o gateway não recusa o pedido.
 
 Um campo que o gateway não conhece também dá 400. Campos `null` e os valores que não mudam nada (`n: 1`, `frequency_penalty: 0`, `presence_penalty: 0`, `logprobs: false`, `store: false`) são aceitos.
-
-A outra exceção são as partes de conteúdo que não são texto, como imagens: elas ainda são descartadas sem aviso.
 
 ## Ferramentas
 
@@ -139,7 +137,7 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | --- | --- | --- | --- |
 | 400 | `validation_error` | `invalid_request_error` | Corpo fora do formato: campo obrigatório ausente, tipo errado, valor fora da faixa, schema com mais de 100 níveis |
 | 400 | `empty_message` | `invalid_request_error` | Mensagem sem texto |
-| 400 | `unsupported_parameter` | `invalid_request_error` | O modelo pedido, ou o gateway, não aceita um campo do pedido |
+| 400 | `unsupported_parameter` | `invalid_request_error` | O modelo pedido, ou o gateway, não aceita um campo do pedido ou um tipo de conteúdo, como imagem |
 | 400 | `invalid_tool_history` | `invalid_request_error` | Chamada de ferramenta sem resultado, ou resultado sem chamada |
 | 400 | `n_unsupported` | `invalid_request_error` | `n` diferente de 1 |
 | 400 | `unknown_model` | `invalid_request_error` | O `model` não está no catálogo |
