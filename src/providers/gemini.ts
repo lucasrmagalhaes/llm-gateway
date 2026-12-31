@@ -16,7 +16,7 @@ import type {
 import { outputChars } from "../util/tokens.js";
 import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
-import { firstRejected } from "./support.js";
+import { firstRejected, ignoredTemperature } from "./support.js";
 
 /** Valor que o Google documenta para uma chamada que não veio do Gemini, como no fallback no meio da conversa. */
 const SKIP_SIGNATURE = "skip_thought_signature_validator";
@@ -197,11 +197,17 @@ class GeminiReader {
   private readFinish(candidate: Record<string, unknown>): void {
     const reason = String(candidate.finishReason ?? "");
     if (MODEL_FAILURES.has(reason)) {
-      throw new ProviderError(String(candidate.finishMessage || `O Gemini parou com ${reason}.`), {
+      // finishMessage fica de fora: ele pode repetir a chamada que o modelo escreveu, com dado pessoal, e a
+      // mensagem do erro vai ao cliente sem passar pelos guardrails.
+      throw new ProviderError(`O Gemini parou com ${reason}.`, {
         retryable: true,
         tripCircuit: false,
         statusCode: 502,
         provider: "gemini",
+        usage:
+          this.promptTokens > 0 || this.completionTokens !== undefined
+            ? { promptTokens: this.promptTokens, completionTokens: this.completionTokens ?? 0 }
+            : undefined,
       });
     }
     if (reason === "MAX_TOKENS") this.finishReason = "length";
@@ -234,10 +240,8 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
 }
 
 function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
-  const noSampling = model.acceptsTemperature === false;
   return firstRejected([
-    ["temperature", options.temperature !== undefined && noSampling],
-    ["top_p", options.topP !== undefined && noSampling],
+    ["top_p", options.topP !== undefined && model.acceptsTemperature === false],
     ["parallel_tool_calls", options.parallelToolCalls === false],
     // A OpenAI aceita nome começando por dígito ou hífen. O Gemini não.
     ["tools", options.tools?.some((tool) => !/^[A-Za-z_]/.test(tool.name)) ?? false],
@@ -250,6 +254,7 @@ export function createGeminiProvider(options: { apiKey: string; fetchImpl: Fetch
     server: serverOf(GEMINI_BASE_URL),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
+    ignored: ignoredTemperature,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         ...geminiRequest(options.apiKey, call, "generateContent"),

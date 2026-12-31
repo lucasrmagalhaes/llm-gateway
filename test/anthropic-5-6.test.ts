@@ -88,7 +88,6 @@ describe("Claude 5.6: thinking sempre ligado", () => {
   });
 
   it.each([
-    ["temperature", { temperature: 1.5 }],
     ["top_p", { top_p: 0.5 }],
     ["top_k", { top_k: 3 }],
     ["thinking", { thinking: { type: "disabled" } }],
@@ -106,6 +105,17 @@ describe("Claude 5.6: thinking sempre ligado", () => {
     expect(response.json().error.code).toBe("unsupported_parameter");
     expect(response.json().error.message).toContain(param);
     expect(upstreams.calls).toHaveLength(0);
+  });
+
+  it("atende o 5.6 sem a temperature pedida, e avisa", async () => {
+    const upstreams = fakeUpstreams({ anthropic: () => anthropicReply("ok") });
+    const app = track(await createApp({ ANTHROPIC_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl }));
+    const messages = [{ role: "user", content: "oi" }];
+    const response = await postChat(app, { model: "claude-sonnet-5-6", messages, temperature: 1.5 });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["x-gateway-ignored-parameters"]).toBe("temperature");
+    expect(response.json().gateway.ignored_parameters).toEqual(["temperature"]);
+    expect(upstreams.calls[0]?.body).not.toHaveProperty("temperature");
   });
 
   it("manda ao 5.6 so os campos do catalogo, com o piso de saida", async () => {

@@ -36,7 +36,8 @@ export type ResponseFormat =
 
 /**
  * Parâmetros opcionais do pedido. Um campo ausente não foi pedido pelo cliente.
- * Um adaptador traduz cada campo presente ou o recusa em `unsupported`. Nunca o descarta calado.
+ * Um adaptador traduz cada campo presente, o recusa em `unsupported` ou o declara em `ignored`. Nunca o
+ * descarta calado.
  */
 export interface GenerationOptions {
   tools?: ToolDefinition[];
@@ -87,6 +88,11 @@ export interface CatalogModel {
    * conta no limite: abaixo do piso, o pedido sobe para ele. Acima, vale o limite do pedido.
    */
   minOutputTokens?: number;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
 }
 
 export interface CompletionResult {
@@ -148,6 +154,8 @@ export interface Provider {
   isConfigured(): boolean;
   /** Nome do primeiro parâmetro que este modelo não aceita, no vocabulário da OpenAI, ou null. */
   unsupported(model: CatalogModel, options: RequestedOptions): string | null;
+  /** Parâmetros que este modelo não usa, mas que não impedem o atendimento. O cliente é avisado de cada um. */
+  ignored(model: CatalogModel, options: RequestedOptions): string[];
   complete(call: ProviderCall): Promise<CompletionResult>;
   /** Emite zero ou mais pedaços de texto e de chamadas, e termina com exatamente um evento done. */
   stream(call: StreamCall): AsyncIterable<StreamEvent>;
@@ -162,4 +170,6 @@ export interface Attempt {
   outcome: "ok" | "error" | "skipped_unconfigured" | "skipped_circuit_open" | "skipped_unsupported";
   latencyMs: number;
   message?: string;
+  /** Só na tentativa que falhou depois de gastar tokens: o custo do que o provedor informou. */
+  costNano?: number;
 }

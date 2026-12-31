@@ -29,13 +29,15 @@ function heldUpstream(answer: (stream: boolean) => Response) {
   const gate = new Promise<void>((resolve) => {
     open = resolve;
   });
-  const fetchImpl: typeof fetch = async (_input, init) => {
+  const fetchImpl: typeof fetch = async (input, init) => {
     calls.push({ signal: init?.signal });
     await Promise.race([
       gate,
       new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("abortado")))),
     ]);
-    return answer((JSON.parse(String(init?.body)) as Json).stream === true);
+    // No Gemini, o streaming é pedido pelo endereço.
+    const stream = (JSON.parse(String(init?.body)) as Json).stream === true;
+    return answer(stream || String(input).includes("streamGenerateContent"));
   };
   return { calls, open, fetchImpl };
 }
@@ -89,6 +91,41 @@ describe("pedidos identicos em voo", () => {
 
     const later = await postChat(app, ask({ stream }), {}, "sk-a");
     expect(later.headers["x-gateway-cache"]).toBe("exact");
+  });
+
+  it.each([false, true])("cobra uma vez a falha que gastou tokens, stream=%s", async (stream) => {
+    const failed = {
+      candidates: [{ finishReason: "MALFORMED_FUNCTION_CALL" }],
+      usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 400 },
+    };
+    const upstream = heldUpstream((streaming) => (streaming ? sseResponse([sseData(failed)]) : jsonResponse(failed)));
+    const env = { GEMINI_API_KEY: "a", GATEWAY_KEYS: ENV.GATEWAY_KEYS, MOCK_FALLBACK_ENABLED: "false" };
+    const app = await start(env, { fetchImpl: upstream.fetchImpl });
+    const pending = [1, 2].map(() => postChat(app, ask({ model: "gemini-3.5-flash-lite", stream }), {}, "sk-a"));
+    await settle();
+    upstream.open();
+    expect((await Promise.all(pending)).map((response) => response.statusCode)).toEqual([503, 503]);
+    expect(upstream.calls).toHaveLength(1);
+    expect((await get(app, "/v1/gateway/budget")).spentUsd).toBeCloseTo(0.0013, 9);
+    expect((await get(app, "/v1/gateway/stats")).cost.usd).toBeCloseTo(0.0013, 9);
+  });
+
+  it.each([false, true])("quem pega carona tambem recebe o aviso de parametro ignorado, stream=%s", async (stream) => {
+    const reply = { candidates: [{ content: { parts: [{ text: "ola" }] }, finishReason: "STOP" }] };
+    const upstream = heldUpstream((streaming) => (streaming ? sseResponse([sseData(reply)]) : jsonResponse(reply)));
+    const app = await start({ GEMINI_API_KEY: "a" }, { fetchImpl: upstream.fetchImpl });
+    const body = ask({ model: "gemini-3.5-flash-lite", temperature: 0.2, stream });
+    const pending = [postChat(app, body), postChat(app, body)];
+    await settle();
+    upstream.open();
+    const responses = await Promise.all(pending);
+    expect(upstream.calls).toHaveLength(1);
+    for (const response of responses) {
+      expect(response.headers["x-gateway-ignored-parameters"]).toBe("temperature");
+      const { gateway } = stream ? parseStream(response.body) : response.json();
+      if (stream) expect(parseStream(response.body).content).toBe("ola");
+      expect(gateway.ignored_parameters).toEqual(["temperature"]);
+    }
   });
 
   it.each([false, true])("clientes diferentes nunca dividem a chamada, stream=%s", async (stream) => {

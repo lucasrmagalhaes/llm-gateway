@@ -127,11 +127,12 @@ describe("Groq: particularidades", () => {
     expect(check(object, { stream: true, tools: [WEATHER] })).toBeNull();
   });
 
-  it("recusa temperature so quando o catalogo diz que o modelo nao aceita", () => {
+  it("ignora temperature so quando o catalogo diz que o modelo nao aceita", () => {
     const provider = create(async () => jsonResponse({}));
     const options = { stream: false, temperature: 0.2 };
-    expect(provider.unsupported(model, options)).toBeNull();
-    expect(provider.unsupported({ ...model, acceptsTemperature: false }, options)).toBe("temperature");
-    expect(provider.unsupported({ ...model, acceptsTemperature: false }, { stream: false })).toBeNull();
+    expect(provider.ignored(model, options)).toEqual([]);
+    expect(provider.ignored({ ...model, acceptsTemperature: false }, options)).toEqual(["temperature"]);
+    expect(provider.ignored({ ...model, acceptsTemperature: false }, { stream: false })).toEqual([]);
+    expect(provider.unsupported({ ...model, acceptsTemperature: false }, options)).toBeNull();
   });
 });
