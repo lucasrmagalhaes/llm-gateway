@@ -1,10 +1,10 @@
 {
-  "measuredAt": "2026-12-04T12:38:17.714Z",
-  "node": "v22.20.0",
-  "platform": "linux 6.12.113+",
-  "cpu": "Intel(R) Xeon(R) Processor",
-  "cpuCount": 8,
-  "memoryMb": 16002,
+  "measuredAt": "2026-12-23T20:03:45.248Z",
+  "node": "v22.24.0",
+  "platform": "linux 6.18.44-fc-v5705",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "cpuCount": 4,
+  "memoryMb": 16087,
   "tool": "autocannon",
   "toolVersion": "9.0.0",
   "mockLatencyMs": 30,
@@ -59,12 +59,13 @@
         "cache": {
           "exactHits": 0,
           "semanticHits": 0,
+          "coalesced": 0,
           "misses": 600,
           "hitRate": 0
         },
         "latencyMs": {
-          "p50": 30.257318999999825,
-          "p95": 31.02937799999995,
+          "p50": 30.52334799999994,
+          "p95": 31.656977000000097,
           "samples": 600
         },
         "cost": {
@@ -75,7 +76,21 @@
         "quotaRejects": 0,
         "guardrails": {
           "blocked": 0,
-          "redactions": 0
+          "redactions": 0,
+          "redactionsByType": {}
+        },
+        "streamTtftMs": {
+          "p50": null,
+          "p95": null,
+          "samples": 0
+        },
+        "models": {
+          "mock": {
+            "requests": 600,
+            "inputTokens": 6886,
+            "outputTokens": 8892,
+            "costUsd": 0.016781
+          }
         },
         "providers": {
           "mock": {
@@ -84,8 +99,8 @@
             "errors": 0,
             "circuit": "closed",
             "latencyMs": {
-              "p50": 30.197922000000062,
-              "p95": 30.984995000000026,
+              "p50": 30.38454999999999,
+              "p95": 31.50768599999992,
               "samples": 600
             },
             "costUsd": 0.016781,
@@ -132,14 +147,14 @@
       },
       "clientBurst": {
         "requests": 580,
-        "durationSec": 0.96,
-        "requestsPerSec": 604.1666666666667,
+        "durationSec": 1.01,
+        "requestsPerSec": 574.2574257425742,
         "latencyMs": {
-          "average": 31.43,
-          "p50": 31,
-          "p90": 32,
-          "p97_5": 59,
-          "max": 63
+          "average": 32.16,
+          "p50": 32,
+          "p90": 33,
+          "p97_5": 43,
+          "max": 50
         },
         "errors": 0,
         "non2xx": 0,
@@ -157,12 +172,13 @@
         "cache": {
           "exactHits": 240,
           "semanticHits": 120,
+          "coalesced": 0,
           "misses": 240,
           "hitRate": 0.6
         },
         "latencyMs": {
-          "p50": 0.13279999999986103,
-          "p95": 30.53009400000019,
+          "p50": 0.2976260000000366,
+          "p95": 32.449821000000156,
           "samples": 600
         },
         "cost": {
@@ -173,7 +189,21 @@
         "quotaRejects": 0,
         "guardrails": {
           "blocked": 0,
-          "redactions": 0
+          "redactions": 0,
+          "redactionsByType": {}
+        },
+        "streamTtftMs": {
+          "p50": null,
+          "p95": null,
+          "samples": 0
+        },
+        "models": {
+          "mock": {
+            "requests": 600,
+            "inputTokens": 2524,
+            "outputTokens": 3294,
+            "costUsd": 0.006203
+          }
         },
         "providers": {
           "mock": {
@@ -182,8 +212,8 @@
             "errors": 0,
             "circuit": "closed",
             "latencyMs": {
-              "p50": 29.85377500000004,
-              "p95": 30.47300000000041,
+              "p50": 30.440436000000318,
+              "p95": 32.973839000000225,
               "samples": 240
             },
             "costUsd": 0.006203,
@@ -230,14 +260,14 @@
       },
       "clientBurst": {
         "requests": 580,
-        "durationSec": 0.45,
-        "requestsPerSec": 1288.888888888889,
+        "durationSec": 0.57,
+        "requestsPerSec": 1017.5438596491229,
         "latencyMs": {
-          "average": 11.99,
-          "p50": 1,
-          "p90": 31,
-          "p97_5": 31,
-          "max": 46
+          "average": 15.29,
+          "p50": 5,
+          "p90": 36,
+          "p97_5": 40,
+          "max": 68
         },
         "errors": 0,
         "non2xx": 0,
