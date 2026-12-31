@@ -1,11 +1,10 @@
 import type { CatalogModel, CompletionResult, Provider, ProviderCall, RequestedOptions } from "../types.js";
 import { type FetchImpl, postJson, serverOf } from "./http.js";
 import { openAIBody, readOpenAICompletion, streamOpenAICompatible } from "./openai-format.js";
-import { firstRejected } from "./support.js";
+import { firstRejected, ignoredTemperature } from "./support.js";
 
-function unsupported(model: CatalogModel, options: RequestedOptions): string | null {
+function unsupported(_model: CatalogModel, options: RequestedOptions): string | null {
   return firstRejected([
-    ["temperature", options.temperature !== undefined && model.acceptsTemperature === false],
     // A Groq não combina saída estruturada com ferramentas nem com streaming.
     [
       "response_format",
@@ -20,6 +19,7 @@ export function createGroqProvider(options: { apiKey: string; baseUrl: string; f
     server: serverOf(options.baseUrl),
     isConfigured: () => options.apiKey.length > 0,
     unsupported,
+    ignored: ignoredTemperature,
     async complete(call: ProviderCall): Promise<CompletionResult> {
       const payload = await postJson({
         url: `${options.baseUrl.replace(/\/$/, "")}/chat/completions`,

@@ -1,4 +1,5 @@
 import type { CircuitState } from "../routing/circuit-breaker.js";
+import { failedCostNano } from "../routing/router.js";
 import type { Attempt, CacheKind } from "../types.js";
 import { nanoToUsd } from "../util/money.js";
 import { LatencyWindow } from "../util/percentile.js";
@@ -146,6 +147,12 @@ export class Metrics {
     return bucket;
   }
 
+  private modelBucket(id: string): ModelBucket {
+    const model = this.models.get(id) ?? { requests: 0, inputTokens: 0, outputTokens: 0, costNano: 0 };
+    this.models.set(id, model);
+    return model;
+  }
+
   record(event: MetricEvent): void {
     this.requests += 1;
     if (!event.ok) this.errors += 1;
@@ -170,11 +177,12 @@ export class Metrics {
       this.ttft.add(event.ttftMs);
       this.ttftHistogram.observe(event.ttftMs);
     }
+    // O custo do pedido inclui as tentativas que falharam. Cada parte fica com o provedor e o modelo que a gerou.
+    const servedNano = event.costNano - (event.cache === "miss" ? failedCostNano(event.attempts) : 0);
     if (event.model) {
-      const model = this.models.get(event.model) ?? { requests: 0, inputTokens: 0, outputTokens: 0, costNano: 0 };
-      this.models.set(event.model, model);
+      const model = this.modelBucket(event.model);
       model.requests += 1;
-      model.costNano += event.costNano;
+      model.costNano += servedNano;
       if (event.cache === "miss") {
         model.inputTokens += event.promptTokens ?? 0;
         model.outputTokens += event.completionTokens ?? 0;
@@ -194,9 +202,13 @@ export class Metrics {
       const target = this.bucket(attempt.provider);
       target.upstreamCalls += 1;
       if (attempt.outcome === "error") target.errors += 1;
+      if (attempt.costNano) {
+        target.costNano += attempt.costNano;
+        this.modelBucket(attempt.modelId).costNano += attempt.costNano;
+      }
       if (attempt.outcome === "ok") {
         target.latency.add(attempt.latencyMs);
-        target.costNano += event.costNano;
+        target.costNano += servedNano;
       }
     }
   }

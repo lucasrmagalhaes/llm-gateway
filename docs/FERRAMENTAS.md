@@ -142,11 +142,11 @@ delta: {}, finish_reason: "tool_calls"
 
 ## O que cada provedor não aceita
 
-"Erro" é um 400 do gateway que diz o campo e o modelo.
+"Erro" é um 400 do gateway que diz o campo e o modelo. "Ignora" é atender sem o campo e avisar na resposta.
 
 | Parâmetro | OpenAI | Anthropic | Gemini | Groq |
 | --- | --- | --- | --- | --- |
-| `temperature` | repassa | **erro**, exceto 1 | **erro**: obsoleto, o provedor ignora | repassa |
+| `temperature` | repassa | **ignora**, exceto 1: a API só aceita 1 | **ignora**: obsoleto, o provedor não usa | repassa |
 | `top_p` | repassa | **erro** | **erro**: obsoleto, o provedor ignora | repassa |
 | `stop` | **erro** no `gpt-6-luna`; nos demais, até 4 | `stop_sequences` | `stopSequences`, até 5 | até 4 |
 | `seed` | repassa (obsoleto) | **erro** | repassa | repassa |
@@ -166,11 +166,11 @@ delta: {}, finish_reason: "tool_calls"
 
 1. A checagem é feita contra o **modelo pedido**. Se ele não aceita o parâmetro, a resposta é 400 com o código `unsupported_parameter`, sem chamar ninguém.
 2. Um **modelo de reserva** que não aceita o parâmetro é pulado. Ele aparece em `gateway.attempts` como `skipped_unsupported`.
-3. Com `auto`, vale o primeiro modelo da cadeia que aceita tudo. Se nenhum aceita, a resposta é 400.
+3. Com `auto`, vale o primeiro modelo da cadeia que aceita tudo. Se nenhum provedor com chave aceita, a resposta é 400. O mock não conta, porque o eco dele esconderia a recusa.
 4. Valores neutros não são erro: `n: 1`, `parallel_tool_calls: true`, `response_format: { type: "text" }` e campos `null`.
 5. Um campo que o gateway não conhece também dá 400. As exceções são `user`, que não muda a resposta, e `stream_options`, porque o uso de tokens já vem sempre no último pedaço.
 
-**Isto muda o que funciona hoje.** Um cliente que manda `temperature` para `claude-haiku-5-5` recebe 200 e o valor é descartado. Passa a receber 400. No Gemini acontece o mesmo. Quem não manda `temperature` não é afetado.
+**`temperature` é a exceção.** Muitos clientes mandam `temperature` em todo pedido, e recusá-la deixaria o Gemini e a Anthropic fora da reserva deles. O modelo que não a aceita atende sem ela e continua na cadeia. O aviso vem em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`, com e sem streaming. Conferido na documentação em 2026-12-31: a Anthropic responde 400 a qualquer valor diferente de 1 do Claude 4.7 em diante, e o Gemini ignora o valor desde o 3.5 Flash-Lite, mas avisa que modelos futuros podem recusá-lo.
 
 ### Assinatura do Gemini
 
@@ -206,6 +206,14 @@ Isso tem dois custos:
 
 - **No streaming**, com a redação ligada, os argumentos ficam retidos e saem de uma vez, no fim da resposta. Com `GUARDRAIL_MODE=off`, passam em fragmentos.
 - **A ferramenta recebe o marcador.** Uma função `enviar_email` recebe `[email]` no lugar do endereço. Quem precisa do dado real tem que desligar a redação.
+
+### Dados pessoais nas definições
+
+As descrições e os schemas de `tools` e de `response_format` e as sequências de `stop` passam pelos guardrails de entrada, como as mensagens, e contam no limite de 32 000 caracteres. Três cuidados:
+
+- **Limites do schema** (`minimum`, `maximum`, `multipleOf`) ficam como vieram. Um inteiro grande pode parecer um cartão, e trocá-lo por texto invalidaria o schema.
+- **Um `id` de chamada com dado sensível** vira `call_redacted_1`, `call_redacted_2` e assim por diante, para a chamada continuar ligada ao resultado.
+- **Os nomes** de ferramenta e de formato não são conferidos. Eles só têm letras, dígitos, `_` e `-`, e um marcador os invalidaria. Não ponha dado pessoal neles.
 
 ## O que não foi confirmado
 

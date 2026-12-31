@@ -18,6 +18,7 @@ const SHOWN_HEADERS = [
   "content-type",
   "x-gateway-provider",
   "x-gateway-cache",
+  "x-gateway-ignored-parameters",
   "x-gateway-cost-usd",
   "x-gateway-cost-saved-usd",
   "x-ratelimit-limit-requests",
@@ -266,7 +267,7 @@ async function basics(): Promise<Section[]> {
         }),
         await run(app, {
           path: "/v1/chat/completions",
-          body: { model: "claude-haiku-5-5", temperature: 0.7, messages: [{ role: "user", content: "oi" }] },
+          body: { model: "claude-haiku-5-5", top_p: 0.7, messages: [{ role: "user", content: "oi" }] },
         }),
       ],
     },
@@ -383,6 +384,25 @@ async function simulatedProviders(): Promise<Section[]> {
         await run(app, {
           path: "/v1/chat/completions",
           body: { model: "gpt-6-luna", messages: [{ role: "user", content: "o que e um disjuntor?" }] },
+        }),
+      ],
+    },
+    {
+      title: "Parâmetro que o modelo não usa (simulado)",
+      intro:
+        "O Gemini ignora `temperature`. O pedido é atendido sem o campo, e o aviso vem em `gateway.ignored_parameters` e no cabeçalho `x-gateway-ignored-parameters`.",
+      blocks: [
+        await run(app, {
+          path: "/v1/chat/completions",
+          body: {
+            model: "gemini-3.5-flash-lite",
+            temperature: 0.2,
+            messages: [{ role: "user", content: "o que e um disjuntor?" }],
+          },
+          pick: (body) => ({
+            model: (body as { model: string }).model,
+            gateway: (body as { gateway: unknown }).gateway,
+          }),
         }),
       ],
     },
