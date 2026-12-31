@@ -239,7 +239,7 @@ Cada decisão abaixo tem o contexto, o que foi escolhido, o que ficou de fora e 
 
 **Alternativa descartada.** Mandar esses dados ao cliente em `extra_content`, como faz o Google. Medi com o SDK oficial 7.69.0: `create()` e `stream()` devolvem o campo, mas `runTools()` o descarta, e o ciclo automático quebraria.
 
-**Custo.** Com várias instâncias e sem Redis, a conversa que cai em outra instância usa o valor substituto, que o Google desaconselha como rotina, e o Claude perde o raciocínio da etapa anterior. Um `system` que muda a cada pedido, com a hora por exemplo, tem o mesmo efeito.
+**Custo.** Com várias instâncias e sem Redis, a conversa que cai em outra instância usa o valor substituto, que o Google desaconselha como rotina, e o Claude perde o raciocínio da etapa anterior. Um `system` que muda a cada pedido, com a hora por exemplo, tem o mesmo efeito. Sem Redis, o cache e esse estado dividem um limite de 32 milhões de caracteres na memória, e os mais antigos saem primeiro: sob muita carga, uma conversa parada pode perder o estado antes das 24 horas.
 
 ## 23. Redação nos valores do JSON dos argumentos
 

@@ -22,7 +22,7 @@ Everything runs without a provider key: the `mock` model answers locally, and th
 
 | | |
 | --- | --- |
-| Tests | 728, with no external network, covering 97.5% of statements and 91.5% of branches |
+| Tests | 730, with no external network, covering 97.5% of statements and 91.7% of branches |
 | Compatibility | the official `openai` SDK talks to the gateway in an automated test, with and without streaming, and completes the tool cycle on the five simulated providers |
 | CI | lint, typecheck, tests against a real Redis, build, load test, evaluations with quality floors, `npm audit` and a smoke test of the demo on Docker Compose |
 | Evaluation | semantic cache on 120 labeled pairs and guardrails on 93 injection cases and 77 texts with and without sensitive data, with confidence intervals and floors enforced by CI: [results](#evaluation-results) |
@@ -460,7 +460,7 @@ All variables are in `.env.example`. `npm run dev` and `npm start` read a `.env`
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` | Turn each provider on. Without the key, it is skipped |
 | `DEEPSEEK_BASE_URL` | DeepSeek API base. Default: `https://api.deepseek.com` |
 | `GATEWAY_CATALOG_FILE` | JSON with models that override or extend the default catalog. Example in `catalog.example.json`. `catalog.haiku.example.json` brings back `claude-haiku-5-5` |
-| `REDIS_URL` | Shares quotas and the exact cache across instances. Without it, process memory is used |
+| `REDIS_URL` | Shares quotas and the exact cache across instances. Without it, process memory is used, with a limit of 32 million characters for the cache and the call state |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Turn on and tune the semantic cache. Default: off, 0.82 |
 | `GUARDRAIL_MODE` | `off`, `redact` or `block` |
 | `MOCK_FALLBACK_ENABLED` | Mock as the last fallback. Default: on outside production, off in production |
@@ -539,7 +539,7 @@ Jaeger at http://127.0.0.1:16686, Prometheus at http://127.0.0.1:9095 and Grafan
 ## Tests and CI
 
 ```bash
-npm test               # 728 tests, no external network (plus 1 that only runs with REDIS_URL)
+npm test               # 730 tests, no external network (plus 1 that only runs with REDIS_URL)
 npm run test:coverage  # with a coverage floor
 npm run lint           # Biome: lint and formatting
 npm run typecheck      # src, test and scripts, in strict mode

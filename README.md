@@ -20,7 +20,7 @@ Tudo roda sem chave de provedor: o modelo `mock` responde localmente, e os teste
 
 | | |
 | --- | --- |
-| Testes | 728, sem rede externa, com 97,5% de statements e 91,5% de branches cobertos |
+| Testes | 730, sem rede externa, com 97,5% de statements e 91,7% de branches cobertos |
 | Compatibilidade | o SDK oficial `openai` conversa com o gateway num teste automatizado, com e sem streaming, e completa o ciclo de ferramentas nos cinco provedores simulados |
 | CI | lint, typecheck, testes com Redis real, build, teste de carga, avaliações com pisos de qualidade, `npm audit` e smoke test da demo com Docker Compose |
 | Avaliação | cache semântico em 120 pares rotulados e guardrails em 93 casos de injeção e 77 textos com e sem dado sensível, com intervalo de confiança e pisos que o CI cobra: [resultados](#resultados-das-avaliações) |
@@ -461,7 +461,7 @@ Todas as variáveis estão em `.env.example`. `npm run dev` e `npm start` leem u
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` | Ligam cada provedor. Sem a chave, ele é pulado |
 | `DEEPSEEK_BASE_URL` | Base da API da DeepSeek. Padrão: `https://api.deepseek.com` |
 | `GATEWAY_CATALOG_FILE` | JSON com modelos que substituem ou completam o catálogo padrão. Exemplo em `catalog.example.json`. `catalog.haiku.example.json` reativa o `claude-haiku-5-5` |
-| `REDIS_URL` | Compartilha cota e cache exato entre instâncias. Sem ela, vale a memória do processo |
+| `REDIS_URL` | Compartilha cota e cache exato entre instâncias. Sem ela, vale a memória do processo, com limite de 32 milhões de caracteres para o cache e o estado das chamadas |
 | `SEMANTIC_CACHE_ENABLED`, `SEMANTIC_THRESHOLD` | Ligam e ajustam o cache semântico. Padrão: desligado, 0,82 |
 | `GUARDRAIL_MODE` | `off`, `redact` ou `block` |
 | `MOCK_FALLBACK_ENABLED` | Mock como última reserva. Padrão: ligado fora de produção, desligado em produção |
@@ -540,7 +540,7 @@ Jaeger em http://127.0.0.1:16686, Prometheus em http://127.0.0.1:9095 e Grafana 
 ## Testes e CI
 
 ```bash
-npm test               # 728 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
+npm test               # 730 testes, sem rede externa (mais 1 que só roda com REDIS_URL)
 npm run test:coverage  # com piso de cobertura
 npm run lint           # Biome: lint e formatação
 npm run typecheck      # src, test e scripts, em modo strict

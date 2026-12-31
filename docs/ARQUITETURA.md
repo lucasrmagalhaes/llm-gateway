@@ -295,7 +295,7 @@ Detalhes de implementação:
 | Gasto diário por chave | store | sim | com Redis |
 | Cache exato | store | sim | com Redis |
 | Entradas do cache semântico | store, com índice em memória | parcialmente: cada instância carrega na subida e depois só vê o que ela mesma gravou | com Redis |
-| Assinaturas do Gemini e raciocínio da Anthropic | store, por 24 horas | sim | com Redis |
+| Assinaturas do Gemini e raciocínio da Anthropic | store, por até 24 horas | sim | com Redis |
 | Pedidos em voo | memória | não | não |
 | Disjuntores | memória | não | não |
 | Métricas e histograma | memória | não | não |
@@ -309,7 +309,7 @@ Consequência prática para quem roda mais de uma instância: cota e cache exato
 | --- | --- | --- |
 | Novo modelo de um provedor já suportado | Uma entrada no arquivo de `GATEWAY_CATALOG_FILE` | Sem código |
 | Novo provedor compatível com a API da OpenAI | `groq.ts` e `deepseek.ts` são o modelo: poucas linhas reaproveitando `openai-format.ts` | Pequeno |
-| Novo provedor com API própria | A interface `Provider` de `src/types.ts`: `isConfigured`, `unsupported`, `complete` e `stream` | Um arquivo de até 310 linhas. `describeAdapterContract`, de `test/helpers/adapter-contract.ts`, traz os testes que ele precisa passar |
+| Novo provedor com API própria | A interface `Provider` de `src/types.ts`: `isConfigured`, `unsupported`, `ignored`, `complete` e `stream` | Um arquivo de até 310 linhas. `describeAdapterContract`, de `test/helpers/adapter-contract.ts`, traz os testes que ele precisa passar |
 | Embedder neural | A interface `Embedder` de `src/cache/embeddings.ts`: `dimensions` e `embed` | Hoje `embed` é síncrono. Um modelo remoto exige torná-lo assíncrono |
 | Outro armazenamento | A interface `Store` de `src/store/store.ts`: `get`, `set`, `incrBy`, `keys`, `close` | Pequeno |
 
