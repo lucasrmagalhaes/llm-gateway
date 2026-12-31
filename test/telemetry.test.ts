@@ -36,6 +36,7 @@ import {
   DEMO_KEY,
   fakeUpstreams,
   geminiReply,
+  jsonResponse,
   openAiReply,
   openAiSse,
   postChat,
@@ -259,6 +260,26 @@ describe("telemetria", () => {
     expect(server.parentSpanContext?.isRemote).toBe(true);
     const attempt = only(h.spans(), named("chat mock-1"));
     expect(attempt.spanContext().traceId).toBe(traceId);
+  });
+
+  it("poe na tentativa que falhou os tokens que o provedor informou ter gasto", async () => {
+    const upstreams = fakeUpstreams({
+      gemini: () =>
+        jsonResponse({
+          candidates: [{ finishReason: "MALFORMED_FUNCTION_CALL" }],
+          usageMetadata: { promptTokenCount: 1000, thoughtsTokenCount: 400 },
+        }),
+      openai: () => openAiReply("ok"),
+    });
+    const { app, h } = await setup({ OPENAI_API_KEY: "a", GEMINI_API_KEY: "b" }, { fetchImpl: upstreams.fetchImpl });
+    await postChat(app, ask("gemini-3.5-flash-lite"));
+    const failed = only(h.spans(), named("chat gemini-3.5-flash-lite"));
+    expect(failed.attributes).toMatchObject({
+      "gateway.attempt.outcome": "error",
+      "gen_ai.usage.input_tokens": 1000,
+      "gen_ai.usage.output_tokens": 400,
+      "gateway.cost_usd": 0.0013,
+    });
   });
 
   it("registra cada tentativa do fallback, com erro, servidor e provedor da convencao", async () => {

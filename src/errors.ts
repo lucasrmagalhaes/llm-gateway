@@ -1,4 +1,4 @@
-import type { Attempt } from "./types.js";
+import type { Attempt, TokenUsage } from "./types.js";
 
 export class GatewayError extends Error {
   readonly statusCode: number;
@@ -26,6 +26,8 @@ export class ProviderError extends Error {
    * `statusCode` nesses casos são do gateway, e não do provedor.
    */
   readonly errorType: string;
+  /** Tokens que o provedor informou ter gasto antes de falhar. Ele os cobra, então entram na cota. */
+  readonly usage?: TokenUsage;
 
   constructor(
     message: string,
@@ -35,6 +37,7 @@ export class ProviderError extends Error {
       statusCode: number;
       provider: string;
       errorType?: string;
+      usage?: TokenUsage;
     },
   ) {
     super(message);
@@ -44,6 +47,7 @@ export class ProviderError extends Error {
     this.statusCode = options.statusCode;
     this.provider = options.provider;
     this.errorType = options.errorType ?? String(options.statusCode);
+    this.usage = options.usage;
   }
 }
 

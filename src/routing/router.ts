@@ -9,6 +9,7 @@ import type {
   ProviderCall,
   StreamEvent,
 } from "../types.js";
+import { costNano } from "../util/money.js";
 import type { BreakerRegistry } from "./circuit-breaker.js";
 
 export interface RouteSuccess {
@@ -107,6 +108,11 @@ export interface AttemptTracker {
   streamed(event: StreamEvent): void;
   /** Fim da tentativa. Com erro, ela falhou ou foi cancelada. No streaming, vem no fim do stream. */
   end(error?: unknown): void;
+}
+
+/** Custo das tentativas que falharam depois de gastar tokens. O provedor cobra por elas. */
+export function failedCostNano(attempts: Attempt[] = []): number {
+  return attempts.reduce((sum, attempt) => sum + (attempt.costNano ?? 0), 0);
 }
 
 export interface RouteOptions {
@@ -249,12 +255,16 @@ async function runChain<T>(
       const providerError = asProviderError(error, model.provider);
       if (providerError.tripCircuit) breaker.recordFailure();
       else breaker.recordInconclusive();
+      const { usage } = providerError;
       attempts.push({
         provider: model.provider,
         modelId: model.id,
         outcome: "error",
         latencyMs: performance.now() - started,
         message: providerError.message,
+        ...(usage && {
+          costNano: costNano(model.inputPerMillion, model.outputPerMillion, usage.promptTokens, usage.completionTokens),
+        }),
       });
       tracker?.end(providerError);
       lastError = providerError;

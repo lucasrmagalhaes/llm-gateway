@@ -16,7 +16,7 @@ import {
   trace,
 } from "@opentelemetry/api";
 import type { CacheHit } from "../cache/cache.js";
-import { GatewayError } from "../errors.js";
+import { GatewayError, ProviderError } from "../errors.js";
 import type { CircuitState } from "../routing/circuit-breaker.js";
 import type { AttemptObserver, AttemptTracker } from "../routing/router.js";
 import type {
@@ -673,6 +673,10 @@ class AttemptSpan implements AttemptTracker {
   end(error?: unknown): void {
     if (this.ended) return;
     this.ended = true;
+    if (error instanceof ProviderError && error.usage) {
+      this.inputTokens = error.usage.promptTokens;
+      this.outputTokens = error.usage.completionTokens;
+    }
     const errorType = error === undefined ? undefined : attemptErrorType(error);
     const outcome =
       error === undefined
