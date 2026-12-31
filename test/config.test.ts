@@ -92,6 +92,40 @@ describe("chaves do gateway", () => {
   });
 
   it.each([
+    ["orcamento hexadecimal", "sk-segredo:ana:0x10:60"],
+    ["orcamento com expoente", "sk-segredo:ana:1e3:60"],
+    ["orcamento vazio", "sk-segredo:ana::60"],
+    ["pedidos com expoente", "sk-segredo:ana:5:1e3"],
+    ["pedidos com sinal", "sk-segredo:ana:5:+60"],
+    ["pedidos com ponto", "sk-segredo:ana:5:60.0"],
+    ["texto hexadecimal no JSON", '[{"key":"sk-segredo","userId":"ana","dailyBudgetUsd":"0x10","rpm":60}]'],
+    ["nulo no JSON", '[{"key":"sk-segredo","userId":"ana","dailyBudgetUsd":null,"rpm":60}]'],
+    ["JSON quebrado", '[{"key":sk-segredo}]'],
+    ["JSON cortado", '[{"key":"sk-segredo"'],
+  ])("recusa %s sem mostrar a chave", (_label, raw) => {
+    expect(() => parseKeys(raw, "production")).toThrow(/GATEWAY_KEYS/);
+    expect(() => parseKeys(raw, "production")).not.toThrow(/segredo|ana/);
+  });
+
+  it("aceita decimal com espacos em volta e numero escrito como texto no JSON", () => {
+    expect(parseKeys("sk-a:ana: 0.5 : 60 ", "production")[0]).toMatchObject({ dailyBudgetUsd: 0.5, rpm: 60 });
+    const json = '[{"key":"sk-a","userId":"ana","dailyBudgetUsd":"0.5","rpm":60}]';
+    expect(parseKeys(json, "production")[0]).toMatchObject({ dailyBudgetUsd: 0.5, rpm: 60 });
+  });
+
+  it.each(["1e4", "0x2710", "+10000", "10000.0", "99"])(
+    "OTEL_METRIC_EXPORT_INTERVAL=%s vira aviso e usa o padrao",
+    (value) => {
+      const env = { OTEL_METRIC_EXPORT_INTERVAL: value };
+      const config = loadConfig(env);
+      expect(config.otelMetricExportIntervalMs).toBe(60_000);
+      expect(configWarnings(config, env)).toEqual([
+        expect.stringContaining(`OTEL_METRIC_EXPORT_INTERVAL=${value} precisa ser um inteiro decimal`),
+      ]);
+    },
+  );
+
+  it.each([
     ["formato incompleto", "sk-a:ana:10"],
     ["orcamento negativo", "sk-a:ana:-1:10"],
     ["rpm zero", "sk-a:ana:1:0"],

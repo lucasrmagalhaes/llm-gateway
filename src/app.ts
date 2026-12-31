@@ -9,10 +9,11 @@ import { type ChatDeps, handleChat, handleChatStream } from "./chat/handle-chat.
 import { InFlight } from "./chat/in-flight.js";
 import { type AppConfig, authenticate, configWarnings, DEMO_KEY, loadConfig } from "./config.js";
 import { GatewayError } from "./errors.js";
-import { Guardrails, redactSensitive } from "./guardrails/guardrails.js";
+import { Guardrails } from "./guardrails/guardrails.js";
 import { parseChatRequest } from "./http/chat-request.js";
 import { renderDashboard } from "./http/dashboard-html.js";
 import { Metrics } from "./metrics/metrics.js";
+import { detailForLog } from "./observability/log-detail.js";
 import { errorMessage } from "./observability/semconv.js";
 import { NOOP_TRACE, type RequestTrace, Telemetry } from "./observability/telemetry.js";
 import type { FetchImpl } from "./providers/http.js";
@@ -36,15 +37,6 @@ export interface BuildOptions {
   logStream?: { write(line: string): void };
 }
 
-/** Bastante para o motivo de uma recusa, e pouco para uma resposta de erro enorme não encher o log. */
-const MAX_LOGGED_DETAIL = 500;
-
-/** O texto do provedor pode repetir o pedido ou a chave: sai redigido mesmo com GUARDRAIL_MODE=off. */
-function loggedDetail(detail: string | undefined): string | undefined {
-  // A sobra no corte evita que um dado partido no limite escape da redação.
-  return detail ? redactSensitive(detail.slice(0, 2 * MAX_LOGGED_DETAIL)).text.slice(0, MAX_LOGGED_DETAIL) : undefined;
-}
-
 const INVALID_JSON = { status: 400, message: "O corpo do pedido nao e um JSON valido.", code: "invalid_json" };
 /** Erros do Fastify na leitura do corpo. Um JSON com a chave __proto__ chega como inválido. */
 const BODY_ERRORS: Record<string, { status: number; message: string; code: string } | undefined> = {
@@ -58,7 +50,7 @@ const BODY_ERRORS: Record<string, { status: number; message: string; code: strin
   FST_ERR_CTP_BODY_TOO_LARGE: { status: 413, message: "O corpo do pedido passa de 1 MB.", code: "body_too_large" },
   FST_ERR_CTP_INVALID_MEDIA_TYPE: {
     status: 415,
-    message: "O corpo do pedido precisa ser application/json.",
+    message: "O corpo do pedido precisa ser JSON, com o cabecalho content-type: application/json.",
     code: "unsupported_media_type",
   },
 };
@@ -130,6 +122,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<FastifyInsta
     genReqId: () => randomUUID(),
     requestIdHeader: "x-request-id",
   });
+  // O Fastify entrega text/plain como texto, e o pedido seria recusado por falta de campos que estão nele.
+  app.removeContentTypeParser("text/plain");
+  const loggedDetail = detailForLog(config);
   for (const warning of configWarnings(config, env)) app.log.warn(warning);
 
   // Falha da observabilidade, ao enviar ao Langfuse ou dentro da telemetria, não derruba o pedido.
