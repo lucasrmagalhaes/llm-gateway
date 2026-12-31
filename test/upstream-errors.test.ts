@@ -87,6 +87,40 @@ describe("mensagem de erro do provedor", () => {
     expect(logged()[0]).toMatchObject({ errorType: "stream_error", detail: expect.stringContaining("[segredo]") });
   });
 
+  it("redige antes de cortar, para o corte nao deixar um dado partido", async () => {
+    // Emails longos encolhem muito na redacao, e o que estava alem do corte passa a caber nele.
+    const long = `${"a".repeat(180)}@example.com `;
+    for (const secret of ["maria.silva@example.com", "sk-proj-inventada0000000000"]) {
+      for (let shift = 0; shift < secret.length + 2; shift += 1) {
+        const text = `${long.repeat(5)}${"x ".repeat(12)}${"y".repeat(shift)} ${secret} fim`;
+        const { app, logged } = await start(() => upstreamError(400, text));
+        await postChat(app, chat);
+        expect(logged()[0].detail).toMatch(/ \[(email|segredo)\] fim$/);
+      }
+    }
+  });
+
+  it("redige as chaves configuradas, mesmo fora dos formatos conhecidos", async () => {
+    const keys = {
+      OPENAI_API_KEY: "chave-inventada-openai",
+      ANTHROPIC_API_KEY: "chave-inventada",
+      GEMINI_API_KEY: "inventada.gemini$1",
+      GROQ_API_KEY: "inventada+groq",
+      DEEPSEEK_API_KEY: "inventada/deepseek",
+      LANGFUSE_SECRET_KEY: "inventada-langfuse",
+      GATEWAY_KEYS: "cliente-inventado:ana:5:60,sk-demo-lucas:lucas:5:60",
+    };
+    const values = [...Object.values(keys).slice(0, 6), "cliente-inventado"];
+    const { app, logged } = await start(() => upstreamError(401, `chaves ${values.join(" ")} fim`), keys);
+    await postChat(app, chat, NO_FALLBACK);
+    expect(logged()[0].detail).toBe(`chaves ${values.map(() => "[segredo]").join(" ")} fim`);
+
+    // Uma chave curta demais apareceria dentro de palavras comuns, e o log ficaria ilegivel.
+    const short = await start(() => upstreamError(400, "parametro invalido"), { OPENAI_API_KEY: "a" });
+    await postChat(short.app, chat);
+    expect(short.logged()[0].detail).toBe("parametro invalido");
+  });
+
   it("limita o tamanho do detalhe no log e aceita uma mensagem que nao e texto", async () => {
     const long = await start(() => upstreamError(400, "palavra ".repeat(5_000)));
     await postChat(long.app, chat);
