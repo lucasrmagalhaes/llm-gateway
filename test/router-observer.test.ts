@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ProviderError } from "../src/errors.js";
 import { BreakerRegistry } from "../src/routing/circuit-breaker.js";
 import {
   type AttemptObserver,
@@ -97,6 +98,38 @@ async function drain(events: AsyncIterable<StreamEvent>): Promise<StreamEvent[]>
   for await (const event of events) seen.push(event);
   return seen;
 }
+
+describe("excecao inesperada num adaptador", () => {
+  const quiet: AttemptObserver = {
+    skipped: () => undefined,
+    start: () => ({ completed: () => undefined, streamed: () => undefined, end: () => undefined }),
+  };
+
+  it("vai ao cliente com a mensagem do gateway, e o texto dela so para o log", async () => {
+    const broken: Provider = {
+      ...provider("a"),
+      complete: async () => Promise.reject(new TypeError("trecho do pedido")),
+      async *stream() {
+        yield EVENTS[0] as StreamEvent;
+        throw new TypeError("trecho do pedido");
+      },
+    };
+    const { options } = route(quiet);
+    const failures: Array<string | undefined> = [];
+    const only = {
+      ...options,
+      chain: options.chain.slice(0, 1),
+      providers: new Map([["a", broken]]),
+      onProviderError: (error: ProviderError) => failures.push(error.detail),
+    };
+    const message = "Falha inesperada no provedor a.";
+    await expect(completeWithFallback(only)).rejects.toThrow(`Ultimo erro: ${message}`);
+    only.breakers = new BreakerRegistry(5, 60_000, Date.now);
+    const routed = await streamWithFallback({ ...only, signal: new AbortController().signal });
+    await expect(drain(routed.events)).rejects.toMatchObject({ name: "ProviderError", message });
+    expect(failures).toEqual(["trecho do pedido", "trecho do pedido"]);
+  });
+});
 
 describe("observador das tentativas", () => {
   it("um erro dele nao vira falha do provedor nem fallback", async () => {

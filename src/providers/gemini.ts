@@ -14,7 +14,7 @@ import type {
   ToolDefinition,
 } from "../types.js";
 import { outputChars } from "../util/tokens.js";
-import { asRecord, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
+import { asRecord, extractMessage, type FetchImpl, postJson, safeJson, serverOf } from "./http.js";
 import { finishWithTools, outputTokens, parseSseJson, postSse, StreamTally, streamError, toolCallId } from "./sse.js";
 import { firstRejected, ignoredSampling } from "./support.js";
 
@@ -224,7 +224,7 @@ async function* streamGemini(apiKey: string, fetchImpl: FetchImpl, call: StreamC
   const messages = postSse({ ...geminiRequest(apiKey, call, "streamGenerateContent"), fetchImpl, signal: call.signal });
   for await (const message of messages) {
     const chunk = asRecord(parseSseJson("gemini", message.data));
-    if (chunk.error) throw streamError("gemini", String(asRecord(chunk.error).message ?? ""));
+    if (chunk.error) throw streamError("gemini", { detail: extractMessage(chunk) });
     const text = reader.read(chunk);
     if (text.length > 0) yield tally.delta(text);
   }

@@ -272,7 +272,10 @@ describe("streaming", () => {
     expect(response.statusCode).toBe(200);
     const stream = parseStream(response.body);
     expect(stream.content).toBe("comeco da resposta ");
-    expect(stream.error).toMatchObject({ code: "upstream_stream_error", message: "sobrecarga no meio do stream" });
+    expect(stream.error).toMatchObject({
+      code: "upstream_stream_error",
+      message: "O provedor openai interrompeu o stream.",
+    });
     expect(stream.done).toBe(false);
 
     const paid = await spent(app);

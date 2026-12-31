@@ -103,8 +103,8 @@ export function exceptionName(error: unknown): string {
  * Descrição de um erro para o status e o evento de exceção dos spans, montada só com o que o gateway
  * controla: a classe do erro, o provedor e o código. O status vai a todos os destinos, sem a regra de
  * conteúdo, e a mensagem original pode trazer o que não deveria sair: a de um provedor às vezes repete
- * trecho do pedido ou da chave (o 401 da OpenAI mostra um pedaço dela). A mensagem inteira continua na
- * resposta ao cliente e, nos erros internos, no log do gateway.
+ * trecho do pedido ou da chave (o 401 da OpenAI mostra um pedaço dela). O texto do provedor e a
+ * mensagem de um erro interno ficam só no log do gateway.
  */
 export function errorSummary(error: unknown): string {
   if (error instanceof ProviderError) return `Falha no provedor ${error.provider}: ${error.errorType}.`;

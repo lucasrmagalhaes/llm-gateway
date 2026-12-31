@@ -47,8 +47,12 @@ export function httpError(provider: string, status: number, payload: unknown): P
     status === 400 && isFailedGeneration(payload)
       ? { retryable: true, tripCircuit: false }
       : classifyHttpStatus(status);
-  const message = extractMessage(payload) || `Provedor ${provider} respondeu HTTP ${status}.`;
-  return new ProviderError(message, { ...flags, statusCode: status, provider });
+  return new ProviderError(`Provedor ${provider} respondeu HTTP ${status}.`, {
+    ...flags,
+    statusCode: status,
+    provider,
+    detail: extractMessage(payload),
+  });
 }
 
 /**

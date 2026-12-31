@@ -544,8 +544,7 @@ describe("telemetria", () => {
     const { app, h } = await setup({ OPENAI_API_KEY: "a" }, { fetchImpl: upstreams.fetchImpl });
     const response = await postChat(app, ask("gpt-6-luna"), { "x-gateway-fallback": "off" });
     expect(response.statusCode).toBe(503);
-    // O cliente continua recebendo a mensagem inteira, na resposta.
-    expect(response.json().error.message).toContain("Incorrect API key");
+    expect(response.json().error.message).not.toContain("Incorrect API key");
 
     const server = only(h.spans(), isServer);
     const description = "Erro do gateway: providers_unavailable.";

@@ -134,6 +134,8 @@ export interface RouteOptions {
   breakers: BreakerRegistry;
   timeoutMs: number;
   observer?: AttemptObserver;
+  /** Cada tentativa que falhou no provedor, inclusive no meio do stream. É por aqui que o detalhe chega ao log. */
+  onProviderError?: (error: ProviderError, model: CatalogModel) => void;
   /** Erro lançado pelo observador. Ele é engolido para não mudar o roteamento e chega aqui. */
   onObserverError?: (error: unknown) => void;
 }
@@ -185,7 +187,8 @@ export function ignoredParameters(options: RouteOptions, servedModel: string): s
 
 function asProviderError(error: unknown, provider: string): ProviderError {
   if (error instanceof ProviderError) return error;
-  return new ProviderError(error instanceof Error ? error.message : "Falha de provedor.", {
+  return new ProviderError(`Falha inesperada no provedor ${provider}.`, {
+    detail: error instanceof Error ? error.message : String(error),
     retryable: true,
     tripCircuit: true,
     statusCode: 502,
@@ -312,6 +315,7 @@ async function runChain<T>(
         throw closed;
       }
       const providerError = asProviderError(error, model.provider);
+      options.onProviderError?.(providerError, model);
       if (providerError.tripCircuit) breaker.recordFailure();
       else breaker.recordInconclusive();
       const { usage } = providerError;
@@ -335,7 +339,7 @@ async function runChain<T>(
     // O provedor recusou o pedido em si (400 ou 422). Tentar outro provedor repetiria o erro do cliente.
     const error = new GatewayError(
       400,
-      `O provedor ${lastError.provider} recusou o pedido: ${lastError.message}`,
+      `O provedor ${lastError.provider} recusou o pedido (HTTP ${lastError.statusCode}).`,
       "invalid_request_error",
       "upstream_rejected",
     );
@@ -415,7 +419,7 @@ export async function streamWithFallback(options: RouteOptions & { signal: Abort
   async function* events(): AsyncGenerator<StreamEvent> {
     started = true;
     let finished = false;
-    let failure: unknown;
+    let failure: ProviderError | undefined;
     try {
       if (!first.done) yield first.value;
       for (let next = await iterator.next(); !next.done; next = await iterator.next()) {
@@ -424,10 +428,13 @@ export async function streamWithFallback(options: RouteOptions & { signal: Abort
       }
       finished = true;
     } catch (error) {
-      failure = error;
+      failure = asProviderError(error, routed.model.provider);
       // Cliente que desconecta não é falha do provedor e não conta para o disjuntor.
-      if (!options.signal.aborted && asProviderError(error, routed.model.provider).tripCircuit) breaker.recordFailure();
-      throw error;
+      if (!options.signal.aborted) {
+        options.onProviderError?.(failure, routed.model);
+        if (failure.tripCircuit) breaker.recordFailure();
+      }
+      throw failure;
     } finally {
       try {
         await iterator.return?.();
@@ -436,7 +443,7 @@ export async function streamWithFallback(options: RouteOptions & { signal: Abort
         // Sem fim nem falha do provedor, quem parou foi o cliente.
         if (finished) endAttempt();
         else if (failure === undefined || options.signal.aborted) endAttempt(clientClosed(routed.attempts));
-        else endAttempt(asProviderError(failure, routed.model.provider));
+        else endAttempt(failure);
       }
     }
   }

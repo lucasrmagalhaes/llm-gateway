@@ -26,6 +26,11 @@ export class ProviderError extends Error {
    * `statusCode` nesses casos são do gateway, e não do provedor.
    */
   readonly errorType: string;
+  /**
+   * Texto que veio do provedor. Pode repetir trecho do pedido ou da chave, então `message` nunca o inclui e ele só
+   * sai no log do gateway, redigido.
+   */
+  readonly detail?: string;
   /** Tokens que o provedor informou ter gasto antes de falhar. Ele os cobra, então entram na cota. */
   readonly usage?: TokenUsage;
 
@@ -37,6 +42,7 @@ export class ProviderError extends Error {
       statusCode: number;
       provider: string;
       errorType?: string;
+      detail?: string;
       usage?: TokenUsage;
     },
   ) {
@@ -47,6 +53,7 @@ export class ProviderError extends Error {
     this.statusCode = options.statusCode;
     this.provider = options.provider;
     this.errorType = options.errorType ?? String(options.statusCode);
+    this.detail = options.detail;
     this.usage = options.usage;
   }
 }

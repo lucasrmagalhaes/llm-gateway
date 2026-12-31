@@ -191,7 +191,7 @@ describe("roteamento com provedores falsos", () => {
     const response = await postChat(app, { model: "gpt-6-luna", ...question("oi") });
     expect(response.statusCode).toBe(400);
     expect(response.json().error.code).toBe("upstream_rejected");
-    expect(response.json().error.message).toContain("max_tokens invalido");
+    expect(response.json().error.message).toBe("O provedor openai recusou o pedido (HTTP 400).");
     expect(upstreams.calls).toHaveLength(1);
   });
 

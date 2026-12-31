@@ -74,7 +74,7 @@ function finishReason(provider: string, value: unknown, usage: Record<string, un
     const promptTokens = numberOr(usage.prompt_tokens, 0);
     const completionTokens = numberOr(usage.completion_tokens, 0);
     const spent = promptTokens + completionTokens > 0 ? { promptTokens, completionTokens } : undefined;
-    throw streamError(provider, `O provedor ${provider} interrompeu a resposta: ${value}.`, true, spent);
+    throw streamError(provider, { message: `O provedor ${provider} interrompeu a resposta: ${value}.`, usage: spent });
   }
   return value === "length" || value === "content_filter" || value === "tool_calls" ? value : "stop";
 }
@@ -107,9 +107,11 @@ export async function* streamOpenAICompatible(options: {
   for await (const message of messages) {
     if (message.data === "[DONE]") break;
     const chunk = asRecord(parseSseJson(provider, message.data));
-    if (chunk.error) throw streamError(provider, extractMessage(chunk), !isFailedGeneration(chunk));
+    if (chunk.error) {
+      throw streamError(provider, { detail: extractMessage(chunk), tripCircuit: !isFailedGeneration(chunk) });
+    }
     const groq = asRecord(chunk.x_groq);
-    if (groq.error && typeof groq.error === "string") throw streamError(provider, groq.error);
+    if (groq.error && typeof groq.error === "string") throw streamError(provider, { detail: groq.error });
     if (typeof chunk.model === "string") tally.upstreamModel = chunk.model;
     // A Groq manda o uso em x_groq.usage. A OpenAI manda em usage.
     const usage = asRecord(chunk.usage ?? groq.usage);

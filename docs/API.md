@@ -143,8 +143,8 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 | 400 | `unknown_model` | `invalid_request_error` | O `model` não está no catálogo |
 | 400 | `fallback_required` | `invalid_request_error` | `x-gateway-fallback: off` com o modelo `auto` |
 | 400 | `input_too_large` | `invalid_request_error` | As mensagens e as definições de ferramenta e de formato somam mais de `MAX_INPUT_CHARS` caracteres (32 000 por padrão) |
-| 400 | `guardrail_blocked` | `invalid_request_error` | Tentativa de injeção, ou dado sensível no modo `block` |
-| 400 | `upstream_rejected` | `invalid_request_error` | O provedor recusou o pedido com 400 ou 422. A mensagem dele vem junto |
+| 400 | `guardrail_blocked` | `invalid_request_error` | Tentativa de injeção, dado sensível no modo `block`, ou dado sensível num campo de schema que não pode ser redigido |
+| 400 | `upstream_rejected` | `invalid_request_error` | O provedor recusou o pedido com 400 ou 422. A resposta diz o provedor e o status, e o motivo fica no log do gateway |
 | 401 | `missing_api_key` | `authentication_error` | Sem `Authorization: Bearer` |
 | 401 | `invalid_api_key` | `authentication_error` | Chave desconhecida |
 | 404 | `not_found` | `invalid_request_error` | Rota inexistente |
@@ -158,6 +158,8 @@ Todo erro tem o corpo `{ "error": { "message", "type", "code" } }`. O SDK da Ope
 Um teste confere que todo código de erro usado em `src/` está nesta tabela.
 
 Quem deve tentar de novo: 429 `rpm_exceeded` (no minuto seguinte) e 503. Os erros 400 e 401 e o 429 `budget_exceeded` não mudam com repetição.
+
+**O texto do provedor não vai ao cliente.** Ele pode repetir trecho do pedido ou da chave do gateway. A resposta traz só o provedor e o status, com os mesmos códigos HTTP. O texto fica no log do gateway, em `detail`, redigido e com até 500 caracteres, numa linha de nível `warn` por tentativa que falhou. Para achar a linha de um pedido, mande `x-request-id`: ele aparece no log como `reqId`.
 
 ## Métricas
 

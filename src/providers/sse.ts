@@ -150,7 +150,10 @@ export class StreamTally {
     if (!this.finishReason) {
       const { completionTokens } = outputTokens(this.completionTokens, this.chars);
       const usage = promptTokens > 0 ? { promptTokens, completionTokens } : undefined;
-      throw streamError(provider, `O provedor ${provider} encerrou o stream antes do fim da resposta.`, true, usage);
+      throw streamError(provider, {
+        message: `O provedor ${provider} encerrou o stream antes do fim da resposta.`,
+        usage,
+      });
     }
     for (const [index, chars] of this.toolChars.entries()) {
       if (chars === 0) yield this.toolArguments(index, "{}");
@@ -187,10 +190,16 @@ export function outputTokens(
   return { completionTokens: Math.max(1, Math.ceil(chars / 4)), completionTokensEstimated: true };
 }
 
-export function streamError(provider: string, message: string, tripCircuit = true, usage?: TokenUsage): ProviderError {
-  return new ProviderError(message || `O provedor ${provider} interrompeu o stream.`, {
+/** `message` vai ao cliente e é escrita pelo gateway. O texto do provedor vai em `detail`. */
+export function streamError(
+  provider: string,
+  options: { message?: string; detail?: string; tripCircuit?: boolean; usage?: TokenUsage },
+): ProviderError {
+  const { message = `O provedor ${provider} interrompeu o stream.`, detail, tripCircuit = true, usage } = options;
+  return new ProviderError(message, {
     retryable: true,
     tripCircuit,
+    detail,
     statusCode: 502,
     provider,
     errorType: "stream_error",
@@ -206,6 +215,6 @@ export function parseSseJson(provider: string, data: string): unknown {
   try {
     return JSON.parse(data);
   } catch {
-    throw streamError(provider, `O provedor ${provider} mandou um evento de stream que nao e JSON.`);
+    throw streamError(provider, { message: `O provedor ${provider} mandou um evento de stream que nao e JSON.` });
   }
 }
